@@ -9,9 +9,6 @@
     "core:window:allow-minimize",
     "core:window:allow-theme",
     "core:event:default",
-    "opener:default",
-    "dialog:default",
-    "process:default",
-    "shell:default"
+    "opener:default"
   ]
 }
