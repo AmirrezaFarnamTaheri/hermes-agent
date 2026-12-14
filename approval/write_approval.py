@@ -15,6 +15,7 @@ the write under
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import logging
 import os
@@ -27,6 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from hermes_constants import get_hermes_home
+from tools.skill_usage import skill_file_lock
 from utils import atomic_json_write
 
 logger = logging.getLogger(__name__)
@@ -100,6 +102,8 @@ def list_pending(subsystem: str) -> list[dict[str, Any]]:
             record = json.loads(p.read_text(encoding="utf-8-sig"))
             if not isinstance(record, dict):
                 raise ValueError(f"expected a JSON object, got {type(record).__name__}")
+            if record.get("id") != p.stem or record.get("subsystem") != subsystem:
+                continue
             records.append(record)
         except Exception:
             logger.warning("Skipping unreadable pending record: %s", p)
@@ -109,23 +113,50 @@ def list_pending(subsystem: str) -> list[dict[str, Any]]:
 
 def get_pending(subsystem: str, pending_id: str) -> Optional[dict[str, Any]]:
     """Return a single pending record by id, or None."""
+    if subsystem not in _SUBSYSTEMS or not re.fullmatch(r"[a-f0-9]{8}", pending_id):
+        return None
     path = _pending_path(subsystem, pending_id)
     if not path.exists():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
-        return data if isinstance(data, dict) else None
+        if isinstance(data, dict) and data.get("id") == pending_id and data.get("subsystem") == subsystem:
+            return data
+        return None
     except Exception:
         return None
+
+
+def pending_lock(subsystem: str):
+    return skill_file_lock(_pending_path(subsystem, "").parent / ".review.lock")
+
+
+def skill_candidate_digest(record: dict) -> str:
+    """Bind a recorded trial to one profile, pending ID and exact staged operation."""
+    encoded = json.dumps([str(get_hermes_home().resolve()), record["id"], record["origin"], record["payload"]],
+                         sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def record_skill_trial(pending_id: str, digest: str, verified: int, total: int) -> None:
+    with pending_lock(SKILLS):
+        record = get_pending(SKILLS, pending_id)
+        if not record or record.get("applying") or skill_candidate_digest(record) != digest:
+            raise ValueError("Skill proposal changed, is unavailable or has an unresolved outcome")
+        record["trial"] = {"digest": digest, "verified": verified, "cases": total}
+        atomic_json_write(_pending_path(SKILLS, pending_id), record, mode=0o600, fsync_dir=True)
 
 
 def discard_pending(subsystem: str, pending_id: str) -> bool:
     """Delete a pending record. Returns True if it existed."""
     try:
         path = _pending_path(subsystem, pending_id)
-        if path.exists():
-            path.unlink()
-            return True
+        if subsystem not in _SUBSYSTEMS or not re.fullmatch(r"[a-f0-9]{8}", pending_id):
+            return False
+        with pending_lock(subsystem):
+            if path.exists():
+                path.unlink()
+                return True
     except Exception as e:  # pragma: no cover
         logger.error("Failed to discard pending %s/%s: %s", subsystem, pending_id, e)
     return False

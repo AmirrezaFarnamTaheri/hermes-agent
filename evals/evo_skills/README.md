@@ -45,3 +45,17 @@ An example oracle row and the corresponding run row follow.
 Exit 2 indicates invalid input. Exit 1 flags regressions, mismatched effects,
 false completion or zero verified cases. Exit 0 still requires review of remaining
 failures, cost and latency before promotion. The command never changes active skills.
+
+### Review a staged skill
+
+An operator can attach offline evidence to an existing pending change with
+`python -m evals.evo_skills.paired oracle.jsonl baseline.jsonl candidate.jsonl --pending-skill ID`.
+Before the trial, use `approval.write_approval.skill_candidate_digest(record)` on
+the staged record from `get_pending("skills", ID)`. Record that digest in each
+candidate row as `proposal_sha256`. Keep the same profile for recording and review.
+
+Once a trial is attached, `/skills pending` shows the verified count. Both individual
+and bulk approval refuse partial results or a changed proposal. Rerun the evaluation
+after a correction. Passing still requires human approval and the usual skill checks.
+The digest binds the proposed operation, not the underlying workspace. The operator
+is responsible for independent fixtures and trustworthy recorded results.

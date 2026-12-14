@@ -52,25 +52,35 @@ def _score(cases: dict, runs: dict) -> tuple[set, dict]:
     }
 
 
-def compare(oracle: Path, baseline: Path, candidate: Path) -> dict:
+def compare(oracle: Path, baseline: Path, candidate: Path, pending_skill: str | None = None) -> dict:
     cases = _records(oracle)
     before, base = _score(cases, _records(baseline))
-    after, trial = _score(cases, _records(candidate))
+    records = _records(candidate)
+    after, trial = _score(cases, records)
+    if pending_skill is not None:
+        from approval.write_approval import record_skill_trial
+        digests = {row["proposal_sha256"] for row in records.values()}
+        if len(digests) != 1:
+            raise ValueError("Mixed skill revisions")
+        record_skill_trial(pending_skill, digests.pop(), len(after), len(cases))
     return {"baseline": base, "candidate": trial, "regressions": sorted(before - after),
             "improvements": sorted(after - before)}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pending-skill", help="Attach the outcome to this pending skill ID for human review")
     for name in ("oracle", "baseline", "candidate"):
         parser.add_argument(name, type=Path)
     try:
-        report = compare(**vars(parser.parse_args()))
+        args = parser.parse_args()
+        report = compare(**vars(args))
     except (OSError, KeyError, ValueError, TypeError) as exc:
         parser.error(str(exc))
     print(json.dumps(report, indent=2))
     return int(bool(report["regressions"] or report["candidate"]["review_required"]
-                    or not report["candidate"]["verified"]))
+                    or not report["candidate"]["verified"]
+                    or (args.pending_skill is not None and report["candidate"]["verified"] != report["candidate"]["cases"])))
 
 
 if __name__ == "__main__":

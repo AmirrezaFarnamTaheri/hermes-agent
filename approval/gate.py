@@ -441,16 +441,8 @@ def _sync_permanent_from_disk(approved: set, key: str) -> None:
     _permanent_baseline_by_home[key] = on_disk
 
 
-def _session_grant_key(session_key: str) -> str | tuple[str, str]:
-    """A parent's session grant cannot authorize a child running as another profile (any route, room or not).
-
-    Ordinary turns keep their legacy session key. A profile route runs with its own
-    home/credentials; approvals in that child are keyed by both the session and home.
-    The mark is scoped by delegated_profile_scope and survives nested child routes.
-    """
-    from gateway.hosted_room_execution_policy import profile_routed
-    if not profile_routed():
-        return session_key
+def _session_grant_key(session_key: str) -> tuple[str, str]:
+    """The same conversation ID can be served by multiple profiles, even without delegation."""
     from hermes_constants import hermes_home_key
     return (session_key, hermes_home_key())
 

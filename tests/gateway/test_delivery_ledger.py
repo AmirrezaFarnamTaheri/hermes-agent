@@ -925,3 +925,17 @@ class TestOwnerAlivePidProbe:
 
         monkeypatch.setattr(status, "_pid_exists", boom)
         assert dl._owner_alive(12345, 999) is False
+
+
+def test_delivered_receipt_survives_late_failure_and_replay(monkeypatch):
+    _record()
+    dl.mark_attempting("ob-1")
+    dl.mark_delivered("ob-1")
+    receipt = _row("ob-1")
+    dl.mark_failed("ob-1", "late timeout")
+    assert _row("ob-1") == receipt
+    _record()
+    dl.mark_attempting("ob-1")
+    monkeypatch.setattr(dl, "_owner_alive", lambda *_: False)
+    assert dl.sweep_recoverable() == []
+    assert _row("ob-1") == receipt

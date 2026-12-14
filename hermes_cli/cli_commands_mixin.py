@@ -1123,6 +1123,16 @@ class CLICommandsMixin(CLICommandsSessionToolsMixin, CLIHandoffMixin):
             # See #46783.
             from tools.memory_tool import load_on_disk_store
             store = load_on_disk_store()
+        if args and args[0].lower() == "project":
+            from agent.runtime_cwd import resolve_agent_cwd
+            from hermes_cli.project_memory import project_command
+            from tools.context import host_feature_enabled
+
+            if not store.memory_enabled or not host_feature_enabled("builtin_memory"):
+                print("Project memory is disabled.")
+                return
+            print(project_command(resolve_agent_cwd(), args[1:]))
+            return
         out = handle_pending_subcommand(
             wa.MEMORY, args, memory_store=store,
             set_mode_fn=lambda enabled: self._save_write_approval("memory", enabled))

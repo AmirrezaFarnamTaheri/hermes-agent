@@ -587,3 +587,27 @@ def test_revision_tracks_file_and_directory_links_but_not_their_contents(tmp_pat
     assert source_digest(alias) == source_digest(plugin)
     (plugin / "api.py").write_text("x = 2\n", encoding="utf-8")
     assert source_digest(alias) == source_digest(plugin) != linked
+
+
+def test_portable_version_checked_before_components(tmp_path, monkeypatch):
+    import json
+    from unittest.mock import Mock
+    from hermes_cli.plugins_loader import PluginLoaderMixin
+    from hermes_cli.plugins_manifest import portable_plugin_manifest
+    from hermes_cli.plugins_revision import source_digest
+
+    manifest = tmp_path / "plugin.json"
+    from hermes_cli.agent_plugins import PLUGIN_SCHEMA_V1
+    data = {"$schema": PLUGIN_SCHEMA_V1, "name": "sample", "version": "1.0.0"}
+    manifest.write_text(json.dumps(data))
+    before = source_digest(tmp_path)
+    data["extensions"] = {"com.nousresearch.hermes": {"requires_hermes": ">=99.0.0"}}
+    manifest.write_text(json.dumps(data))
+    assert before != source_digest(tmp_path)
+    monkeypatch.setattr("hermes_cli.plugins_manifest.running_hermes_version", lambda: "1.0.0")
+    plugin = portable_plugin_manifest(tmp_path, "user", "")
+    loader = Mock()
+    loader._plugins = {}
+    PluginLoaderMixin._load_plugin_scoped(loader, plugin)
+    loader._load_portable_plugin.assert_not_called()
+    assert "requires hermes" in next(iter(loader._plugins.values())).error

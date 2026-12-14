@@ -37,6 +37,7 @@ import { fileURLToPath } from 'url'
 import tailwindcss from '@tailwindcss/vite'
 
 import { withCompilerCache } from './scripts/compiler-cache.mjs'
+import { emojiAsset } from './scripts/emoji-assets.mjs'
 
 // The runner loads this as ESM without the default bundler's CJS globals.
 const __dirname: string = path.dirname(fileURLToPath(import.meta.url))
@@ -116,7 +117,7 @@ const emojibaseAssets = () => ({
 
         res.setHeader('Content-Type', 'application/json')
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
-        res.end(buf)
+        res.end(emojiAsset(rel, buf))
       })
     })
   },
@@ -129,7 +130,7 @@ const emojibaseAssets = () => ({
       this.emitFile({
         type: 'asset',
         fileName: `emojibase/${rel}`,
-        source: fs.readFileSync(path.join(emojibaseDir, rel))
+        source: emojiAsset(rel, fs.readFileSync(path.join(emojibaseDir, rel)))
       })
     }
   }

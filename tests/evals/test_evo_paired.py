@@ -26,3 +26,40 @@ def test_replay_flags_duplicates_and_counts_failed_attempt_cost(tmp_path):
     for invalid in (runs[:1], runs + runs, [dict(r, fixture="v2") for r in runs]):
         with pytest.raises(ValueError):
             compare(oracle, base, write("bad", invalid))
+
+
+def test_staged_trial_prevents_failed_and_changed_promotions(tmp_path, monkeypatch):
+    from approval import write_approval as wa
+    from hermes_cli import write_approval_commands as cmd
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    proposal = wa.stage_write("skills", {"action": "create", "name": "demo"}, summary="trial", origin="foreground")
+    pid = proposal["id"]
+    oracle, baseline, candidate = [tmp_path / name for name in ("oracle", "baseline", "candidate")]
+    oracle.write_text(json.dumps(dict(case="a", fixture="v1", expected="ok", effects=[])))
+    row = dict(case="a", fixture="v1", observed="ok", effects=[], claimed_done=True,
+               cost_micros=1, elapsed_ms=2, proposal_sha256=wa.skill_candidate_digest(proposal))
+    baseline.write_text(json.dumps(row))
+    applied = []
+
+    def apply(*args):
+        applied.append(args)
+        return True, "", {"success": True}
+
+    monkeypatch.setattr(cmd, "_apply_one", apply)
+    for outcome in ("failed", "ok"):
+        candidate.write_text(json.dumps(dict(row, observed=outcome)))
+        compare(oracle, baseline, candidate, pending_skill=pid)
+        if outcome == "failed":
+            assert "Approved 0" in (cmd.handle_pending_subcommand("skills", ["approve", "all"]) or "")
+    assert "1/1" in (cmd.handle_pending_subcommand("skills", ["pending"]) or "")
+    path = wa._pending_path("skills", pid)
+    original = path.read_bytes()
+    changed = json.loads(original)
+    changed["payload"]["name"] = "other"
+    path.write_text(json.dumps(changed))
+    assert "Approved 0" in (cmd.handle_pending_subcommand("skills", ["approve", pid]) or "")
+    assert not applied
+    path.write_bytes(original)
+    assert "Approved 1" in (cmd.handle_pending_subcommand("skills", ["approve", pid]) or "")
+    assert len(applied) == 1

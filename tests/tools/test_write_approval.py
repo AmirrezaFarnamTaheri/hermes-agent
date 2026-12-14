@@ -430,3 +430,35 @@ def test_staged_hint_keeps_command_for_chat_gateway_platform(hermes_home, monkey
     monkeypatch.setenv("HERMES_SESSION_PLATFORM", "telegram")
     r = _stage_one_memory_write()
     assert "/memory pending" in r["message"], r["message"]
+
+
+def test_approval_interruption_blocks_replay(hermes_home, monkeypatch):
+    from approval import write_approval as wa
+    from hermes_cli import write_approval_commands as cmd
+
+    rec = wa.stage_write("skills", {"action": "create"}, summary="sample", origin="foreground")
+    calls = []
+
+    def interrupted(*args):
+        calls.append(args)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cmd, "_apply_one", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        cmd.handle_pending_subcommand("skills", ["approve", rec["id"]])
+    assert "unknown" in (cmd.handle_pending_subcommand("skills", ["pending"]) or "")
+    assert "Approved 0" in (cmd.handle_pending_subcommand("skills", ["approve", "all"]) or "")
+    assert len(calls) == 1
+    assert "Rejected" in (cmd.handle_pending_subcommand("skills", ["reject", rec["id"]]) or "")
+    assert wa.get_pending("skills", rec["id"]) is None
+
+
+def test_unavailable_store_does_not_claim_unattempted_write(hermes_home):
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand
+
+    rec = wa.stage_write("memory", {"action": "add", "content": "note", "target": "memory"},
+                         summary="note", origin="foreground")
+    out = handle_pending_subcommand("memory", ["approve", rec["id"]])
+    assert out and "store unavailable" in out
+    assert wa.get_pending("memory", rec["id"]) == rec

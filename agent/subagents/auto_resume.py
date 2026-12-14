@@ -414,8 +414,10 @@ def tick(start: Callable[..., Optional[str]], *, capacity: int, now: Optional[fl
             _write(lambda ledger, n=payload: _note(ledger, sid, state=SUPERSEDED, note=n))
             logger.info("Subagent %s will not resume automatically: %s", sid, payload)
             continue
-        endpoint = json.dumps(record.get("endpoint"))
-        if kind != "run" or endpoint in endpoints or len(resumed) >= starts:
+        if kind != "run" or len(resumed) >= starts or is_spawn_paused():
+            continue
+        endpoint = json.dumps(record.get("endpoint"), sort_keys=True)
+        if endpoint in endpoints:
             continue  # one resume per endpoint per tick: children sharing one reset are staggered
         endpoints.add(endpoint)
         if _resume(record, payload, start) == "resumed":
@@ -512,6 +514,7 @@ def waiting_entries(parent_agent: Any) -> list[dict[str, Any]]:
                 "attempt": int(r.get("auto_attempts") or 0) + 1, "gives_up_at": _first_stopped_at(r) + _deadline_s()}
         out.append({"subagent_id": sid, "goal": r.get("goal"), "model": r.get("model"), "status": "waiting_to_resume",
                     "next_attempt_at": auto["at"], "auto_attempts": int(r.get("auto_attempts") or 0),
+                    "gives_up_at": auto["gives_up_at"], "attempt_limit": MAX_AUTO_ATTEMPTS,
                     "note": waiting_text(auto)})
     return out
 

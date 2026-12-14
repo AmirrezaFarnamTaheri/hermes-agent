@@ -533,3 +533,22 @@ def test_child_routed_back_to_the_launch_profile_uses_the_launch_profiles_contai
             assert terminal_tool._resolve_container_task_id("parent-task") == "profile:coder"
     finally:
         clear_session_vars(tokens)
+
+
+def test_session_approval_is_isolated_across_bound_profiles(tmp_path):
+    from agent.runtime_scope import bind_profile_scope
+    from approval import gate
+
+    sid, rule = "same-conversation", "profile-bound-rule"
+    try:
+        with bind_profile_scope(tmp_path / "one", hydrate_secrets=False):
+            gate.approve_session(sid, rule)
+            assert gate.is_approved(sid, rule)
+        with bind_profile_scope(tmp_path / "two", hydrate_secrets=False):
+            assert not gate.is_approved(sid, rule)
+        with bind_profile_scope(tmp_path / "one", hydrate_secrets=False):
+            assert gate.is_approved(sid, rule)
+            gate.clear_session(sid)
+            assert not gate.is_approved(sid, rule)
+    finally:
+        gate.clear_session(sid)

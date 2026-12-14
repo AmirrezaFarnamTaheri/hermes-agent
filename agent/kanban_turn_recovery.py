@@ -390,6 +390,9 @@ def recover_failed_kanban_turns(
         if not check():
             _emit_recovery_skipped(emit, task_id)
             return attempts
+        result = get_result()
+        if not should_recover_turn(result, attempt=attempts - 1, task_id=task_id):
+            return attempts
         turn_fn(build_recovery_nudge(result, attempt=attempts, max_attempts=max_recovery_attempts(),
                                      task_id=task_id))
 

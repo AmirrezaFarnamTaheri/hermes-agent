@@ -19,7 +19,7 @@ from typing import Any
 
 # Never source: bytecode and vendored front-end packages.
 _SKIP_DIRS = frozenset({"__pycache__", "node_modules"})
-_MANIFESTS = frozenset({"plugin.yaml", "plugin.yml", "manifest.json", "pyproject.toml"})
+_MANIFESTS = frozenset({"plugin.json", "plugin.yaml", "plugin.yml", "manifest.json", "pyproject.toml"})
 
 
 def source_digest(root: Any) -> str:
@@ -45,15 +45,16 @@ def source_digest(root: Any) -> str:
             try:
                 status = path.lstat()
                 if stat.S_ISLNK(status.st_mode):
-                    body = b"link:" + os.fsencode(os.readlink(path))
+                    fingerprint = hashlib.sha256(b"link:" + os.fsencode(os.readlink(path))).digest()
                 elif stat.S_ISREG(status.st_mode):
-                    body = path.read_bytes()
+                    with path.open("rb") as stream:
+                        fingerprint = hashlib.file_digest(stream, "sha256").digest()
                 else:
                     continue
             except OSError:
                 continue
             digest.update(path.relative_to(base).as_posix().encode("utf-8", "surrogatepass"))
-            digest.update(b"\0" + hashlib.sha256(body).digest())
+            digest.update(b"\0" + fingerprint)
     return digest.hexdigest()[:16]
 
 
