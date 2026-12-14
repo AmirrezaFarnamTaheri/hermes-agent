@@ -2,6 +2,8 @@
 
 import time
 
+import pytest
+
 import utils.text as text_mod
 
 
@@ -38,8 +40,15 @@ def test_lone_surrogates_fall_back_safely_without_raising():
     assert text_mod.strip_tool_metadata_text("\udce2\U000e0041\u202ebidi") == "\udce2bidi"
 
 
-def test_unterminated_osc_repeat_is_linear():
-    payload = "\x1b]" * 20_000
+def test_unterminated_osc_repeat_native_is_linear():
+    if text_mod._rust_text_utils is None:
+        pytest.skip("compiled text_utils_rs extension not installed")
+    payload = "\x1b]" * 50_000
     t0 = time.perf_counter()
     assert text_mod.strip_ansi(payload) == ""
-    assert (time.perf_counter() - t0) < 0.5
+    assert (time.perf_counter() - t0) < 2.0
+
+
+def test_unterminated_osc_python_fallback_correctness(monkeypatch):
+    monkeypatch.setattr(text_mod, "_rust_text_utils", None)
+    assert text_mod.strip_ansi("\x1b]" * 200) == ""

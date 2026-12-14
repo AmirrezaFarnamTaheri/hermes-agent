@@ -1,6 +1,6 @@
 {
   "schema": "rust-anything/bridge@1",
-  "root": "E:\\hermes-agent\\utils",
+  "root": "../../utils",
   "unit": "text.py",
   "language": "python",
   "kind": "pyo3",

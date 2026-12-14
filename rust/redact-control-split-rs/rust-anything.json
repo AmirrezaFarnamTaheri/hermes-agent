@@ -1,6 +1,6 @@
 {
   "schema": "rust-anything/bridge@1",
-  "root": "E:\\hermes-agent\\agent",
+  "root": "../../agent",
   "unit": "redact_control_split.py",
   "language": "python",
   "kind": "pyo3",

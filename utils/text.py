@@ -8,8 +8,6 @@ import os
 import re
 import sys
 
-from hermes_cli._startup_fast import project_root_str
-
 _ANSI_ESCAPE_RE = re.compile(
     r"\x1b"
     r"(?:"
@@ -47,10 +45,19 @@ def _load_rust_text_utils():
     try:
         return importlib.import_module("text_utils_rs")
     except ImportError:
-        pkg_dir = os.path.join(project_root_str(), "rust", "text-utils-rs", "python", "text_utils_rs")
+        pass
+    for base in sys.path:
+        root_dir = base or os.curdir
+        candidate_self = os.path.join(root_dir, "utils", "text.py")
+        pkg_dir = os.path.join(root_dir, "rust", "text-utils-rs", "python", "text_utils_rs")
         init_py = os.path.join(pkg_dir, "__init__.py")
-        if not os.path.isfile(init_py):
-            return None
+        if not (os.path.isfile(init_py) and os.path.isfile(candidate_self)):
+            continue
+        try:
+            if not os.path.samefile(candidate_self, __file__):
+                continue
+        except OSError:
+            continue
         spec = importlib.util.spec_from_file_location(
             "text_utils_rs", init_py, submodule_search_locations=[pkg_dir],
         )
@@ -60,10 +67,11 @@ def _load_rust_text_utils():
         sys.modules["text_utils_rs"] = mod
         try:
             spec.loader.exec_module(mod)
-        except ImportError:
+        except (ImportError, OSError):
             sys.modules.pop("text_utils_rs", None)
             return None
         return mod
+    return None
 
 
 _rust_text_utils = _load_rust_text_utils()
