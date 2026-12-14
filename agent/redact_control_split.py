@@ -5,29 +5,17 @@ wrapped in ANSI colour codes (``\\x1b[32msk-…\\x1b[0m``) escapes the contiguou
 Match on a shadow copy with that noise removed, then mask the corresponding span of the original.
 """
 
+import os
 import re
+import sys
 from bisect import bisect_left
+from typing import Callable
+
+from hermes_cli._startup_fast import project_root_str
 
 # Control / zero-width characters that can split a token body (``sk-abc\x1bdef``,
 # ``ghp_abc\n123``) and escape the contiguous prefix regexes.
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202f\u2060\ufeff]")
-
-# A complete escape sequence, in the utils/text.py shapes: 7-/8-bit CSI, nF (``ESC ( B`` from
-# ``tput sgr0``), SS2/SS3 + one char (``ESC O A``), and the cursor escapes ``ESC 7/8/=/>/M``.
-# Deleting only the ESC byte leaves ``[32m`` / ``(B`` glued to the token head and its last letter
-# defeats the prefix lookbehind, so the whole sequence must go (#81012). Matched only AT an
-# introducer: a search from an orphan ESC would jump to a later sequence and treat the live text
-# between as noise. Terminated strings (OSC/DCS) are not matched: an unterminated one would make
-# every ESC scan to the end of the text.
-_CSI_SEQ_RE = re.compile(
-    r"(?:\x1b\[|\x9b)[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]"
-    r"|\x1b(?:[\x20-\x2f]+[\x30-\x7e]|[NO][^\x00-\x1f\x7f]|[78=>M])"
-)
-
-# Single-pass noise scanner: CSI/escape branch MUST precede lone control chars so complete
-# escape sequences consume as one span while orphan ESC falls through to _CONTROL_CHARS_RE
-# and orphan 0x9b (not in _CONTROL_CHARS_RE) stays live.
-_NOISE_SPAN_RE = re.compile(f"{_CSI_SEQ_RE.pattern}|{_CONTROL_CHARS_RE.pattern}")
 
 # Union of every _PREFIX_PATTERNS body class (incl. the ``/`` of Google's ``1//0``): a shadow match
 # may only span token-body chars or stripped noise. ``=`` is excluded so a KEY=value separator never
@@ -35,27 +23,20 @@ _NOISE_SPAN_RE = re.compile(f"{_CSI_SEQ_RE.pattern}|{_CONTROL_CHARS_RE.pattern}"
 _TOKEN_BODY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.+/")
 
 
-def _strip_shadow(text: str) -> tuple[str, bytearray, list[int]]:
-    """``(shadow, noise, orig_idx)``: ``text`` minus complete CSI sequences and lone control chars;
-    ``noise[i]`` is truthy for each stripped byte of ``text``; ``orig_idx`` maps shadow -> text."""
-    n = len(text)
-    noise = bytearray(n)
-    shadow: list[str] = []
-    orig_idx: list[int] = []
-    pos = 0
-    for match in _NOISE_SPAN_RE.finditer(text):
-        start, end = match.span()
-        if start > pos:
-            shadow.append(text[pos:start])
-            orig_idx.extend(range(pos, start))
-        noise[start:end] = b"\x01" * (end - start)
-        pos = end
-    if pos == 0:
-        return text, noise, list(range(n))
-    if pos < n:
-        shadow.append(text[pos:])
-        orig_idx.extend(range(pos, n))
-    return "".join(shadow), noise, orig_idx
+def _load_rust_strip_shadow() -> Callable[[str], tuple[str, bytes, list[int]]]:
+    """Require the compiled PyO3 ``redact_control_split_rs`` extension."""
+    try:
+        from redact_control_split_rs import strip_shadow as rust_strip_shadow
+    except ImportError:
+        ext_root = os.path.join(project_root_str(), "rust", "redact-control-split-rs", "python")
+        if ext_root not in sys.path:
+            sys.path.insert(0, ext_root)
+        from redact_control_split_rs import strip_shadow as rust_strip_shadow
+    return rust_strip_shadow
+
+
+strip_shadow = _load_rust_strip_shadow()
+_strip_shadow = strip_shadow
 
 
 def mask_control_split_tokens(text: str, mask_fn, prefix_re: re.Pattern,

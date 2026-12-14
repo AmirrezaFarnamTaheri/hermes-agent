@@ -1,0 +1,43 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "E:\\hermes-agent\\agent",
+  "unit": "redact_control_split.py",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "redact-control-split-rs",
+  "exports": [
+    {
+      "name": "strip_shadow",
+      "file": "redact_control_split.py",
+      "line": 38,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "tuple",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "mask_control_split_tokens",
+      "file": "redact_control_split.py",
+      "line": 64,
+      "reason": "kept on request"
+    },
+    {
+      "name": "mask_prefix_matches",
+      "file": "redact_control_split.py",
+      "line": 162,
+      "reason": "kept on request"
+    }
+  ]
+}
