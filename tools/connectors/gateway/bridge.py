@@ -174,7 +174,8 @@ def run_remote(
             exc,
         )
         return fill_remote_failure(
-            planned, f"The connector gateway request failed: {exc}"
+            planned, f"The connector gateway request failed: {exc}",
+            code=exc.code if exc.code in {"ALREADY_SENT", "OUTCOME_UNKNOWN", "RECEIPT_LIMIT"} else "PROVIDER_ERROR"
         )
     except Exception as exc:
         logger.warning(
@@ -213,7 +214,8 @@ def run_remote(
             exc,
         )
         fallback_entries = fill_remote_failure(
-            fallback_planned, f"The connector gateway request failed: {exc}"
+            fallback_planned, f"The connector gateway request failed: {exc}",
+            code=exc.code if exc.code in {"ALREADY_SENT", "OUTCOME_UNKNOWN", "RECEIPT_LIMIT"} else "PROVIDER_ERROR"
         )
     except Exception as exc:
         logger.warning(

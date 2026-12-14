@@ -115,3 +115,13 @@ better), then register it in `scenarios/index.mjs`. If it's `ci`, add a
 `eval.mjs`, `reload.mjs`, `reload-renderer.mjs`, `probe-renderer.mjs`,
 `probe-thread.mjs`, `click-session.mjs`, `diag-*.mjs` are interactive dev
 helpers, not benchmarks. They can adopt `lib/cdp.mjs` in a follow-up.
+
+### Renderer disk footprint
+
+From apps/desktop run `node scripts/renderer-footprint.mjs /path/to/renderer-output`
+on a clean production build. Use the same build stage on both sides. The default
+`dist` may also contain main-process bundles after Electron packaging.
+`totalBytes` counts all regular files. `staticBytes` counts index.html and the
+manifest's static import graph, including referenced CSS and assets once.
+It excludes dynamic imports and public assets absent from the graph. Measure
+runtime loading separately with the cold-start scenario.

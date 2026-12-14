@@ -778,3 +778,11 @@ def test_a_managed_launcher_that_expands_to_nothing_is_not_replaced_by_a_profile
         host.shutdown()
         reset_hermes_home_override(token)
         plugins_mod._reset_plugin_managers_for_tests()
+
+
+@pytest.mark.parametrize("bad", ["   ", [""], [1], ["run", None], {"run": True}, False])
+def test_malformed_launcher_does_not_silently_drop_isolation(bad):
+    from hermes_cli.plugin_isolation import _launcher_in
+
+    with pytest.raises(ValueError):
+        _launcher_in({"plugins": {"host": {"launcher": bad}}})

@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from agent.redact import redact_sensitive_text
 from utils.url_safety import SSRFConnectionBlocked, create_ssrf_safe_client
-from tools.connectors.gateway import wire
+from tools.connectors.gateway import receipts, wire
 from tools.connectors.gateway.config import session_platform
 from tools.connectors.gateway.errors import (
     GatewayAuthError,
@@ -304,17 +304,43 @@ class ConnectorClient:
         Each call is its own single-call request; a failure status with an error body is that call's
         error entry. A gateway that predates the single-call form gets the legacy array once and is
         remembered for the process."""
+        reservation = receipts.reserve(self._call, planned)
+        try:
+            results = self._dispatch(planned, return_to, op)
+        except ToolGatewayError as exc:
+            if reservation and exc.code in {"TRANSPORT_ERROR", "INVALID_RESPONSE"}:
+                raise ToolGatewayError("Verify Gmail Sent before retrying.", code="OUTCOME_UNKNOWN") from exc
+            raise
+        receipts.settle(reservation, planned, results)
+        return results
+
+    def _dispatch(self, planned, return_to, op):
         origin = self._endpoint_resolver()
         if origin and origin in _LEGACY_EXECUTE_ORIGINS:
             return self._execute_legacy(planned, return_to=return_to, op=op)
         results: list[dict[str, Any]] = []
         for index, plan in enumerate(planned):
-            result = self._execute_one(plan, return_to=return_to, op=op)
-            if result is None:
-                if origin:
-                    _LEGACY_EXECUTE_ORIGINS.add(origin)
-                logger.info("Connector gateway predates single-call execute; using the array form")
-                return results + self._execute_legacy(planned[index:], return_to=return_to, op=op)
+            legacy = False
+            try:
+                result = self._execute_one(plan, return_to=return_to, op=op)
+                legacy = result is None
+                if result is None:
+                    if origin:
+                        _LEGACY_EXECUTE_ORIGINS.add(origin)
+                    logger.info("Connector gateway predates single-call execute; using the array form")
+                    return results + self._execute_legacy(planned[index:], return_to=return_to, op=op)
+            except ToolGatewayError as exc:
+                if not results:
+                    raise
+                # A later transport error cannot erase a sibling's confirmed write.
+                results.append({"data": None, "error": {"code": "OUTCOME_UNKNOWN",
+                                "message": f"Verify this operation before retrying ({exc.code})."}})
+                if legacy:
+                    results.extend(dict(results[-1]) for _ in planned[index + 1:])
+                    return results
+                results.extend({"data": None, "error": {"code": "NOT_DISPATCHED",
+                                "message": "Stopped after a previous gateway failure."}} for _ in planned[index + 1:])
+                return results
             results.append(result)
         return results
 

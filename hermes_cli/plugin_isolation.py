@@ -136,12 +136,16 @@ def host_launcher(config: Optional[Mapping[str, Any]] = None, *, home: Any = Non
 def _launcher_in(config: Optional[Mapping[str, Any]]) -> list[str]:
     host = _plugins_config(config).get("host")
     launcher = host.get("launcher") if isinstance(host, Mapping) else None
-    if not launcher:
+    if launcher is None or launcher == [] or launcher == "":
         return []
     if isinstance(launcher, str):
         import shlex
-        return shlex.split(launcher)
-    return [str(part) for part in launcher]
+        launcher = shlex.split(launcher)
+    if (not isinstance(launcher, list) or not launcher
+            or any(not isinstance(arg, str) or "\x00" in arg for arg in launcher)
+            or not launcher[0].strip()):
+        raise ValueError("plugins.host.launcher requires a command or string argv with a nonempty executable")
+    return launcher.copy()
 
 
 # The launcher a host start in progress chose, lent to a provider extraction that start runs (a cold one, while it

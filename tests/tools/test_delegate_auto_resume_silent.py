@@ -58,6 +58,7 @@ def test_a_promised_stop_delivers_nothing_and_list_shows_it_waiting(tmp_path):
     assert _ledger(parent, unit)[1] == "delivered"  # and none restart recovery could resurrect
     listed = json.loads(delegate_task(action="list", parent_agent=parent))
     row = next(s for s in listed["subagents"] if s["subagent_id"] == sid)
+    assert row["available_actions"] == ["stop"]
     assert row["status"] == "waiting_to_resume" and "attempt 1 of 2" in row["note"], row
 
 

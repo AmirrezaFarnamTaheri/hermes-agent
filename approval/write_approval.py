@@ -138,7 +138,13 @@ def skill_candidate_digest(record: dict) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def valid_trial_counts(verified, total) -> bool:
+    return type(total) is int and type(verified) is int and 0 <= verified <= total and total > 0
+
+
 def record_skill_trial(pending_id: str, digest: str, verified: int, total: int) -> None:
+    if not valid_trial_counts(verified, total):
+        raise ValueError("Invalid skill trial counts")
     with pending_lock(SKILLS):
         record = get_pending(SKILLS, pending_id)
         if not record or record.get("applying") or skill_candidate_digest(record) != digest:

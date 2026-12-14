@@ -65,3 +65,13 @@ def test_primary_429_still_benches_the_primary():
 
     assert getattr(agent, "_rate_limited_until", 0) > 0
     assert agent._restore_primary_runtime() is False
+
+
+def test_later_failure_cannot_shorten_existing_provider_cooldown():
+    from types import SimpleNamespace
+    from agent.fallback_cooldown import _arm_rate_limit_cooldown
+
+    agent = SimpleNamespace(_rate_limited_until=50000, _rate_limit_backoff_count=100000)
+    with patch("hermes_time.deadline_clock", return_value=100):
+        assert _arm_rate_limit_cooldown(agent, FailoverReason.rate_limit) == 49900
+    assert agent._rate_limited_until == 50000

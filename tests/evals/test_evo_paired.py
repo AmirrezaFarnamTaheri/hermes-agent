@@ -23,7 +23,7 @@ def test_replay_flags_duplicates_and_counts_failed_attempt_cost(tmp_path):
     assert report["candidate"]["review_required"] == ["b", "c"]
     assert report["candidate"]["cost_micros_per_success"] == 9
     assert report["candidate"]["p95_ms"] == 100
-    for invalid in (runs[:1], runs + runs, [dict(r, fixture="v2") for r in runs]):
+    for invalid in (runs[:1], runs + runs, [dict(r, effects=[True]) for r in runs], [dict(r, fixture="v2") for r in runs]):
         with pytest.raises(ValueError):
             compare(oracle, base, write("bad", invalid))
 
@@ -63,3 +63,21 @@ def test_staged_trial_prevents_failed_and_changed_promotions(tmp_path, monkeypat
     path.write_bytes(original)
     assert "Approved 1" in (cmd.handle_pending_subcommand("skills", ["approve", pid]) or "")
     assert len(applied) == 1
+
+
+def test_interrupted_trial_survives_bulk_rejection(tmp_path, monkeypatch):
+    from approval import write_approval as wa
+    from hermes_cli import write_approval_commands as cmd
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    record = wa.stage_write("skills", {"action": "create"}, summary="trial", origin="foreground")
+    for count in (True, -1, 2):
+        with pytest.raises(ValueError, match="counts"):
+            wa.record_skill_trial(record["id"], wa.skill_candidate_digest(record), count, 1)
+    path = wa._pending_path("skills", record["id"])
+    record["trial"] = True
+    wa.atomic_json_write(path, record)
+    assert not cmd._apply_reviewed("skills", record, None)[0]
+    wa.atomic_json_write(path, dict(record, applying=True))
+    assert "by ID" in cmd._reject("skills", ["all"])
+    assert path.exists()

@@ -22,8 +22,12 @@ def _fmt_pending_list(subsystem: str) -> str:
     for r in records:
         origin = r.get("origin", "foreground")
         tag = " [auto]" if origin == "background_review" else ""
-        if subsystem == wa.SKILLS and (trial := r.get("trial")):
-            tag += f" [offline trial {trial['verified']}/{trial['cases']}]"
+        if subsystem == wa.SKILLS and "trial" in r:
+            trial = r["trial"]
+            if isinstance(trial, dict) and wa.valid_trial_counts(trial.get("verified"), trial.get("cases")):
+                tag += f" [offline trial {trial['verified']}/{trial['cases']}]"
+            else:
+                tag += " [invalid trial — re-evaluate]"
         if r.get("applying"):
             tag += " [outcome unknown — verify before rejecting or recreating]"
         lines.append(f"  {r['id']}{tag}  {r.get('summary', '')}")
@@ -140,7 +144,8 @@ def _apply_reviewed(subsystem, rec, memory_store):
             return False, "Outcome unknown. Check the target before rejecting and recreating.", {}
         if subsystem == wa.SKILLS and "trial" in current:
             trial = current["trial"]
-            if (trial.get("digest") != wa.skill_candidate_digest(current)
+            if (not isinstance(trial, dict) or not wa.valid_trial_counts(trial.get("verified"), trial.get("cases"))
+                    or trial.get("digest") != wa.skill_candidate_digest(current)
                     or not trial.get("cases") or trial.get("verified") != trial["cases"]):
                 return False, "Re-evaluate the exact skill proposal. All recorded cases must pass.", {}
         path = wa._pending_path(subsystem, rec["id"])
@@ -174,7 +179,11 @@ def _reject(subsystem: str, rest: list[str]) -> str:
         return _usage(subsystem)
     target = rest[0]
     if target.lower() == "all":
-        n = sum(1 for rec in wa.list_pending(subsystem) if wa.discard_pending(subsystem, rec["id"]))
+        with wa.pending_lock(subsystem):
+            records = wa.list_pending(subsystem)
+            n = sum(1 for rec in records if not rec.get("applying") and wa.discard_pending(subsystem, rec["id"]))
+            if any(rec.get("applying") for rec in records):
+                return f"Rejected {n} pending writes. Verify interrupted writes and reject each by ID."
         return f"Rejected {n} pending {subsystem} write(s)."
     if wa.discard_pending(subsystem, target):
         return f"Rejected pending {subsystem} write '{target}'."

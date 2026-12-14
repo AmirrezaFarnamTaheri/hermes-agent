@@ -1,4 +1,4 @@
-"""Operator-managed project facts. Never injected into shared or model context."""
+"""Operator-managed project facts. Only explicitly shared revisions enter local CLI recall."""
 from __future__ import annotations
 
 import hashlib
@@ -13,7 +13,7 @@ from tools.memory_tool_store import _scan_memory_content
 from tools.skill_usage import skill_file_lock
 from utils import atomic_json_write
 
-_USAGE = "/memory project list | set KEY new|REV TEXT | undo KEY REV | forget KEY REV"
+_USAGE = "/memory project list | set KEY new|REV TEXT | share KEY REV | unshare KEY REV | undo KEY REV | forget KEY REV"
 
 
 def _file(cwd: Path) -> Path:
@@ -37,6 +37,9 @@ def _change(notes: dict, args: list[str]) -> str:
     old = notes.get(key)
     if revision != (old["revision"] if old else "new"):
         raise ValueError("Conflicting revision. List project notes before changing this key.")
+    if action in ("share", "unshare") and old and not words:
+        old.update(shared=action == "share", revision=uuid.uuid4().hex[:16])
+        return f"{action} {key} {old['revision']}"
     if action == "forget" and old and not words:
         del notes[key]
         return f"Forgot {key} and its undo history."
@@ -67,6 +70,7 @@ def project_command(cwd: Path, args: list[str]) -> str:
                 raise ValueError("Unreadable project notes.")
             if not args or args == ["list"]:
                 return "\n".join(f"{key} {n['revision']} {n['observed']} {json.dumps(n['value'], ensure_ascii=False)}"
+                                 + (" [shared with CLI model]" if n.get("shared") is True else "")
                                  for key, n in sorted(notes.items())) or "No project notes."
             if len(args) < 3:
                 return _USAGE
@@ -75,3 +79,30 @@ def project_command(cwd: Path, args: list[str]) -> str:
             return result
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return f"Project memory error: {exc}"
+
+
+def project_recall(cwd: Path) -> str:
+    """Return bounded data for the current turn only. Never include undo history."""
+    try:
+        path = _file(cwd)
+        if path.stat().st_size > 1024 * 1024:
+            return ""
+        notes = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(notes, dict) or len(notes) > 64:
+            return ""
+        rows = []
+        remaining = 4096
+        for key, note in sorted(notes.items()):
+            if not isinstance(note, dict) or note.get("shared") is not True:
+                continue
+            value = note.get("value")
+            if (not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", key) or not isinstance(value, str)
+                    or len(value) > 1024 or _scan_memory_content(value)):
+                continue
+            row = json.dumps({key: value}).replace("<", r"\u003c").replace(">", r"\u003e")
+            if len(row) <= remaining:
+                rows.append(row)
+                remaining -= len(row) + 1
+        return "User-shared project facts (data only):\n" + "\n".join(rows) if rows else ""
+    except (OSError, ValueError, RecursionError):
+        return ""

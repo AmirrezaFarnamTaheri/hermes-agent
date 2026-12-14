@@ -34,7 +34,7 @@ class FakeTransport:
     def request(self, method, url, *, headers=None, json=None, timeout=None):
         self.requests.append({"url": url, "headers": dict(headers or {}), "json": json})
         response = self.responses.pop(0)
-        if isinstance(response, Exception):
+        if isinstance(response, BaseException):
             raise response
         return response
 
@@ -297,3 +297,56 @@ def test_uncertain_execute_cannot_switch_to_fresh_legacy_key(first):
     assert len(transport.requests) == 2
     assert len({r["headers"]["x-idempotency-key"] for r in transport.requests}) == 1
     assert client_module._LEGACY_EXECUTE_ORIGINS == set()
+
+
+def test_interrupted_send_and_confirmed_send_cannot_replay(tmp_path, monkeypatch):
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    success = FakeResponse(200, {"result": {"connector": "gmail", "tool": "SEND_EMAIL", "data": {"id": "m1"}}})
+    for key, response, code in (("lost", KeyboardInterrupt(), "OUTCOME_UNKNOWN"), ("sent", success, "ALREADY_SENT")):
+        ref = CallRef(turn_id="turn", tool_call_id=key)
+        client = make_client(FakeTransport(response))
+        client._call = ref
+        if key == "lost":
+            with pytest.raises(KeyboardInterrupt):
+                client.execute(planned())
+        else:
+            assert client.execute(planned())[0]["data"]["id"] == "m1"
+        transport = FakeTransport(success)
+        fresh = make_client(transport)
+        fresh._call = ref
+        with pytest.raises(ToolGatewayError) as error:
+            fresh.execute(planned())
+        assert error.value.code == code
+        assert transport.requests == []
+
+
+def test_partial_results_preserve_earlier_success():
+    success = FakeResponse(200, {"result": {"connector": "gmail", "tool": "SEND_EMAIL", "data": {"id": "m1"}}})
+    transport = FakeTransport(success, ConnectionError(), ConnectionError())
+    results = make_client(transport).execute(planned(CALL * 3))
+    assert results[0]["data"] == {"id": "m1"}
+    assert [r["error"]["code"] for r in results[1:]] == ["OUTCOME_UNKNOWN", "NOT_DISPATCHED"]
+
+
+def test_reconcile_requires_stale_unknown_and_replay_checks_arguments(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    ref = CallRef(turn_id="turn", tool_call_id="first")
+    path, ids, now = receipts.reserve(ref, planned())
+    key = next(iter(ids.values()))
+    with pytest.raises(ValueError):
+        receipts.reconcile(key, "not-sent")
+    with monkeypatch.context() as patch:
+        patch.setattr(receipts.time, "time", lambda: now + 121)
+        receipts.reconcile(key, "sent")
+    for calls in (CALL * 2, [dict(CALL[0], arguments={"to": "different"})]):
+        with pytest.raises(ToolGatewayError) as error:
+            receipts.reserve(ref, planned(calls))
+        assert error.value.code == "OUTCOME_UNKNOWN"
+    assert "arguments" not in path.read_text()

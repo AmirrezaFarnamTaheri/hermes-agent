@@ -19,3 +19,25 @@ def test_project_notes_isolate_and_require_matching_revision(tmp_path):
     assert "python" in project_command(a, [])
     assert "Forgot" in project_command(a, ["forget", "runtime", current])
     assert project_command(a, []) == "No project notes."
+
+
+def test_recall_is_opt_in_and_does_not_follow_edits_or_undo(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from agent.turn_context import _memory_turn_start_and_prefetch
+    from hermes_cli.project_memory import project_recall
+
+    (tmp_path / ".git").mkdir()
+    monkeypatch.setattr("agent.runtime_cwd.resolve_agent_cwd", lambda: tmp_path)
+    agent = SimpleNamespace(platform="cli", _memory_store=True, _memory_enabled=True, _memory_manager=None)
+    rev = project_command(tmp_path, ["set", "runtime", "new", "python"]).split()[-1]
+    assert not project_recall(tmp_path)
+    rev = project_command(tmp_path, ["share", "runtime", rev]).split()[-1]
+    assert "python" in _memory_turn_start_and_prefetch(agent, "help", None, "")
+    agent.platform = "telegram"
+    assert not _memory_turn_start_and_prefetch(agent, "help", None, "")
+    with bind_profile_scope(tmp_path / "other", hydrate_secrets=False):
+        assert not project_recall(tmp_path)
+    rev = project_command(tmp_path, ["set", "runtime", rev, "node"]).split()[-1]
+    assert not project_recall(tmp_path)
+    project_command(tmp_path, ["undo", "runtime", rev])
+    assert not project_recall(tmp_path)

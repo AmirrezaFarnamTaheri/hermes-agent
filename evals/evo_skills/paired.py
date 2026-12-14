@@ -35,7 +35,9 @@ def _score(cases: dict, runs: dict) -> tuple[set, dict]:
             raise ValueError(f"{key}: invalid outcome")
         if not isinstance(case["effects"], list) or not isinstance(case["expected"], str) or not case["expected"]:
             raise ValueError(f"{key}: missing reference outcome")
-        if not case["fixture"] or case["fixture"] != row["fixture"]:
+        if any(not isinstance(e, str) or not e.strip() for arm in (case, row) for e in arm["effects"]):
+            raise ValueError(f"{key}: invalid effect identifier")
+        if not isinstance(case["fixture"], str) or not case["fixture"].strip() or case["fixture"] != row["fixture"]:
             raise ValueError(f"{key}: fixture mismatch")
         spend += row["cost_micros"]
         durations.append(row["elapsed_ms"])
