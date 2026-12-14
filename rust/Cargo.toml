@@ -1,5 +1,5 @@
 [workspace]
-members = ["redact-control-split-rs"]
+members = ["redact-control-split-rs", "text-utils-rs"]
 resolver = "2"
 
 [workspace.package]

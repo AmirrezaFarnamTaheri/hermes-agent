@@ -132,6 +132,7 @@ test-whatsapp-bridge:
 [group('build')]
 build-rust:
     rust-anything build rust/redact-control-split-rs
+    rust-anything build rust/text-utils-rs
 
 # Run fmt, clippy, and workspace tests for Rust crates under rust/
 [group('check')]
