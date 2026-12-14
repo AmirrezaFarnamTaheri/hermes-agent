@@ -754,7 +754,8 @@ def dispatch_tool_search(args: dict[str, Any], *, current_tool_defs: list[dict[s
     tools_map: dict[str, dict[str, Any]] = {}
     available_sources = _available_source_summary(catalog)
     for position, query in enumerate(queries):
-        corpus = catalog + remote_entries[position]
+        extra = remote_entries[position]
+        corpus = catalog if not extra else catalog + extra
         hits = search_catalog(corpus, query, limit=limit)
         for h in hits:
             tools_map.setdefault(h.name, _shared_tool_record(h))

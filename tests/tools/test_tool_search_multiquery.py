@@ -243,6 +243,19 @@ class TestCatalogRanking:
 
         assert actual == expected
 
+    def test_token_mutation_invalidates_cached_tf_and_corpus_stats(self, issue_defs):
+        from tools.deferral import build_catalog, search_catalog
+        from tools.tool_search_catalog import _tokenize
+
+        catalog = build_catalog(issue_defs)
+        assert search_catalog(catalog, "zxqvuniquereassignedtoken", limit=3) == []
+
+        catalog[0]._tokens = _tokenize("zxqvuniquereassignedtoken")
+        assert search_catalog(catalog, "zxqvuniquereassignedtoken", limit=3) == [catalog[0]]
+
+        catalog[1]._tokens.append("zxqvuniqueappendedtoken")
+        assert search_catalog(catalog, "zxqvuniqueappendedtoken", limit=3) == [catalog[1]]
+
 
 # ---------------------------------------------------------------------------
 # Multi-query dispatch_tool_search
