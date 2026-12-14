@@ -12,42 +12,9 @@
  * Add new themes in `presets.ts` — no other code changes needed.
  */
 
-export interface DesktopThemeColors {
-  background: string
-  foreground: string
-  card: string
-  cardForeground: string
-  muted: string
-  mutedForeground: string
-  popover: string
-  popoverForeground: string
-  primary: string
-  primaryForeground: string
-  secondary: string
-  secondaryForeground: string
-  accent: string
-  accentForeground: string
-  border: string
-  input: string
-  /** Generic focus ring — buttons, inputs, etc. */
-  ring: string
-  /**
-   * Brand-accent stroke — focus rings, streaming cursors, active session
-   * pills, branded scrollbars, text selection. Falls back to `ring`.
-   * Aliased to the DS `--midground` token.
-   */
-  midground?: string
-  /** Auto-derived from `midground` luminance when omitted. */
-  midgroundForeground?: string
-  /** Composer outline / focus color. Falls back to `midground`. */
-  composerRing?: string
-  destructive: string
-  destructiveForeground: string
-  sidebarBackground?: string
-  sidebarBorder?: string
-  userBubble?: string
-  userBubbleBorder?: string
-}
+import type { ThemePresetColors } from '@hermes/shared/theme-presets'
+
+export type DesktopThemeColors = ThemePresetColors
 
 export interface DesktopThemeTypography {
   fontSans: string

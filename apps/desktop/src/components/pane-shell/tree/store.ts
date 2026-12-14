@@ -1618,62 +1618,6 @@ function markPaneUserPlaced(paneId: string) {
   }
 }
 
-/**
- * Dock `paneId` directly beside `anchorPaneId` — the "preview opens NEXT TO
- * the file tree" contract, position-aware: wherever the anchor lives (default
- * rail, flipped via ⌘\, dragged into a stack, tabbed into main), the pane
- * lands adjacent to it. Side rule: an anchor sitting right of the main zone
- * gets the pane on its LEFT (the rail slides open toward the chat — main
- * parity); an anchor left of main, stacked with it, or anywhere else gets it
- * on the RIGHT. Skipped when the USER has placed the pane themselves, or the
- * anchor isn't visible. Idempotent — a pane already beside its anchor is a
- * shape no-op.
- */
-export function dockPaneBeside(paneId: string, anchorPaneId: string) {
-  const tree = $layoutTree.get()
-
-  if (!tree || $userPlacedPanes.get().has(paneId)) {
-    return
-  }
-
-  const panes = registry.getArea('panes')
-  const anchor = findGroupOfPane(tree, anchorPaneId)
-
-  // Anchor must be a live, shown pane — never dock beside a hidden file tree.
-  if (!anchor || $hiddenTreePanes.get().has(anchorPaneId) || !panes.some(c => c.id === anchorPaneId)) {
-    return
-  }
-
-  // The uncloseable main workspace (session tiles are placement:'main' too,
-  // but closeable, so the uncloseable flag disambiguates).
-  const mainId = panes.find(c => {
-    const data = c.data as { placement?: string; uncloseable?: boolean } | undefined
-
-    return data?.placement === 'main' && data.uncloseable
-  })?.id
-
-  const order = allPaneIds(tree)
-
-  const anchorRightOfMain =
-    !!mainId && !anchor.panes.includes(mainId) && order.indexOf(anchorPaneId) > order.indexOf(mainId)
-
-  const pos: DropPosition = anchorRightOfMain ? 'left' : 'right'
-
-  // A dismissed pane re-enters HERE (beside the anchor), not via adoption's
-  // placement fallback — clear the record so the two never disagree.
-  if ($dismissedPanes.get().has(paneId)) {
-    setDismissed(paneId, false)
-  }
-
-  const next = findGroupOfPane(tree, paneId)
-    ? movePaneOp(tree, paneId, { groupId: anchor.id, pos })
-    : insertAtGroup(tree, anchor.id, paneId, pos, undefined, true, recalledEdgeWeights(paneId, anchorPaneId))
-
-  if (next && next !== tree) {
-    commit(next)
-  }
-}
-
 export function moveTreePane(paneId: string, target: { groupId: string; pos: DropPosition; before?: null | string }) {
   const tree = $layoutTree.get()
 

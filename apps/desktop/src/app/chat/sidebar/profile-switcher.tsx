@@ -1060,47 +1060,6 @@ function ProfileDropdownItem({
   )
 }
 
-// One at-rest gateway's profile row in the condensed dropdown — the dropdown
-// twin of RestSquare, carrying the same rollup (#91710).
-function RestDropdownItem({
-  agent,
-  colors,
-  gatewayLabel,
-  onSelect
-}: {
-  agent: FleetAgent
-  colors: Record<string, string>
-  gatewayLabel: string
-  onSelect: (agent: FleetAgent) => void
-}) {
-  const { t } = useI18n()
-  const p = t.profiles
-  const label = p.fleet.onGateway(agent.profile, gatewayLabel)
-  const summary = useProfileStatus(agent.profile, agent.connectionId)
-  const statusText = summary ? profileStatusLabel(p, summary) : null
-
-  return (
-    <ProfileLaunchContextMenu connectionId={agent.connectionId} label={label} profile={agent.profile}>
-      <DropdownMenuItem
-        aria-label={statusText ? `${label}, ${statusText}` : label}
-        className="min-w-0"
-        onSelect={() => onSelect(agent)}
-      >
-        <span className="flex min-w-0 items-center gap-1.5">
-          <ProfileGlyph
-            aria-hidden="true"
-            color={resolveProfileColor(agent.profile, colors)}
-            isDefault={agent.isDefault}
-            name={agent.profile}
-          />
-          <span className="truncate">{agent.profile}</span>
-          {summary && <ProfileStatusDot summary={summary} />}
-        </span>
-      </DropdownMenuItem>
-    </ProfileLaunchContextMenu>
-  )
-}
-
 interface ProfilePillProps {
   active: boolean
   // home / All / Manage are glyph action buttons (navigation, not identity).

@@ -76,20 +76,6 @@ export function wrapForMultiplexer(sequence: string): string {
  */
 export type ClipboardPath = 'native' | 'tmux-buffer' | 'osc52'
 
-export function getClipboardPath(): ClipboardPath {
-  const nativeAvailable = process.platform === 'darwin' && !process.env['SSH_CONNECTION']
-
-  if (nativeAvailable) {
-    return 'native'
-  }
-
-  if (process.env['TMUX']) {
-    return 'tmux-buffer'
-  }
-
-  return 'osc52'
-}
-
 export function shouldEmitClipboardSequence(env: NodeJS.ProcessEnv = process.env): boolean {
   const override = (
     env.HERMES_TUI_FORCE_OSC52 ??
@@ -431,11 +417,6 @@ function copyNative(text: string): boolean {
   }
 
   return false
-}
-
-/** @internal test-only */
-export function _resetLinuxCopyCache(): void {
-  linuxCopy = undefined
 }
 
 /**

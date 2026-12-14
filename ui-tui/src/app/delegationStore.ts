@@ -46,12 +46,6 @@ export const toggleOverlaySection = (title: string, defaultOpen: boolean) => {
   $overlaySectionsOpen.set({ ...state, [title]: !current })
 }
 
-export const getOverlaySectionOpen = (title: string, defaultOpen: boolean): boolean => {
-  const state = $overlaySectionsOpen.get()
-
-  return title in state ? state[title]! : defaultOpen
-}
-
 /** Merge a raw RPC response into the store.  Tolerant of partial/omitted fields. */
 export const applyDelegationStatus = (r: DelegationStatusResponse | null | undefined) => {
   if (!r) {

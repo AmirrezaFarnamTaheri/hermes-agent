@@ -12,7 +12,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { RowButton } from '@/components/ui/row-button'
 import { Switch } from '@/components/ui/switch'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
@@ -425,93 +424,5 @@ export function ListStripButton({
     >
       {children}
     </button>
-  )
-}
-
-interface CapRowProps {
-  /** Rendered in the switch slot instead of the Switch (e.g. an Install
-   *  button for not-yet-installed catalog rows). */
-  action?: ReactNode
-  active: boolean
-  busy?: boolean
-  enabled: boolean
-  meta?: ReactNode
-  onSelect: () => void
-  onToggle?: (checked: boolean) => void
-  rowId?: string
-  /** Second line under the name (category, description, status). Rows grow to h-11. */
-  subtitle?: ReactNode
-  title: string
-  toggleLabel?: string
-}
-
-// The one row used by all three lists. Fixed height, always-visible switch —
-// state reads from the switch + dimmed title, toggling never requires
-// selecting first. Off rows dim; the switch itself dims when off.
-export function CapRow({
-  action,
-  active,
-  busy,
-  enabled,
-  meta,
-  onSelect,
-  onToggle,
-  rowId,
-  subtitle,
-  title,
-  toggleLabel
-}: CapRowProps) {
-  return (
-    <div
-      className={cn(
-        // content-visibility:auto lets the browser skip layout/paint for
-        // offscreen rows — the Capabilities lists routinely hold 80+ entries.
-        // Row height is already fixed (h-8/h-11), so skipped rows keep their
-        // exact size and scrollbar geometry never jumps.
-        'group/row row-hover flex w-full shrink-0 items-center rounded-md [content-visibility:auto] hover:text-foreground',
-        subtitle ? 'h-11' : 'h-8',
-        active ? 'bg-(--ui-row-active-background) text-foreground' : 'text-(--ui-text-secondary)'
-      )}
-      id={rowId}
-    >
-      <RowButton
-        className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 pr-1.5 text-left"
-        onClick={onSelect}
-      >
-        <span className="min-w-0 flex-1">
-          <span
-            className={cn(
-              'block truncate text-[0.78rem]',
-              enabled ? 'font-medium text-foreground/85' : 'font-normal text-muted-foreground/60'
-            )}
-          >
-            {title}
-          </span>
-          {subtitle != null && (
-            <span className="flex min-w-0 items-center gap-1 text-[0.62rem] text-muted-foreground/50">
-              {typeof subtitle === 'string' ? <span className="truncate">{subtitle}</span> : subtitle}
-            </span>
-          )}
-        </span>
-        {meta != null && (
-          <span className="shrink-0 rounded bg-(--ui-bg-quinary) px-1 py-px text-[0.6rem] tabular-nums leading-3.5 text-(--ui-text-tertiary)">
-            {meta}
-          </span>
-        )}
-      </RowButton>
-      {action != null ? (
-        <span className="mr-1.5 flex shrink-0 items-center">{action}</span>
-      ) : (
-        <Switch
-          aria-label={toggleLabel ?? title}
-          checked={enabled}
-          className={cn('mr-1.5 shrink-0 cursor-pointer', !enabled && 'opacity-60')}
-          disabled={busy}
-          onCheckedChange={onToggle}
-          size="xs"
-          title={toggleLabel ?? title}
-        />
-      )}
-    </div>
   )
 }

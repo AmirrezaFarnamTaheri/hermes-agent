@@ -8,7 +8,6 @@ export type PendingRow = NonNullable<SessionInfo['pending_submissions']>[number]
 const shown = new Set<string>()
 
 export const markBubbleShown = (inputId?: string) => { if (inputId) { shown.add(inputId) } }
-export const resetBubbleLedger = () => shown.clear()
 
 // Rows the authority just moved queued → started whose bubble nobody painted.
 // Only a transition observed by THIS client counts: a resume snapshot's started
