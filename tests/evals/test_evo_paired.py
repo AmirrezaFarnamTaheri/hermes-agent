@@ -81,3 +81,19 @@ def test_interrupted_trial_survives_bulk_rejection(tmp_path, monkeypatch):
     wa.atomic_json_write(path, dict(record, applying=True))
     assert "by ID" in cmd._reject("skills", ["all"])
     assert path.exists()
+
+
+def test_offline_escalation_charges_both_attempts_and_skips_unapproved_or_unsafe(tmp_path):
+    oracle, baseline, candidate = [tmp_path / name for name in ("oracle", "baseline", "candidate")]
+    cases = [dict(case=k, fixture="v1", expected="ok", effects=[], escalation_allowed=k != "b") for k in "abcd"]
+    first = [dict(case=k, fixture="v1", observed="failed", effects=["save"] if k == "c" else [],
+                  claimed_done=False, cost_micros=5 if k == "d" else 3, elapsed_ms=10) for k in "abcd"]
+    second = [dict(r, effects=[], observed="ok", cost_micros=4) for r in first]
+    for path, rows in ((oracle, cases), (baseline, first), (candidate, second)):
+        path.write_text("\n".join(map(json.dumps, rows)))
+    result = compare(oracle, baseline, candidate, escalation_budget_micros=7)["adaptive"]
+    assert result["escalated"] == ["a"]
+    assert result["verified"] == 1
+    assert result["cost_micros_per_success"] == 18
+    assert result["p95_ms"] == 20
+    assert result["review_required"] == ["c"]

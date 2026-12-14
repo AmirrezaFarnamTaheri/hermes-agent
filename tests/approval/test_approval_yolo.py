@@ -74,3 +74,25 @@ def test_compression_rotation_publishes_the_child_row_with_the_live_flag(db):
     assert agent.session_id != "s1"
     assert session_yolo_enabled(session_row(db, agent.session_id)["model_config"])
     approval.clear_session(agent.session_id)
+
+
+def test_yolo_restore_and_teardown_are_profile_aware(tmp_path):
+    from agent.runtime_scope import bind_profile_scope
+    from approval.yolo import restore_gateway_yolo
+
+    key = "routed-session"
+    try:
+        restore_gateway_yolo(key, True)
+        with bind_profile_scope(tmp_path / "second", hydrate_secrets=False):
+            assert not approval.is_session_yolo_enabled(key)
+            restore_gateway_yolo(key, False)
+            assert not approval.is_session_yolo_enabled(key)
+            approval.enable_session_yolo(key)
+        assert approval.is_session_yolo_enabled(key)
+        approval.clear_session(key)
+        with bind_profile_scope(tmp_path / "second", hydrate_secrets=False):
+            assert not approval.is_session_yolo_enabled(key)
+            restore_gateway_yolo(key, True)
+            assert approval.is_session_yolo_enabled(key)
+    finally:
+        approval.clear_session(key)

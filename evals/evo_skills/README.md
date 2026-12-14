@@ -59,3 +59,11 @@ and bulk approval refuse partial results or a changed proposal. Rerun the evalua
 after a correction. Passing still requires human approval and the usual skill checks.
 The digest binds the proposed operation, not the underlying workspace. The operator
 is responsible for independent fixtures and trustworthy recorded results.
+
+For an offline routing experiment, replace the pending skill option with
+`--escalation-budget-micros 10000`. Set `escalation_allowed: true` only for
+fixtures where both routes have permission to see the inputs and perform the
+task. The adaptive arm uses the second recording once after an unclaimed
+baseline failure, only for effect-free cases within the combined cost limit.
+It charges both attempts and their sequential time. The oracle simulates a
+verifier. Results cannot authorize live routing or a skill promotion.

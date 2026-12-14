@@ -54,10 +54,10 @@ _YOLO_MODE_FROZEN: bool = is_truthy_value(os.getenv("HERMES_YOLO_MODE", ""))
 
 _lock = threading.RLock()  # re-entrant: a card settle checks and resolves under one hold
 _session_approved: dict[str | tuple[str, str], set] = {}
-_session_yolo: set[str] = set()
+_session_yolo: set[tuple[str, str]] = set()
 # Session keys whose launch YOLO (`hermes chat --yolo` session policy) was already seeded by
 # ``approval.yolo.apply_launch_yolo``: once per boundary, so a later `/yolo` off sticks.
-_launch_yolo_applied: set[str] = set()
+_launch_yolo_applied: set[tuple[str, str]] = set()
 _permanent_approved: set = set()
 # Routed multiplex profiles: one permanent allowlist per profile home (see ``_permanent_set``).
 _permanent_approved_by_home: dict[str, set] = {}
@@ -340,7 +340,7 @@ def _set_session_yolo(session_key: str, enabled: bool) -> None:
     if not session_key:
         return
     with _lock:
-        (_session_yolo.add if enabled else _session_yolo.discard)(session_key)
+        (_session_yolo.add if enabled else _session_yolo.discard)(_session_grant_key(session_key))
     _release_permission_mode_dependents(session_key)
 
 
@@ -364,8 +364,8 @@ def clear_session(session_key: str) -> None:
         for key in list(_session_approved):
             if key == session_key or (isinstance(key, tuple) and key[0] == session_key):
                 _session_approved.pop(key, None)
-        _session_yolo.discard(session_key)
-        _launch_yolo_applied.discard(session_key)
+        for grants in (_session_yolo, _launch_yolo_applied):
+            grants.difference_update([key for key in grants if key[0] == session_key])
         from approval.notify_lease import revoke_session_locked
         revoke_session_locked(session_key)
         for entry in _gateway_queues.pop(session_key, []):
@@ -389,7 +389,7 @@ def is_session_yolo_enabled(session_key: str) -> bool:
     if not session_key:
         return False
     with _lock:
-        return session_key in _session_yolo
+        return _session_grant_key(session_key) in _session_yolo
 
 
 def is_current_session_yolo_enabled() -> bool:

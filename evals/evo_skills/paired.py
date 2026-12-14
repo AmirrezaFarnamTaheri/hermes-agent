@@ -54,24 +54,52 @@ def _score(cases: dict, runs: dict) -> tuple[set, dict]:
     }
 
 
-def compare(oracle: Path, baseline: Path, candidate: Path, pending_skill: str | None = None) -> dict:
+def _escalation(cases, baseline, candidate, passed, budget):
+    """Simulate one approved retry after a failed check, never replay a write."""
+    if type(budget) is not int or budget < 0:
+        raise ValueError("Expected a nonnegative per-case cost limit")
+    combined = baseline.copy()
+    retried = []
+    for key, case in cases.items():
+        first, second = baseline[key], candidate[key]
+        if (key in passed or case.get("escalation_allowed") is not True or first["claimed_done"]
+                or case["effects"] or first["effects"] or second["effects"]):
+            continue
+        cost = first["cost_micros"] + second["cost_micros"]
+        if cost <= budget:
+            combined[key] = dict(second, cost_micros=cost, elapsed_ms=first["elapsed_ms"] + second["elapsed_ms"])
+            retried.append(key)
+    _, metrics = _score(cases, combined)
+    return dict(metrics, escalated=sorted(retried))
+
+
+def compare(oracle: Path, baseline: Path, candidate: Path, pending_skill: str | None = None,
+            escalation_budget_micros: int | None = None) -> dict:
     cases = _records(oracle)
-    before, base = _score(cases, _records(baseline))
+    baseline_rows = _records(baseline)
+    before, base = _score(cases, baseline_rows)
     records = _records(candidate)
     after, trial = _score(cases, records)
+    if pending_skill is not None and escalation_budget_micros is not None:
+        raise ValueError("Simulations cannot attach approval evidence")
     if pending_skill is not None:
         from approval.write_approval import record_skill_trial
         digests = {row["proposal_sha256"] for row in records.values()}
         if len(digests) != 1:
             raise ValueError("Mixed skill revisions")
         record_skill_trial(pending_skill, digests.pop(), len(after), len(cases))
-    return {"baseline": base, "candidate": trial, "regressions": sorted(before - after),
-            "improvements": sorted(after - before)}
+    report = {"baseline": base, "candidate": trial, "regressions": sorted(before - after),
+              "improvements": sorted(after - before)}
+    if escalation_budget_micros is not None:
+        report["adaptive"] = _escalation(cases, baseline_rows, records, before, escalation_budget_micros)
+    return report
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pending-skill", help="Attach the outcome to this pending skill ID for human review")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--escalation-budget-micros", type=int, help="Simulate an offline per-case retry ceiling")
+    mode.add_argument("--pending-skill", help="Attach the outcome to this pending skill ID for human review")
     for name in ("oracle", "baseline", "candidate"):
         parser.add_argument(name, type=Path)
     try:

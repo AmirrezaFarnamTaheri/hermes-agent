@@ -33,6 +33,21 @@ by the limit: a patch that lengthens an entry can still overflow, so the new
 text must be shortened (or another entry removed) to fit.
 :::
 
+## Project notes in the local CLI
+
+Use `/memory project set runtime new Python 3.14` inside a Git worktree.
+Use `/memory project list` to see revision IDs. To replace a value, substitute
+the current revision for `new`. A stale revision is refused. Use
+`/memory project undo runtime REV` to restore the previous value once, or
+`/memory project forget runtime REV` to delete both values.
+
+Notes are private to the profile and worktree by default. To include a fact
+in future CLI requests to the model, use `/memory project share runtime REV`.
+Sharing changes the revision. Use the new revision to unshare, edit or undo.
+Each edit or undo resets sharing. Unsharing stops future recall and cannot
+retract data already sent. The CLI includes up to 4096 characters of shared
+facts per turn in key order. It skips records that do not fit.
+
 ## How Memory Appears in the System Prompt
 
 At the start of every session, memory entries are loaded from disk and rendered into the system prompt as a frozen block:
