@@ -526,3 +526,111 @@ def test_mark_exhausted_trips_circuit_for_transient_failures():
     for _ in range(3):
         pool._mark_exhausted(pool.entries()[0], 429, persist=False)
     assert effective_circuit_state(pool.entries()[0]) == CIRCUIT_OPEN
+
+
+def test_pre_dispatch_admission_blocks_or_rotates_and_reclaim_checks_circuit(monkeypatch):
+    import time as time_mod
+    from agent.credential_pool_health import CIRCUIT_HALF_OPEN, CredentialPoolAdmissionError
+    from agent.turn_api_call import perform_api_call
+
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(time_mod, "time", lambda: now[0])
+
+    pool = CredentialPool("openrouter", [_api_entry("k1", "primary", priority=0), _api_entry("k2", "backup", priority=1)])
+    for _ in range(3):
+        pool.record_failure("k1", status_code=503)
+    assert effective_circuit_state(pool.entries()[0]) == CIRCUIT_OPEN
+    # Explicit acquire_lease and reclaim/peek must reject circuit-open k1.
+    assert pool.acquire_lease("k1") is None
+    assert pool.reclaim("k1") is None
+    pool._current_id = "k1"
+    assert pool.peek().id == "k2"
+
+    # perform_api_call rotates cleanly from circuit-open k1 to healthy k2 before dispatching.
+    dispatched = []
+    agent = _stub_agent(pool)
+
+    def _apply_rotated(entry):
+        agent._credential_pool_entry_id = entry.id
+        agent.api_key = entry.runtime_api_key
+        return True
+
+    agent._apply_rotated_credential = _apply_rotated
+    monkeypatch.setattr(
+        "hermes_cli.middleware.run_llm_execution_middleware",
+        lambda *_a, **_kw: dispatched.append(agent.api_key) or SimpleNamespace(id="resp-ok"),
+    )
+    verdict = perform_api_call(
+        agent,
+        api_kwargs={"model": "x"},
+        _original_api_kwargs={"model": "x"},
+        _llm_middleware_trace=[],
+        _moa_prepared_request=None,
+        _retry=SimpleNamespace(restart_with_redirected_messages=False),
+        thinking_spinner=None,
+        retry_count=0,
+        api_call_count=1,
+        api_request_id="req-rot",
+        effective_task_id="task-1",
+        turn_id="turn-1",
+        interrupted=False,
+    )
+    assert verdict.action == "fallthrough"
+    assert dispatched == ["sk-or-k2"]
+
+    # When all credentials are open, perform_api_call raises CredentialPoolAdmissionError without dispatching.
+    for _ in range(3):
+        pool.record_failure("k2", status_code=503)
+    calls_before = len(dispatched)
+    with pytest.raises(CredentialPoolAdmissionError) as exc:
+        perform_api_call(
+            agent,
+            api_kwargs={"model": "x"},
+            _original_api_kwargs={"model": "x"},
+            _llm_middleware_trace=[],
+            _moa_prepared_request=None,
+            _retry=SimpleNamespace(restart_with_redirected_messages=False),
+            thinking_spinner=None,
+            retry_count=0,
+            api_call_count=1,
+            api_request_id="req-blocked",
+            effective_task_id="task-1",
+            turn_id="turn-1",
+            interrupted=False,
+        )
+    assert exc.value.status_code == 429
+    assert exc.value.retry_after is not None and exc.value.retry_after > 0
+    assert len(dispatched) == calls_before
+
+    # Advance into half-open window: first lease succeeds, second concurrent lease is rejected.
+    now[0] += 35.0
+    assert effective_circuit_state(pool.entries()[0], now=now[0]) == CIRCUIT_HALF_OPEN
+    probe_lease = pool.acquire_lease("k1")
+    assert probe_lease == "k1"
+    assert pool.acquire_lease("k1") is None
+    pool.release_lease(probe_lease)
+
+
+def test_stale_failure_after_rotation_or_reset_is_ignored(tmp_path, monkeypatch):
+    from agent.credential_persistence import fingerprint_secret_value
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    monkeypatch.delenv("OPENROUTER_API_KEYS", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-old-token")
+    (tmp_path / "hermes").mkdir(parents=True, exist_ok=True)
+    pool = load_pool("openrouter")
+    old_fp = fingerprint_secret_value("sk-old-token")
+    t_before = 1_700_000_000.0
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-new-token")
+    pool = load_pool("openrouter")
+    cur_entry = pool.entries()[0]
+
+    # Delayed failure carrying old key fingerprint must not poison the new key.
+    pool.record_failure(cur_entry.id, status_code=503, token_fingerprint=old_fp)
+    assert pool.health_snapshots()[0].error_count == 0
+
+    # Failure whose request started before a manual reset must also be ignored.
+    pool.record_failure(cur_entry.id, status_code=503)
+    pool.reset_status(cur_entry.id)
+    pool.record_failure(cur_entry.id, status_code=503, started_at=t_before)
+    assert pool.health_snapshots()[0].consecutive_failures == 0

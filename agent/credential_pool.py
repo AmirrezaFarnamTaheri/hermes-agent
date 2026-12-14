@@ -2168,27 +2168,25 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
     def _acquire_lease_under_lock(
         self, credential_id: Optional[str],
     ) -> tuple[Optional[str], list[PooledCredential]]:
+        from agent.credential_pool_health import reserve_probe_if_half_open
         with self._lock:
-            if credential_id:
-                self._active_leases[credential_id] = self._active_leases.get(credential_id, 0) + 1
-                self._current_id = credential_id
-                return credential_id, []
-
             available, pending_refresh = self._available_entries(clear_expired=True, refresh=True)
             available = self._eligible(available)
-            if not available:
-                return None, pending_refresh
-
-            below_cap = [e for e in available if self._active_leases.get(e.id, 0) < self._max_concurrent]
-            chosen = min(
-                below_cap or available,
-                key=lambda entry: (self._active_leases.get(entry.id, 0), entry.priority),
-            )
+            if credential_id:
+                chosen = next((e for e in available if e.id == credential_id), None)
+                if chosen is None:
+                    return None, [e for e in pending_refresh if e.id == credential_id]
+                pending = []
+            else:
+                if not available:
+                    return None, pending_refresh
+                below_cap = [e for e in available if self._active_leases.get(e.id, 0) < self._max_concurrent]
+                chosen = min(below_cap or available, key=lambda entry: (self._active_leases.get(entry.id, 0), entry.priority))
+                pending = pending_refresh
             self._active_leases[chosen.id] = self._active_leases.get(chosen.id, 0) + 1
             self._current_id = chosen.id
-            from agent.credential_pool_health import reserve_probe_if_half_open
             reserve_probe_if_half_open(self.__dict__.setdefault("_half_open_probes", {}), chosen)
-            return chosen.id, pending_refresh
+            return chosen.id, pending
 
     def release_lease(self, credential_id: str) -> None:
         with self._lock:

@@ -82,6 +82,25 @@ _SHARED_SWRR_LOCK = threading.Lock()
 _SHARED_SWRR: dict[tuple[str, str], SmoothWeightedRR] = {}
 
 
+class CredentialPoolAdmissionError(RuntimeError):
+    """Raised before dispatch when no pooled credential passes circuit/quota admission."""
+
+    def __init__(self, message: str, *, retry_after: Optional[float] = None) -> None:
+        super().__init__(message)
+        self.status_code = 429
+        self.retry_after = retry_after
+
+
+def entry_token_fingerprint(entry: Any) -> Optional[str]:
+    """Return fingerprint for *entry*'s live runtime secret first, else persisted ``secret_fingerprint``."""
+    tok = getattr(entry, "runtime_api_key", None)
+    if tok:
+        return fingerprint_secret_value(tok)
+    extra = getattr(entry, "extra", None)
+    fp = extra.get("secret_fingerprint") if isinstance(extra, dict) else None
+    return str(fp) if fp else None
+
+
 @dataclass(frozen=True)
 class CredentialHealthSnapshot:
     """Secret-free health and load-balancing telemetry for one pooled credential."""
@@ -664,9 +683,7 @@ class CredentialPoolHealthMixin:
             if entry is None:
                 return None
             if token_fingerprint is not None:
-                cur_fp = entry.extra.get("secret_fingerprint") or (
-                    fingerprint_secret_value(entry.runtime_api_key) if entry.runtime_api_key else None
-                )
+                cur_fp = entry_token_fingerprint(entry)
                 if cur_fp and cur_fp != token_fingerprint:
                     return entry
             prev_extra = entry.extra if isinstance(entry.extra, dict) else {}
@@ -697,13 +714,21 @@ class CredentialPoolHealthMixin:
         error_reason: Optional[str] = None,
         persist: bool = False,
         trip_circuit: bool = True,
+        started_at: Optional[float] = None,
+        token_fingerprint: Optional[str] = None,
     ) -> Any:
-        """Record a request failure without necessarily benching cooldown TTL (trips circuit after threshold)."""
+        """Record a request failure, ignoring stale pre-rotation or pre-reset completions."""
         with self._lock:
             target_id = credential_id or self._current_id
             entry = self._find(lambda e: e.id == target_id) if target_id else None
             if entry is None:
                 return None
+            if token_fingerprint is not None:
+                cur_fp = entry_token_fingerprint(entry)
+                if cur_fp and cur_fp != token_fingerprint:
+                    return entry
+            if started_at is not None and entry.status_cleared_at and started_at < entry.status_cleared_at:
+                return entry
             if isinstance(probes := getattr(self, "_half_open_probes", None), dict):
                 probes.pop(entry.id, None)
             updated_extra = updated_extra_on_failure(entry.extra, trip_circuit=trip_circuit)

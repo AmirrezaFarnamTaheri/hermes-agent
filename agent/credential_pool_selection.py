@@ -569,16 +569,9 @@ class CredentialPoolSelectionMixin:
             return self._record_pick(entry, available)
 
     def peek(self, *, model: Optional[str] = None, endpoint_url: Optional[str] = None) -> Optional[PooledCredential]:
-        from agent.credential_pool import credential_pool_entry_serves_endpoint
-        from agent.credential_pool_health import CIRCUIT_OPEN, effective_circuit_state
         with self._lock:
             current = self._current_unlocked()
-            if (
-                current is not None
-                and model is None
-                and (endpoint_url is None or credential_pool_entry_serves_endpoint(current, endpoint_url))
-                and (bool(getattr(self, "_allow_circuit_fail_open", False)) or effective_circuit_state(current) != CIRCUIT_OPEN)
-            ):
+            if current is not None and model is None and self._eligible([current], endpoint_url):
                 return current
             available = self._eligible(self._available_entries(model=model)[0], endpoint_url)
             return next((e for e in available if current and e.id == current.id), next(iter(available), None))
@@ -593,7 +586,7 @@ class CredentialPoolSelectionMixin:
         if any(e.id == credential_id for e in pending):
             self._refresh_pending_entries([e for e in pending if e.id == credential_id])
         with self._lock, self._store_synced():
-            available = self._available_entries(clear_expired=True, refresh=True, model=model)[0]
+            available = self._eligible(self._available_entries(clear_expired=True, refresh=True, model=model)[0])
         return next((e for e in available if e.id == credential_id), None)
 
 
