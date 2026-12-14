@@ -124,3 +124,12 @@ def test_history_from_the_gateway_loader_is_checked_too(tmp_path, monkeypatch):
 
     assert summary.call_count == 0
     assert current.call_count == 1
+
+
+def test_live_exact_ids_do_not_require_transcript_bodies():
+    from types import SimpleNamespace
+    from agent.context_compressor import _DB_PERSISTED_MARKER
+    from agent.conversation_compression_watermark import held_history_predates_commit
+
+    store = SimpleNamespace(messages=SimpleNamespace(active_message_ids=lambda sid: (12, 13)))
+    assert not held_history_predates_commit("s", [{"_row_id": 13, _DB_PERSISTED_MARKER: True}], persistence=store)

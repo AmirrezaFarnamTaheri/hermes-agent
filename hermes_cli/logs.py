@@ -273,22 +273,23 @@ def _read_last_n_lines(path: Path, n: int) -> list:
 
         with open(path, "rb") as f:
             chunk_size = 8192
-            lines = []
+            chunks = []
+            newlines = 0
             pos = size
-            while pos > 0 and len(lines) <= n + 1:
+            while pos > 0 and newlines <= n:
                 read_size = min(chunk_size, pos)
                 pos -= read_size
                 f.seek(pos)
-                chunk_lines = f.read(read_size).split(b"\n")
-                if lines:
-                    # Join the chunk's trailing partial line with our leading partial line.
-                    lines[0] = chunk_lines[-1] + lines[0]
-                    lines = chunk_lines[:-1] + lines
-                else:
-                    lines = chunk_lines
+                chunk = f.read(read_size)
+                chunks.append(chunk)
+                newlines += chunk.count(b"\n")
                 chunk_size = min(chunk_size * 2, 65536)
-            decoded = [raw.decode("utf-8", errors="replace") + "\n" for raw in lines if raw.strip()]
-            return decoded[-n:]
+            # Join once even for a multi-megabyte line. Match text-mode reads
+            # for blank lines, CRLF and a final line without a terminator.
+            data = b"".join(reversed(chunks))
+            encoding = "utf-8-sig" if pos == 0 else "utf-8"
+            text = data.decode(encoding, errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            return text.splitlines(keepends=True)[-n:]
     except Exception:
         return _read_all_lines(path)[-n:]
 

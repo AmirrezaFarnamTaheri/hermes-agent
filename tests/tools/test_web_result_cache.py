@@ -371,3 +371,23 @@ def test_eviction_reclaims_only_dedicated_bodies(_isolated_cache, monkeypatch):
     assert extract_cache_get("https://example.org/a") is None
     assert extract_cache_get("https://example.org/c")["content"] == "c"
     assert spill.read_text() == "keep"
+
+
+def test_profile_bound_and_byte_limited_search(monkeypatch):
+    memo = SearchMemo()
+    monkeypatch.setattr(wrc, "hermes_home_key", lambda: "first")
+    memo.store("p", "q", 5, _ok_response())
+    monkeypatch.setattr(wrc, "hermes_home_key", lambda: "second")
+    assert memo.lookup("p", "q", 5) is None
+    monkeypatch.setattr(wrc, "_SEARCH_MAX_BYTES", 32)
+    memo.store("p", "q", 5, _ok_response())
+    assert memo.lookup("p", "q", 5) is None
+
+
+def test_extract_byte_budget_counts_utf8_bytes(monkeypatch, _isolated_cache):
+    monkeypatch.setattr(wrc, "_EXTRACT_MAX_BYTES", 5)
+    assert extract_cache_put("https://example.org/a", "界")
+    assert extract_cache_put("https://example.org/b", "界")
+    assert extract_cache_get("https://example.org/a") is None
+    assert extract_cache_get("https://example.org/b")["content"] == "界"
+    assert not extract_cache_put("https://example.org/c", "界界")

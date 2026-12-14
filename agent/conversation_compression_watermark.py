@@ -132,6 +132,8 @@ def held_history_predates_commit(
         return False
     try:
         archived = bool(exact) and not exact <= set(persistence.messages.active_message_ids(session_id))
+        if not archived and not uids:
+            return False  # Every persisted row has already been proved active by id.
         transcript = persistence.messages.read_transcript(session_id)
         archived = archived or not uids <= {row.message_uid for row in transcript if row.message_uid}
         if not archived:
