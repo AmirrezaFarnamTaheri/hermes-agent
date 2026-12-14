@@ -26,6 +26,7 @@ const TERMINAL = detectTerminalGraphics()
 // A small LRU: kitty entries drop their transmit once written, but half-block
 // grids stay resident.
 const RENDER_CACHE_MAX = 48
+const PLACED_CACHE_MAX = 128
 
 interface RenderEntry {
   pending: Promise<ImageRenderResult | null>
@@ -53,6 +54,21 @@ const usableRender = (key: string): ImageRenderResult | null => {
   }
 
   return result
+}
+
+const rememberPlaced = (color: string, size: string) => {
+  placed.delete(color)
+  placed.set(color, size)
+
+  while (placed.size > PLACED_CACHE_MAX) {
+    const oldest = placed.keys().next().value
+
+    if (oldest === undefined) {
+      break
+    }
+
+    placed.delete(oldest)
+  }
 }
 
 const remember = (key: string, entry: RenderEntry) => {
@@ -105,7 +121,7 @@ const requestRender = (
         if (res.mode === 'kitty' && res.transmit) {
           try {
             write(res.transmit)
-            placed.set(res.color ?? '', sizeOf(res))
+            rememberPlaced(res.color ?? '', sizeOf(res))
           } catch {
             // a dead tty paints nothing either way
           }

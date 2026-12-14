@@ -1195,8 +1195,8 @@ def plan_cache_sections_for_destination(
     the user turned caching off (#76085).
     """
     from agent.prompt_caching import (
-        build_prompt_cache_plan, effective_cache_ttl, envelope_tool_part_cache_markers_supported,
-        strip_anthropic_cache_control, strip_anthropic_tool_cache_control,
+        _strip_prior_decoration, build_prompt_cache_plan, effective_cache_ttl,
+        envelope_tool_part_cache_markers_supported, strip_anthropic_tool_cache_control,
     )
     # The policy function reads agent.* only as fallbacks for kwargs we don't pass; blank_cache_policy_stub
     # is the only sanctioned stub so _cache_disabled cannot be left off again (#76085).
@@ -1204,8 +1204,7 @@ def plan_cache_sections_for_destination(
     dest = dict(provider=provider, base_url=base_url, api_mode=api_mode, model=model)
     should_cache, native_layout = anthropic_prompt_cache_policy(stub, **dest)
     if not should_cache:
-        canonical_messages = copy.deepcopy(messages or [])
-        strip_anthropic_cache_control(canonical_messages)
+        canonical_messages = _strip_prior_decoration([dict(m) if isinstance(m, dict) else m for m in (messages or [])])
         return canonical_messages, strip_anthropic_tool_cache_control(tools)
     plan = build_prompt_cache_plan(
         messages, tools,

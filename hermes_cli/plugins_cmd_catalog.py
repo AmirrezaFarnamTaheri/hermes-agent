@@ -86,6 +86,7 @@ def write_catalog_sidecar_record(target: Path, catalog: dict, sha: str) -> None:
 
 
 def write_catalog_sidecar(target: Path, entry: PluginCatalogEntry, sha: Optional[str] = None) -> None:
+    """Compatibility wrapper forwarding to :func:`write_catalog_sidecar_record`."""
     write_catalog_sidecar_record(
         target,
         {"name": entry.name, "repo": entry.repo, "tier": entry.tier},

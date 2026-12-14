@@ -43,9 +43,6 @@ const ctrlChar = (letter: string) => String.fromCharCode(letter.charCodeAt(0) - 
 
 export const fixedSessionColumnStyle = () => ({ flexShrink: 0 })
 
-export const activeSessionCountLabel = (count: number) =>
-  count === 1 ? messages().pickers.session.liveSessionsOne(1) : messages().pickers.session.liveSessionsOther(count)
-
 export const sessionsCountLabel = (liveCount: number, resumableCount: number) =>
   messages().pickers.session.counts(liveCount, resumableCount)
 
@@ -151,8 +148,6 @@ export const orchestratorGlobalHotkeyHintSegments = (): OrchestratorHintSegment[
 }
 
 const hintText = (segments: readonly OrchestratorHintSegment[]) => segments.map(segment => segment.text).join('')
-
-export const orchestratorContextHint = (newSelected: boolean) => hintText(orchestratorContextHintSegments(newSelected))
 
 export const orchestratorGlobalHotkeyHint = () => hintText(orchestratorGlobalHotkeyHintSegments())
 

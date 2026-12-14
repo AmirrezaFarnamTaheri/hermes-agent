@@ -243,6 +243,19 @@ class TestCatalogRanking:
 
         assert actual == expected
 
+    def test_token_mutation_invalidates_cached_tf_and_corpus_stats(self, issue_defs):
+        from tools.deferral import build_catalog, search_catalog
+        from tools.tool_search_catalog import _tokenize
+
+        catalog = build_catalog(issue_defs)
+        assert search_catalog(catalog, "zxqvuniquereassignedtoken", limit=3) == []
+
+        catalog[0]._tokens = _tokenize("zxqvuniquereassignedtoken")
+        assert search_catalog(catalog, "zxqvuniquereassignedtoken", limit=3) == [catalog[0]]
+
+        catalog[1]._tokens.append("zxqvuniqueappendedtoken")
+        assert search_catalog(catalog, "zxqvuniqueappendedtoken", limit=3) == [catalog[1]]
+
 
 # ---------------------------------------------------------------------------
 # Multi-query dispatch_tool_search
@@ -536,3 +549,24 @@ class TestConfigAndSchema:
         describe_params = schemas["tool_describe"]["parameters"]
         assert describe_params["required"] == ["names"]
         assert describe_params["properties"]["names"]["type"] == "array"
+
+
+class TestSearchIndexCacheInvalidation:
+    def test_inplace_token_mutation_and_rename_invalidate_index(self, issue_defs):
+        from tools.deferral import build_catalog, search_catalog
+        from tools.tool_search_catalog import _cached_search_index
+
+        catalog = build_catalog(issue_defs)
+        assert [h.name for h in search_catalog(catalog, "slack", limit=5)] == ["mq_slack_post_message"]
+
+        # Same-length in-place replacement of _tokens must invalidate cached TF + postings.
+        target = next(e for e in catalog if e.name == "mq_slack_post_message")
+        target._tokens[0] = "zephyr"
+        assert search_catalog(catalog, "zephyr", limit=5)[0].name == "mq_slack_post_message"
+
+        # In-place name change must invalidate exact-name index without list reconstruction.
+        target.name = "mq_renamed_post_message"
+        exact_idx = _cached_search_index(catalog)[2]
+        assert "mq_renamed_post_message" in exact_idx
+        assert "mq_slack_post_message" not in exact_idx
+        assert search_catalog(catalog, "mq_renamed_post_message", limit=5)[0].name == "mq_renamed_post_message"

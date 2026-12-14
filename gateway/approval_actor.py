@@ -108,18 +108,6 @@ def approval_commands(choice: Optional[str] = None) -> tuple[str, ...]:
     return ("deny",) if choice == "deny" else ("approve",)
 
 
-def _refusal_name(authority: dict, commands: tuple[str, ...]) -> str:
-    """What a refusal names: the answer's admin-only command under ``approvers: ["*"]`` (the slash
-    policy refused it), else the requester."""
-    from gateway.slash_access import _coerce_id_list
-
-    if authority.get("approvers_only") is True and commands:
-        return _NO_REQUESTER  # existing translated "admin or listed approver" message
-    if commands and "*" in _coerce_id_list(authority.get("approvers")):
-        return _ADMIN_ONLY + commands[0]
-    return str(authority.get("requester_name") or authority.get("requester_id") or _NO_REQUESTER)
-
-
 def runner_answer_policy(source: Any):
     """Slash policy of the profile whose bot received *source*: the one the text ``/approve`` uses."""
     from gateway.run import _gateway_runner_ref

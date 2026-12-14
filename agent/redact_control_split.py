@@ -11,6 +11,8 @@ from bisect import bisect_left
 # Control / zero-width characters that can split a token body (``sk-abc\x1bdef``,
 # ``ghp_abc\n123``) and escape the contiguous prefix regexes.
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202f\u2060\ufeff]")
+_LINE_BREAK_RE = re.compile(r"[\t\n\r]")
+_NON_TOKEN_BODY_RE = re.compile(r"[^A-Za-z0-9_.\-+/]")
 
 # A complete escape sequence, in the utils/text.py shapes: 7-/8-bit CSI, nF (``ESC ( B`` from
 # ``tput sgr0``), SS2/SS3 + one char (``ESC O A``), and the cursor escapes ``ESC 7/8/=/>/M``.
@@ -24,30 +26,37 @@ _CSI_SEQ_RE = re.compile(
     r"|\x1b(?:[\x20-\x2f]+[\x30-\x7e]|[NO][^\x00-\x1f\x7f]|[78=>M])"
 )
 
+# Single-pass noise scanner: CSI/escape branch MUST precede lone control chars so complete
+# escape sequences consume as one span while orphan ESC falls through to _CONTROL_CHARS_RE
+# and orphan 0x9b (not in _CONTROL_CHARS_RE) stays live.
+_NOISE_SPAN_RE = re.compile(f"{_CSI_SEQ_RE.pattern}|{_CONTROL_CHARS_RE.pattern}")
+
 # Union of every _PREFIX_PATTERNS body class (incl. the ``/`` of Google's ``1//0``): a shadow match
 # may only span token-body chars or stripped noise. ``=`` is excluded so a KEY=value separator never
 # lets a match span unrelated text; only trailing base64 padding (``glc_…==``) may hold it.
 _TOKEN_BODY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.+/")
 
 
-def _strip_shadow(text: str) -> tuple:
+def _strip_shadow(text: str) -> tuple[str, bytearray, list[int]]:
     """``(shadow, noise, orig_idx)``: ``text`` minus complete CSI sequences and lone control chars;
     ``noise[i]`` is truthy for each stripped byte of ``text``; ``orig_idx`` maps shadow -> text."""
-    shadow, noise, orig_idx = [], bytearray(len(text)), []
-    i = 0
-    while i < len(text):
-        c = text[i]
-        csi = _CSI_SEQ_RE.match(text, i) if c in "\x1b\x9b" else None
-        if csi:
-            noise[i:csi.end()] = b"\x01" * (csi.end() - i)
-            i = csi.end()
-            continue
-        if _CONTROL_CHARS_RE.match(c):
-            noise[i] = 1
-        else:
-            shadow.append(c)
-            orig_idx.append(i)
-        i += 1
+    n = len(text)
+    noise = bytearray(n)
+    shadow: list[str] = []
+    orig_idx: list[int] = []
+    pos = 0
+    for match in _NOISE_SPAN_RE.finditer(text):
+        start, end = match.span()
+        if start > pos:
+            shadow.append(text[pos:start])
+            orig_idx.extend(range(pos, start))
+        noise[start:end] = b"\x01" * (end - start)
+        pos = end
+    if pos == 0:
+        return text, noise, list(range(n))
+    if pos < n:
+        shadow.append(text[pos:])
+        orig_idx.extend(range(pos, n))
     return "".join(shadow), noise, orig_idx
 
 
@@ -86,7 +95,9 @@ def mask_control_split_tokens(text: str, mask_fn, prefix_re: re.Pattern,
     for start, end, plain in _union(spans):
         if not plain:
             out.append(text[pos:start])
-            out.append(mask_fn("".join(c for k, c in enumerate(text[start:end]) if not noise[start + k])))
+            raw_span = text[start:end]
+            clean_span = "".join(c for k, c in enumerate(raw_span) if not noise[start + k]) if b"\x01" in noise[start:end] else raw_span
+            out.append(mask_fn(clean_span))
             pos = end
     out.append(text[pos:])
     return "".join(out)
@@ -99,9 +110,11 @@ def _candidate_spans(text, shadow, noise, orig_idx, pattern, prefix_re, skip):
         start = orig_idx[body_start]
         end = orig_idx[m.end(1) - 1] + 1
         span = text[start:end]
-        if skip is not None and skip(m, "".join(
-                c for k, c in enumerate(re.split(r"[\t\n\r]", span, maxsplit=1)[0]) if not noise[start + k])):
-            continue
+        if skip is not None:
+            head = _LINE_BREAK_RE.split(span, maxsplit=1)[0]
+            field = "".join(c for k, c in enumerate(head) if not noise[start + k]) if b"\x01" in noise[start:start + len(head)] else head
+            if skip(m, field):
+                continue
         # A span crossing a LINE boundary whose fragment already self-matches is a complete token
         # followed by another line (``ghp_<tok>\nbutton`` must keep ``button``): never join across
         # it. Clip to the first line instead, and mask that when it is itself a token split by
@@ -114,10 +127,14 @@ def _candidate_spans(text, shadow, noise, orig_idx, pattern, prefix_re, skip):
             end = orig_idx[line_end - 1] + 1
             span = text[start:end]
             glued_left = start > 0 and noise[start - 1]
-            if not (glued_left or any(noise[start:end])) or not prefix_re.fullmatch(body):
+            if not (glued_left or (b"\x01" in noise[start:end])) or not prefix_re.fullmatch(body):
                 continue
-        if (all(noise[start + k] or c in _TOKEN_BODY_CHARS for k, c in enumerate(span.rstrip("=")))
-                and (end >= len(text) or text[end] != "=")):
+        trimmed = span.rstrip("=")
+        if b"\x01" not in noise[start:start + len(trimmed)]:
+            body_ok = _NON_TOKEN_BODY_RE.search(trimmed) is None
+        else:
+            body_ok = all(noise[start + k] or c in _TOKEN_BODY_CHARS for k, c in enumerate(trimmed))
+        if body_ok and (end >= len(text) or text[end] != "="):
             yield start, end, False
 
 

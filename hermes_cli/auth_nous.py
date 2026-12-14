@@ -1061,11 +1061,7 @@ def refresh_nous_oauth_pure(
     timeout_seconds: float = 15.0, insecure: Optional[bool] = None, ca_bundle: Optional[str] = None,
     force_refresh: bool = False,
     on_state_update: Optional[Callable[[dict[str, Any], str], None]] = None) -> dict[str, Any]:
-    """Refresh Nous OAuth state without mutating auth.json directly.
-
-    ``on_state_update`` fires after a successful access-token refresh so callers owning persistent
-    state can save the rotated refresh token before later validation can fail.
-    """
+    """Compatibility wrapper forwarding to :func:`refresh_nous_oauth_from_state`."""
     return refresh_nous_oauth_from_state(
         {
             "access_token": access_token, "refresh_token": refresh_token, "client_id": client_id,

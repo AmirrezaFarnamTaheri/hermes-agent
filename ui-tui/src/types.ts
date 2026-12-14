@@ -81,22 +81,6 @@ export interface SubagentAggregate {
   totalTools: number
 }
 
-export interface DelegationStatus {
-  active: {
-    depth?: number
-    goal?: string
-    model?: null | string
-    parent_id?: null | string
-    started_at?: number
-    status?: string
-    subagent_id?: string
-    tool_count?: number
-  }[]
-  max_concurrent_children?: number
-  max_spawn_depth?: number
-  paused: boolean
-}
-
 export interface ApprovalReq {
   sharedControl?: SharedControl
   // false when the backend won't honor a permanent allow → hide "Always allow".

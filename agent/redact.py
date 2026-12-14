@@ -1387,7 +1387,7 @@ def _redact_assignments(text: str, *, mask_nonreusable: bool = False) -> str:
     # above never sees them — the traceback / pytest-introspection leak shape.
     if ":" in text and "'" in text:
         text = _redact_python_repr_fields(text)
-    if ":" in text:
+    if ":" in text and ('"' in text or "'" in text):
         text = _NUMERIC_FIELD_RE.sub(_redact_numeric_field, text)
 
     # YAML after JSON; unwrap scalars before the shared assignment gate so

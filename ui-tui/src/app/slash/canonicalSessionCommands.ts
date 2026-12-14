@@ -225,15 +225,6 @@ export function rewindBusyText(error: unknown, intent: 'retry' | 'rewind' | 'und
   return t(data.field === 'compression' ? 'slashCmd.core.busy.compressing' : 'slashCmd.core.busy.replying', intent)
 }
 
-interface CommittedResult {
-  api_calls?: number
-  estimated_cost_usd?: number
-  input_tokens?: number
-  model?: string
-  output_tokens?: number
-  total_tokens?: number
-}
-
 const NO_ROUTE: SessionAccountUsage = { lines: [], nous_lines: [], nous_route: false }
 
 /** `/usage`: main's session totals panel. The owner's `session.stats` is the same session-cumulative

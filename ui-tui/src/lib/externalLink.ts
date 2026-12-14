@@ -1,7 +1,5 @@
 import { isIP } from 'node:net'
 
-import { useEffect, useMemo, useState } from 'react'
-
 const titleCache = new Map<string, string>()
 const titleInflight = new Map<string, Promise<string>>()
 const titleSubs = new Map<string, Set<(value: string) => void>>()
@@ -401,36 +399,6 @@ export function fetchLinkTitle(url: string): Promise<string> {
   titleInflight.set(key, promise)
 
   return promise
-}
-
-export function useLinkTitle(url?: null | string): string {
-  const normalizedUrl = useMemo(() => (url ? normalizeExternalUrl(url) : ''), [url])
-  const key = useMemo(() => (normalizedUrl ? titleCacheKey(normalizedUrl) : ''), [normalizedUrl])
-  const [title, setTitle] = useState(() => (key ? (titleCache.get(key) ?? '') : ''))
-
-  useEffect(() => {
-    setTitle(key ? (titleCache.get(key) ?? '') : '')
-
-    if (!key || !isTitleFetchable(normalizedUrl)) {
-      return
-    }
-
-    const subs = titleSubs.get(key) ?? new Set<(value: string) => void>()
-
-    subs.add(setTitle)
-    titleSubs.set(key, subs)
-    void fetchLinkTitle(normalizedUrl)
-
-    return () => {
-      subs.delete(setTitle)
-
-      if (!subs.size) {
-        titleSubs.delete(key)
-      }
-    }
-  }, [key, normalizedUrl])
-
-  return title
 }
 
 export function __resetLinkTitleCache(): void {

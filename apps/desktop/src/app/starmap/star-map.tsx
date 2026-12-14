@@ -13,7 +13,7 @@ import { registerStarMapContextMenu } from './context-menu-handle'
 import { clamp, distToSegmentSq, fitScale, fitViewport, nodeRadius } from './geometry'
 import { NodeContextMenu, type NodeMenuTarget } from './node-context-menu'
 import { shouldIgnorePlaybackHotkey } from './playback-hotkey'
-import { drawScene, drawScramble } from './render'
+import { clearSpriteCache, drawScene, drawScramble } from './render'
 import { decodeShareCode, encodeShareCode, ShareCodeError } from './share-code'
 import { ShareControls } from './share-controls'
 import { buildSimulation } from './simulation'
@@ -793,6 +793,8 @@ export function StarMap({
 
     return canvas ? registerStarMapContextMenu(canvas, { openNodeMenuAt }) : undefined
   }, [openNodeMenuAt])
+
+  useEffect(() => () => clearSpriteCache(), [])
 
   const resetView = () => {
     setPlaying(false)
