@@ -366,4 +366,5 @@ def test_reassignment_invalidates_pending_acceptance(tmp_path, monkeypatch):
         assert not kb.complete_task(conn, tid, result="checked", metadata={
             "published_pr": "https://github.com/acme/repo/pull/7",
         })
-        assert kb.get_task(conn, tid).status != "done"
+        task = kb.get_task(conn, tid)
+        assert task is not None and task.status != "done"

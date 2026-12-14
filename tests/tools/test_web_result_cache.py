@@ -369,7 +369,8 @@ def test_eviction_reclaims_only_dedicated_bodies(_isolated_cache, monkeypatch):
         assert extract_cache_put(f"https://example.org/{key}", key)
     assert len(list(_isolated_cache.glob("*.cache.md"))) == 2
     assert extract_cache_get("https://example.org/a") is None
-    assert extract_cache_get("https://example.org/c")["content"] == "c"
+    hit = extract_cache_get("https://example.org/c")
+    assert hit is not None and hit["content"] == "c"
     assert spill.read_text() == "keep"
 
 
@@ -389,5 +390,6 @@ def test_extract_byte_budget_counts_utf8_bytes(monkeypatch, _isolated_cache):
     assert extract_cache_put("https://example.org/a", "界")
     assert extract_cache_put("https://example.org/b", "界")
     assert extract_cache_get("https://example.org/a") is None
-    assert extract_cache_get("https://example.org/b")["content"] == "界"
+    hit = extract_cache_get("https://example.org/b")
+    assert hit is not None and hit["content"] == "界"
     assert not extract_cache_put("https://example.org/c", "界界")

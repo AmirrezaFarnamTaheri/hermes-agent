@@ -528,7 +528,7 @@ def _capture_gate(gate: GoalGate, cwd: Optional[str], env) -> tuple[bool, int, s
             failures.append(exc)
 
     # detached-spawn: ok — awaited gate, kill_process_tree terminates its group on timeout or interruption.
-    options = {"creationflags": windows_hide_flags()} if IS_WINDOWS else {"process_group": 0}
+    options: dict[str, Any] = {"creationflags": windows_hide_flags()} if IS_WINDOWS else {"process_group": 0}
     proc = subprocess.Popen(  # noqa: S602 -- operator-authored gate
         gate.command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         cwd=cwd or None, env=env, **options,
