@@ -128,9 +128,23 @@ test-catalog:
 test-whatsapp-bridge:
     node --test scripts/whatsapp-bridge/*.test.mjs
 
-# Run the bootstrap installer's Rust unit tests (needs cargo and Tauri's system libraries)
+# Build the PyO3 Rust extensions into their in-tree python packages
+[group('build')]
+build-rust:
+    rust-anything build rust/redact-control-split-rs
+    rust-anything build rust/text-utils-rs
+
+# Run fmt, clippy, and workspace tests for Rust crates under rust/
+[group('check')]
+check-rust:
+    cargo fmt --all --check --manifest-path rust/Cargo.toml
+    cargo clippy --all-targets --all-features --manifest-path rust/Cargo.toml -- -D warnings
+    cargo test --workspace --manifest-path rust/Cargo.toml
+
+# Run the bootstrap installer and core Rust unit tests
 [group('test')]
 test-rust:
+    cargo test --workspace --manifest-path rust/Cargo.toml
     cargo test --lib --manifest-path apps/bootstrap-installer/src-tauri/Cargo.toml
 
 # Start the desktop app in development mode

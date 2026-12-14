@@ -1,0 +1,9 @@
+target/
+*.node
+pkg/
+.rust-anything/
+*.so
+*.pyd
+*.dll
+*.dylib
+__pycache__/
