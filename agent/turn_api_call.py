@@ -135,6 +135,17 @@ def perform_api_call(
     with _bracket:
         if _model_request_active is not None:
             _model_request_active.set()
+    _cred_pool = getattr(agent, "_credential_pool", None)
+    _cred_id = getattr(agent, "_credential_pool_entry_id", None)
+    _leased_id: Optional[str] = None
+    if _cred_pool is not None and _cred_id and callable(getattr(_cred_pool, "acquire_lease", None)):
+        try:
+            _leased_id = _cred_pool.acquire_lease(_cred_id)
+        except (RuntimeError, OSError, ValueError, TypeError) as exc:
+            logger.debug("credential pool acquire_lease skipped: %s", exc)
+            _leased_id = None
+    _call_t0 = time.monotonic()
+    _call_ok = False
     try:
         response = run_llm_execution_middleware(
             api_kwargs, _perform_api_call, original_request=_original_api_kwargs,
@@ -143,7 +154,13 @@ def perform_api_call(
             provider=agent.provider, base_url=agent.base_url, api_mode=agent.api_mode,
             api_call_count=api_call_count, middleware_trace=list(_llm_middleware_trace),
         )
+        _call_ok = response is not None
     finally:
+        if _leased_id is not None and _cred_pool is not None and callable(getattr(_cred_pool, "release_lease", None)):
+            try:
+                _cred_pool.release_lease(_leased_id)
+            except (RuntimeError, OSError, ValueError, TypeError) as exc:
+                logger.debug("credential pool release_lease skipped: %s", exc)
         with _bracket:
             if _model_request_active is not None:
                 _model_request_active.clear()
@@ -151,6 +168,11 @@ def perform_api_call(
                 bool(agent._pending_redirect) if _redirect_lock is not None
                 else agent._has_pending_redirect()
             )
+    if _call_ok and not _redirect_crossed_response and _cred_pool is not None and _cred_id and callable(getattr(_cred_pool, "record_success", None)):
+        try:
+            _cred_pool.record_success(_cred_id, latency_ms=(time.monotonic() - _call_t0) * 1000.0)
+        except (RuntimeError, OSError, ValueError, TypeError) as exc:
+            logger.debug("credential pool record_success skipped: %s", exc)
     if _redirect_crossed_response:
         # Response and redirect can cross threads: discard the now-stale
         # response and rebuild from the correction rather than lose it.

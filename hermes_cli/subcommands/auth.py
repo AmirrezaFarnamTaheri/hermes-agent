@@ -21,6 +21,10 @@ def build_auth_parser(subparsers, *, cmd_auth: Callable) -> None:
         help="Place the new credential at this priority (0 = tried first under fill_first); "
              "appends last when omitted")
     auth_add.add_argument("--api-key", help="API key value (otherwise prompted securely)")
+    auth_add.add_argument(
+        "--api-keys", help="Comma-, semicolon-, or newline-separated API keys to add in batch")
+    auth_add.add_argument(
+        "--weight", type=int, help="Load-balancing weight for weighted/health-aware strategies (1-100, default 1)")
     auth_add.add_argument("--portal-url", help="Nous portal base URL")
     auth_add.add_argument("--inference-url", help="Nous inference base URL")
     auth_add.add_argument("--client-id", help="OAuth client id")
@@ -77,4 +81,23 @@ def build_auth_parser(subparsers, *, cmd_auth: Callable) -> None:
     auth_upgrade.add_argument(
         "--no-browser", action="store_true", help="Do not auto-open a browser for sign-in")
     auth_upgrade.add_argument("--timeout", type=float, help="Network timeout in seconds")
+    auth_strategy = auth_subparsers.add_parser(
+        "strategy", help="View or set a provider's credential rotation/load-balancing strategy")
+    auth_strategy.add_argument("provider", help="Provider id")
+    auth_strategy.add_argument(
+        "strategy", nargs="?",
+        help="fill_first | round_robin | least_used | random | weighted_round_robin | health_aware | least_inflight")
+    auth_weight = auth_subparsers.add_parser(
+        "weight", help="Set a pooled credential's load-balancing weight (1-100)")
+    auth_weight.add_argument("provider", help="Provider id")
+    auth_weight.add_argument("target", help="Credential index, entry id, or exact label")
+    auth_weight.add_argument("weight", type=int, help="Weight in range 1..100")
+    auth_health = auth_subparsers.add_parser(
+        "health", help="Show credential health score, circuit state, latency, and load metrics")
+    auth_health.add_argument("provider", nargs="?", help="Optional provider filter")
+    auth_health.add_argument("--json", action="store_true", help="Output JSON report")
+    auth_probe = auth_subparsers.add_parser(
+        "probe", help="Check readiness/validity of pooled credentials without billable requests")
+    auth_probe.add_argument("provider", help="Provider id")
+    auth_probe.add_argument("target", nargs="?", help="Optional credential index, entry id, or exact label")
     auth_parser.set_defaults(func=cmd_auth)

@@ -1,0 +1,120 @@
+"""Tests for multi-account / multi-key auth CLI commands (strategy, weight, health, probe, --api-keys)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from agent.credential_pool import STRATEGY_HEALTH_AWARE, get_pool_strategy, load_pool
+from hermes_cli.auth_pool_commands import (
+    auth_health_command,
+    auth_probe_command,
+    auth_strategy_command,
+    auth_weight_command,
+)
+from hermes_cli.subcommands.auth import build_auth_parser
+
+
+def test_build_auth_parser_supports_new_load_balancing_subcommands():
+    parser = argparse.ArgumentParser(prog="hermes")
+    subparsers = parser.add_subparsers()
+    called = {}
+    build_auth_parser(subparsers, cmd_auth=lambda args: called.setdefault("args", args))
+
+    args_add = parser.parse_args(["auth", "add", "openrouter", "--api-keys", "k1,k2", "--weight", "5"])
+    assert args_add.auth_action == "add"
+    assert args_add.api_keys == "k1,k2"
+    assert args_add.weight == 5
+
+    args_strat = parser.parse_args(["auth", "strategy", "openrouter", "health_aware"])
+    assert args_strat.auth_action == "strategy"
+    assert args_strat.strategy == "health_aware"
+
+    args_weight = parser.parse_args(["auth", "weight", "openrouter", "1", "8"])
+    assert args_weight.auth_action == "weight"
+    assert args_weight.target == "1"
+    assert args_weight.weight == 8
+
+    args_health = parser.parse_args(["auth", "health", "openrouter", "--json"])
+    assert args_health.auth_action == "health"
+    assert args_health.json is True
+
+    args_probe = parser.parse_args(["auth", "probe", "openrouter", "1"])
+    assert args_probe.auth_action == "probe"
+    assert args_probe.target == "1"
+
+
+def test_auth_add_batch_strategy_weight_health_and_probe(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    for key in ("OPENROUTER_API_KEY", "OPENROUTER_API_KEYS"):
+        monkeypatch.delenv(key, raising=False)
+    (tmp_path / "hermes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "hermes" / "auth.json").write_text(json.dumps({"version": 1, "providers": {}}), encoding="utf-8")
+
+    from hermes_cli.auth_commands import auth_add_command
+
+    auth_add_command(
+        SimpleNamespace(
+            provider="openrouter",
+            auth_type="api-key",
+            api_key=None,
+            api_keys="sk-or-key-1, sk-or-key-2\nsk-or-key-1 ; sk-or-key-3",
+            label="acct",
+            weight=3,
+            priority=None,
+        )
+    )
+    out_add = capsys.readouterr().out
+    assert "Added 3 openrouter API key credential(s)." in out_add
+    assert "sk-or-key-" not in out_add
+
+    # Second batch skips sk-or-key-2 already in pool and adds sk-or-key-4.
+    auth_add_command(
+        SimpleNamespace(
+            provider="openrouter",
+            auth_type="api-key",
+            api_key=None,
+            api_keys="sk-or-key-2, sk-or-key-4",
+            label="acct",
+            weight=3,
+            priority=None,
+        )
+    )
+    out_add_2 = capsys.readouterr().out
+    assert "Added 1 openrouter API key credential(s) (1 duplicate(s) skipped)." in out_add_2
+    assert "sk-or-key-" not in out_add_2
+
+    pool = load_pool("openrouter")
+    assert len(pool.entries()) == 4
+    assert all(e.extra.get("weight") == 3 for e in pool.entries())
+
+    auth_strategy_command(SimpleNamespace(provider="openrouter", strategy=STRATEGY_HEALTH_AWARE))
+    assert get_pool_strategy("openrouter") == STRATEGY_HEALTH_AWARE
+    capsys.readouterr()
+
+    auth_weight_command(SimpleNamespace(provider="openrouter", target="2", weight=9))
+    assert load_pool("openrouter").entries()[1].extra.get("weight") == 9
+    capsys.readouterr()
+
+    auth_health_command(SimpleNamespace(provider="openrouter", json=True))
+    health_payload = json.loads(capsys.readouterr().out)
+    assert health_payload["openrouter"]["strategy"] == STRATEGY_HEALTH_AWARE
+    assert len(health_payload["openrouter"]["credentials"]) == 4
+    assert health_payload["openrouter"]["credentials"][1]["weight"] == 9
+    assert "sk-or-key-" not in json.dumps(health_payload)
+
+    auth_probe_command(SimpleNamespace(provider="openrouter", target=None))
+    probe_out = capsys.readouterr().out
+    assert "[OK]" in probe_out
+    assert "sk-or-key-" not in probe_out
+
+    # Exhausting an entry turns probe into non-zero exit with WARN for that entry.
+    target_id = pool.entries()[0].id
+    for _ in range(3):
+        load_pool("openrouter").record_failure(target_id, persist=True)
+    with pytest.raises(SystemExit) as exc:
+        auth_probe_command(SimpleNamespace(provider="openrouter", target="1"))
+    assert exc.value.code == 1

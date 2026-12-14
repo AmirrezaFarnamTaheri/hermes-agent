@@ -11,12 +11,13 @@ if TYPE_CHECKING:
 
 def _cleared_status_copy(entry: PooledCredential) -> PooledCredential:
     from agent.credential_pool import _CLEAR_STATUS
+    from agent.credential_pool_health import cleared_circuit_extra
 
     # The reset marker lets a live pool in another process tell "reset after my cooldown" from
     # "never had a status" — both read as bare None on disk (#89415).
     return replace(entry, **_CLEAR_STATUS, model_cooldowns=None, model_cooldown_kinds=None,
                    status_cleared_at=time.time(),
-                   extra={k: v for k, v in entry.extra.items() if k != "failure_reason"})
+                   extra=cleared_circuit_extra(entry.extra))
 
 
 class CredentialNotSavedError(RuntimeError):
@@ -45,6 +46,15 @@ class CredentialPoolAdminMixin:
             self._replace_entry(entry, updated)
             self._persist()
             return updated
+
+    def set_weight(self: CredentialPool, credential_id: str, weight: int) -> Optional[PooledCredential]:
+        """Set selection load-balancing weight in ``[1, 100]`` for a pooled credential and persist."""
+        from agent.credential_pool_health import MAX_CREDENTIAL_WEIGHT, MIN_CREDENTIAL_WEIGHT
+
+        w = int(weight)
+        if w < MIN_CREDENTIAL_WEIGHT or w > MAX_CREDENTIAL_WEIGHT:
+            raise ValueError(f"Weight must be between {MIN_CREDENTIAL_WEIGHT} and {MAX_CREDENTIAL_WEIGHT} (got {weight}).")
+        return self.set_extra(credential_id, weight=w)
 
     def reset_statuses(self) -> int:
         """Clear exhaustion state on every entry. Returns how many were cleared.

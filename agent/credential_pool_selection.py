@@ -500,6 +500,12 @@ class CredentialPoolSelectionMixin:
 
     def _strategy_pick(self, available: list[PooledCredential]) -> PooledCredential:
         from agent.credential_pool import STRATEGY_LEAST_USED, STRATEGY_RANDOM
+        from agent.credential_pool_health import select_weighted_or_health
+
+        if (picked := select_weighted_or_health(
+            self._strategy, available, self._swrr, self._active_leases,  # ty: ignore[missing-attribute]
+        )) is not None:
+            return picked
         if self._strategy == STRATEGY_RANDOM:
             return random.choice(available)
         if self._strategy == STRATEGY_LEAST_USED and len(available) > 1:
@@ -507,12 +513,14 @@ class CredentialPoolSelectionMixin:
         return available[0]
 
     def _record_pick(self, entry: PooledCredential, available: list[PooledCredential], *, count: bool = True) -> PooledCredential:
-        from agent.credential_pool import STRATEGY_ROUND_ROBIN
+        from agent.credential_pool import STRATEGY_ROUND_ROBIN, STRATEGY_WEIGHTED_ROUND_ROBIN
         # Count the selection under every strategy: the counter is ``least_used``'s baseline. A pool
         # that owns its rows saves it now, so the next runtime (a new chat, a one-shot run) starts from
         # it; a borrowed pool keeps it in memory rather than copying the root's rows into the profile.
         if count:
             entry = self._adopt(entry, persist=False, request_count=entry.request_count + 1)
+        if count and self._strategy == STRATEGY_WEIGHTED_ROUND_ROBIN:  # ty: ignore[missing-attribute]
+            self._swrr.advance(available, entry.id)  # ty: ignore[missing-attribute]
         rotate = self._strategy == STRATEGY_ROUND_ROBIN and len(available) > 1
         if rotate:
             rotated = [candidate for candidate in self._entries if candidate.id != entry.id]

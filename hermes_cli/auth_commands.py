@@ -20,7 +20,12 @@ from agent.credential_pool import (
     STRATEGY_RANDOM, STRATEGY_LEAST_USED, PooledCredential, _codex_principal_identity,
     _exhausted_until, _normalize_custom_pool_name, get_pool_strategy, label_from_token, list_custom_pool_providers,
     load_pool)
+from agent.credential_pool_health import DEFAULT_CREDENTIAL_WEIGHT, entry_weight
 from agent.credential_pool_admin import CredentialNotSavedError
+from hermes_cli.auth_pool_commands import (
+    STRATEGY_DESCRIPTIONS, add_api_keys_batch, apply_weight_arg, auth_health_command, auth_probe_command,
+    auth_strategy_command, auth_weight_command, save_pool_strategy,
+)
 import hermes_cli.auth as auth_mod
 from hermes_cli.auth import PROVIDER_REGISTRY
 from hermes_cli.auth_error_copy import SignInCopyError, sign_in_failure_lines
@@ -460,6 +465,14 @@ def _unsuppress_provider_sources(provider: str) -> None:
 
 
 def _add_api_key_credential(args, provider: str, pool) -> PooledCredential:
+    if getattr(args, "api_keys", None):
+        added = add_api_keys_batch(args, provider, pool, _provider_base_url(provider))
+        if added:
+            return added[-1]
+        entries = pool.entries()
+        if entries:
+            return entries[-1]
+        raise SystemExit("No API keys added.")
     # Through ``_ask``: a closed stdin or Ctrl-C/Ctrl-D at either prompt is "no answer", which
     # ends on a clean exit with nothing saved, not a traceback.
     token = ((getattr(args, "api_key", None) or "").strip()
@@ -477,6 +490,7 @@ def _add_api_key_credential(args, provider: str, pool) -> PooledCredential:
         provider=provider, id=uuid.uuid4().hex[:6], label=label, auth_type=AUTH_TYPE_API_KEY,
         priority=0, source=SOURCE_MANUAL, access_token=token, base_url=_provider_base_url(provider))
     entry = pool.add_entry(entry)
+    apply_weight_arg(pool, entry.id, getattr(args, "weight", None))
     print(f'Added {provider} credential #{len(pool.entries())}: "{label}"')
     return entry
 
@@ -542,6 +556,7 @@ def _add_credential(args, provider: str, pool, requested_type: str) -> PooledCre
         access_token=token, **spec.fields(creds, provider))
     existing = pool.entries()
     entry = pool.add_entry(entry)
+    apply_weight_arg(pool, entry.id, getattr(args, "weight", None))
     # The first Codex/xAI credential becomes the active provider (as the old singleton save path
     # did implicitly); subsequent adds leave the active provider as-is.
     if spec.activate_first and not existing:
@@ -642,9 +657,11 @@ def auth_list_command(args) -> None:
             marker = "← " if current is not None and entry.id == current.id else "  "
             status = _format_exhausted_status(entry)
             source = _display_source(entry.source)
+            weight = entry_weight(entry)
+            weight_tag = f" weight={weight}" if weight != DEFAULT_CREDENTIAL_WEIGHT else ""
             row = (
                 f"  #{idx}  {entry.label:<20} {entry.auth_type:<7} "
-                f"id={entry.id} priority={entry.priority} {source}{status} {marker}"
+                f"id={entry.id} priority={entry.priority}{weight_tag} {source}{status} {marker}"
             )
             print(row.rstrip())
             for model, left in _active_model_cooldowns(entry):
@@ -981,13 +998,13 @@ def _interactive_auth() -> None:
 
     choices = [
         "Add a credential", "Remove a credential", "Reset cooldowns for a provider",
-        "Set rotation strategy for a provider", "Exit"]
+        "Set rotation strategy for a provider", "Show credential health", "Exit"]
     print("What would you like to do?")
     for i, choice in enumerate(choices, 1):
         print(f"  {i}. {choice}")
     raw = _ask("\nChoice: ")
     handler = {"1": _interactive_add, "2": _interactive_remove, "3": _interactive_reset,
-               "4": _interactive_strategy}.get(raw)
+               "4": _interactive_strategy, "5": lambda: auth_health_command(SimpleNamespace(provider=None, json=False))}.get(raw)
     if handler is not None:
         handler()
 
@@ -1052,11 +1069,7 @@ def _interactive_reset() -> None:
     auth_reset_command(SimpleNamespace(provider=_pick_provider("Provider to reset cooldowns for", prefer_stored_pool=True)))
 
 
-_STRATEGY_DESCRIPTIONS = {
-    STRATEGY_FILL_FIRST: "Use first key until exhausted, then next",
-    STRATEGY_ROUND_ROBIN: "Cycle through keys evenly",
-    STRATEGY_LEAST_USED: "Always pick the least-used key",
-    STRATEGY_RANDOM: "Random selection"}
+_STRATEGY_DESCRIPTIONS = STRATEGY_DESCRIPTIONS
 
 
 def _interactive_strategy() -> None:
@@ -1067,8 +1080,8 @@ def _interactive_strategy() -> None:
     print(f"\nCurrent strategy for {provider}: {current}")
     print()
     for i, s in enumerate(strategies, 1):
-        print(f"  {i}. {s:15s} — {_STRATEGY_DESCRIPTIONS[s]}{' ←' if s == current else ''}")
-    raw = _ask("\nStrategy [1-4]: ")
+        print(f"  {i}. {s:20s} — {_STRATEGY_DESCRIPTIONS[s]}{' ←' if s == current else ''}")
+    raw = _ask(f"\nStrategy [1-{len(strategies)}]: ")
     if not raw:
         return
     try:
@@ -1076,14 +1089,7 @@ def _interactive_strategy() -> None:
     except (ValueError, IndexError):
         print("Invalid choice.")
         return
-    from hermes_cli.config import load_config, save_config
-    cfg = load_config()
-    pool_strategies = cfg.get("credential_pool_strategies")
-    if not isinstance(pool_strategies, dict):
-        pool_strategies = {}
-    pool_strategies[provider] = strategy
-    cfg["credential_pool_strategies"] = pool_strategies
-    save_config(cfg)
+    save_pool_strategy(provider, strategy)
     print(f"Set {provider} strategy to: {strategy}")
 
 
@@ -1098,7 +1104,8 @@ def auth_upgrade_command(args) -> None:
 _AUTH_ACTIONS = {
     "add": auth_add_command, "list": auth_list_command, "remove": auth_remove_command,
     "reset": auth_reset_command, "priority": auth_priority_command, "refresh": auth_refresh_command, "status": auth_status_command,
-    "logout": auth_logout_command, "disconnect": auth_disconnect_command, "upgrade": auth_upgrade_command}
+    "logout": auth_logout_command, "disconnect": auth_disconnect_command, "upgrade": auth_upgrade_command,
+    "strategy": auth_strategy_command, "weight": auth_weight_command, "health": auth_health_command, "probe": auth_probe_command}
 
 
 def auth_command(args) -> None:
