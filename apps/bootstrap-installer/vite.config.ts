@@ -1,7 +1,30 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'node:path'
+
+const DROP_FONT_ASSET_RE = /^assets\/(?:KaTeX_|codicon-|NotoSansThai-).*\.(?:ttf|woff2?|eot)$/
+const DROP_FONT_FACE_RE = /@font-face\{[^}]*(?:KaTeX_|codicon-|NotoSansThai-)[^}]*\}/g
+
+/** Drop desktop-only font assets (katex, codicons, NotoSansThai) that the installer UI never uses,
+ *  while keeping `.brand-wing`, Tailwind tokens, and JetBrains Mono intact. */
+function stripDesktopOnlyAssets(): Plugin {
+  return {
+    name: 'bootstrap:strip-desktop-only-assets',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      for (const [fileName, entry] of Object.entries(bundle)) {
+        if (DROP_FONT_ASSET_RE.test(fileName)) {
+          delete bundle[fileName]
+          continue
+        }
+        if (fileName.endsWith('.css') && entry.type === 'asset' && typeof entry.source === 'string') {
+          entry.source = entry.source.replace(DROP_FONT_FACE_RE, '')
+        }
+      }
+    }
+  }
+}
 
 // Hermes Setup — Tauri-targeted Vite config.
 //
@@ -15,10 +38,10 @@ import path from 'node:path'
 const host = process.env.TAURI_DEV_HOST
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [stripDesktopOnlyAssets(), react(), tailwindcss()],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src')
+      '@': path.resolve(import.meta.dirname, './src')
     }
   },
   clearScreen: false,

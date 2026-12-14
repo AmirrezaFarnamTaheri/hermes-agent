@@ -135,9 +135,30 @@ const emojibaseAssets = () => ({
   }
 })
 
+// Electron/Chromium only needs .woff2; stripping legacy .woff/.ttf fallbacks from katex removes
+// 40 redundant font assets (~950 KB) from dist/assets without affecting rendered math.
+const KATEX_LEGACY_ASSET_RE = /^assets\/KaTeX_.*\.(?:woff|ttf)$/
+const KATEX_LEGACY_URL_RE = /,url\([^)]*KaTeX_[^)]*\.(?:woff|ttf)\)\s*format\(["'](?:woff|truetype)["']\)/g
+
+const katexWoff2Only = () => ({
+  name: 'hermes:katex-woff2-only',
+  enforce: 'post' as const,
+  generateBundle(_options: unknown, bundle: Record<string, { type: string; source?: string | Uint8Array }>) {
+    for (const [fileName, entry] of Object.entries(bundle)) {
+      if (KATEX_LEGACY_ASSET_RE.test(fileName)) {
+        delete bundle[fileName]
+        continue
+      }
+      if (fileName.endsWith('.css') && entry.type === 'asset' && typeof entry.source === 'string') {
+        entry.source = entry.source.replace(KATEX_LEGACY_URL_RE, '')
+      }
+    }
+  }
+})
+
 export default defineConfig(({ command }) => ({
   base: './',
-  plugins: [react(), cachedCompilerPass(command), tailwindcss(), emojibaseAssets()],
+  plugins: [katexWoff2Only(), react(), cachedCompilerPass(command), tailwindcss(), emojibaseAssets()],
   css: {
     // Pin an explicit (empty) PostCSS config. Tailwind is handled entirely by
     // `@tailwindcss/vite`, so the renderer needs no PostCSS plugins — and
