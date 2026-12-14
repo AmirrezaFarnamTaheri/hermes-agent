@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from agent.credential_pool_admin import CredentialPoolAdminMixin
+from agent.credential_pool_health import (
+    CredentialPoolHealthMixin, HEALTH_EXTRA_KEYS, circuit_next_available_at, cleared_health_telemetry_extra,
+    filter_circuit_open, init_pool_health_state, seed_single_and_plural_env, updated_extra_on_failure,
+)
 from agent.credential_pool_model_cooldowns import CredentialPoolModelCooldownMixin, model_cooldown_until
 from agent.credential_pool_errors import (
     COOLDOWN_KIND_TRANSIENT, _normalize_error_context, bench_fields, redact_error_text, transient_bench_seconds)
@@ -122,11 +126,12 @@ STRATEGY_FILL_FIRST = "fill_first"
 STRATEGY_ROUND_ROBIN = "round_robin"
 STRATEGY_RANDOM = "random"
 STRATEGY_LEAST_USED = "least_used"
+STRATEGY_WEIGHTED_ROUND_ROBIN = "weighted_round_robin"
+STRATEGY_HEALTH_AWARE = "health_aware"
+STRATEGY_LEAST_INFLIGHT = "least_inflight"
 SUPPORTED_POOL_STRATEGIES = {
-    STRATEGY_FILL_FIRST,
-    STRATEGY_ROUND_ROBIN,
-    STRATEGY_RANDOM,
-    STRATEGY_LEAST_USED,
+    STRATEGY_FILL_FIRST, STRATEGY_ROUND_ROBIN, STRATEGY_RANDOM, STRATEGY_LEAST_USED,
+    STRATEGY_WEIGHTED_ROUND_ROBIN, STRATEGY_HEALTH_AWARE, STRATEGY_LEAST_INFLIGHT,
 }
 
 # Cooldowns before retrying an exhausted credential. Transient 401s cool down
@@ -181,6 +186,7 @@ _EXTRA_KEYS = frozenset({
     # The cooldown kind (``credential_pool_errors.bench_kind``) and, for transient throttles, the repeat
     # count and time of the last one: a reload must keep a 30s throttle bench from reading as the hour.
     "cooldown_kind", "transient_strikes", "transient_at",
+    *HEALTH_EXTRA_KEYS,
 })
 
 # Nous singleton metadata mirrored between auth.json state and ``entry.extra``.
@@ -941,7 +947,7 @@ class _RefreshDone(Exception):
         self.result = result
 
 
-class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, CredentialPoolModelCooldownMixin):
+class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, CredentialPoolModelCooldownMixin, CredentialPoolHealthMixin):
     def __init__(self, provider: str, entries: list[PooledCredential]):
         self.provider = provider
         self._entries = sorted(entries, key=lambda entry: entry.priority)
@@ -951,6 +957,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         self._borrowed_root_ids: set[str] = set()
         self._persisted_token_pairs: dict[str, tuple[Any, Any]] = {}
         self._strategy = get_pool_strategy(provider)
+        init_pool_health_state(self, provider)
         # RLock: _replace_entry/_persist self-acquire it so the DEFERRED single-use-token refresh path (network I/O
         # outside the lock by design) still serializes its pool mutations; in-lock callers re-acquire reentrantly.
         self._lock = threading.RLock()
@@ -971,7 +978,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         with self._lock:
             return bool(self._entries)
 
-    def has_available(self, *, model: Optional[str] = None) -> bool:
+    def has_available(self, *, model: Optional[str] = None, endpoint_url: Optional[str] = None) -> bool:
         """True if at least one entry is not currently in exhaustion cooldown.
 
         ``_available_entries`` is not read-only (it prunes aged-out DEAD
@@ -979,8 +986,9 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         like every other caller or a probe can race a concurrent rotation.
         """
         with self._lock:
+            endpoint_url = _endpoint_scope(self._entries, endpoint_url)
             available, _pending = self._available_entries(model=model)
-            return bool(available)
+            return bool(self._eligible(available, endpoint_url))
 
     def lift_reopened_cooldowns(self, *, model: Optional[str] = None, endpoint_url: Optional[str] = None) -> bool:
         """Clear cooldowns that have elapsed or (Codex) reopened early, then report availability (with ``endpoint_url``:
@@ -1005,7 +1013,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         with self._lock:
             endpoint_url = _endpoint_scope(self._entries, endpoint_url)
             available, _pending = self._available_entries(model=model)
-            if _serving(available, endpoint_url):
+            if self._eligible(available, endpoint_url):
                 return None
             # Mirror _available_entries: a sole credential's transient throttle cools down in seconds, and the fallback
             # restore gate must not wait an hour for a 60s cooldown.
@@ -1026,6 +1034,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 for until in (model_cooldown_until(entry, model),)
                 if until is not None
             )
+            candidates.extend(circuit_next_available_at(_serving(self._entries, endpoint_url)))
             return min(candidates) if candidates else None
 
     def entries(self) -> list[PooledCredential]:
@@ -1156,6 +1165,9 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         terminal = entry.last_status == STATUS_DEAD or (
             not bench and self._is_terminal_auth_failure(status_code, normalized_error))
         _kind, reset_at, updated_extra = bench_fields(entry.extra, status_code, normalized_error, failure_reason)
+        if isinstance(probes := getattr(self, "_half_open_probes", None), dict):
+            probes.pop(entry.id, None)
+        updated_extra = updated_extra_on_failure(updated_extra, trip_circuit=not terminal)
         return self._adopt(
             entry,
             persist=persist,
@@ -1934,7 +1946,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         return self._sync_entry_from_auth_store(entry)
 
     def _available_entries(
-        self, *, clear_expired: bool = False, refresh: bool = False, model: Optional[str] = None,
+        self, *, clear_expired: bool = False, refresh: bool = False, model: Optional[str] = None, read_only: bool = False,
     ) -> tuple[list[PooledCredential], list[PooledCredential]]:
         """Return (available, pending_refresh) for entries not in cooldown.
 
@@ -1957,17 +1969,12 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             # unhydrated duplicate as an empty key.
             if (entry.auth_type == AUTH_TYPE_API_KEY and not entry.runtime_api_key) or claude_code_row_off(self.provider, entry):
                 continue
-            synced = self._resync_stale_entry(entry)
+            synced = entry if read_only else self._resync_stale_entry(entry)
             if synced is not entry:
                 entry = synced
                 cleared_any = True
             if entry.last_status == STATUS_DEAD:
-                # Manual DEAD credentials are pruned after a 24h quiet window;
-                # singleton-seeded ones stay (audit trail, and the seeder would
-                # re-create them anyway). DEAD never re-enters via TTL — only a
-                # write-side re-auth sync clears it. Agent-CLI logins stay: an emptied pool reads as
-                # "none configured" and the CLI would quietly run on its default login.
-                if _is_manual_source(entry.source) and not auth_mod.pool_is_per_profile(self.provider):
+                if not read_only and _is_manual_source(entry.source) and not auth_mod.pool_is_per_profile(self.provider):
                     dead_at = entry.last_status_at or 0
                     if dead_at and now - dead_at > DEAD_MANUAL_PRUNE_TTL_SECONDS:
                         logger.warning(
@@ -2013,10 +2020,10 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 # bearer. The API-key guard above does not cover it.
                 continue
             available.append(entry)
-        if entries_to_prune:
+        if not read_only and entries_to_prune:
             pruned_ids = set(entries_to_prune)
             self._entries = [e for e in self._entries if e.id not in pruned_ids]
-        if cleared_any:
+        if not read_only and cleared_any:
             self._persist(removed_ids=entries_to_prune)
             available = self._still_available({e.id for e in available}, model)  # the write may adopt newer rows
         return available, pending_refresh
@@ -2161,30 +2168,33 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
     def _acquire_lease_under_lock(
         self, credential_id: Optional[str],
     ) -> tuple[Optional[str], list[PooledCredential]]:
+        from agent.credential_pool_health import reserve_probe_if_half_open
         with self._lock:
-            if credential_id:
-                self._active_leases[credential_id] = self._active_leases.get(credential_id, 0) + 1
-                self._current_id = credential_id
-                return credential_id, []
-
             available, pending_refresh = self._available_entries(clear_expired=True, refresh=True)
-            if not available:
-                return None, pending_refresh
-
-            below_cap = [e for e in available if self._active_leases.get(e.id, 0) < self._max_concurrent]
-            chosen = min(
-                below_cap or available,
-                key=lambda entry: (self._active_leases.get(entry.id, 0), entry.priority),
-            )
+            available = self._eligible(available)
+            if credential_id:
+                chosen = next((e for e in available if e.id == credential_id), None)
+                if chosen is None:
+                    return None, [e for e in pending_refresh if e.id == credential_id]
+                pending = []
+            else:
+                if not available:
+                    return None, pending_refresh
+                below_cap = [e for e in available if self._active_leases.get(e.id, 0) < self._max_concurrent]
+                chosen = min(below_cap or available, key=lambda entry: (self._active_leases.get(entry.id, 0), entry.priority))
+                pending = pending_refresh
             self._active_leases[chosen.id] = self._active_leases.get(chosen.id, 0) + 1
             self._current_id = chosen.id
-            return chosen.id, pending_refresh
+            reserve_probe_if_half_open(self.__dict__.setdefault("_half_open_probes", {}), chosen)
+            return chosen.id, pending
 
     def release_lease(self, credential_id: str) -> None:
         with self._lock:
             count = self._active_leases.get(credential_id, 0)
             if count <= 1:
                 self._active_leases.pop(credential_id, None)
+                if isinstance(probes := getattr(self, "_half_open_probes", None), dict):
+                    probes.pop(credential_id, None)
             else:
                 self._active_leases[credential_id] = count - 1
 
@@ -2268,12 +2278,13 @@ def _upsert_entry(entries: list[PooledCredential], provider: str, source: str, p
                 field_updates[key] = value
         elif key in _EXTRA_KEYS and existing.extra.get(key) != value:
             extra_updates[key] = value
-    # A rotated token makes the old exhaustion/error state stale, model benches too (a re-login may be a new plan, #127917).
+    # A rotated token makes the old exhaustion/error/circuit state stale (#127917).
+    base_extra = cleared_health_telemetry_extra(existing.extra) if token_changed else existing.extra
     if token_changed and (existing.last_status is not None or existing.model_cooldowns):
         field_updates.update(_CLEAR_STATUS, model_cooldowns=None, model_cooldown_kinds=None)
-    if field_updates or extra_updates:
-        if extra_updates:
-            field_updates["extra"] = {**existing.extra, **extra_updates}
+    if field_updates or extra_updates or base_extra is not existing.extra:
+        if extra_updates or base_extra is not existing.extra:
+            field_updates["extra"] = {**base_extra, **extra_updates}
         updated = replace(existing, **field_updates)
         entries[existing_idx] = updated
         # Runtime-only borrowed secret updates refresh the in-memory entry
@@ -2613,19 +2624,15 @@ def _warn_env_ingestion_once(provider: str, env_var: str) -> None:
 
 def _env_payload(*, env_var: str, token: str, base_url: str) -> dict[str, Any]:
     payload: dict[str, Any] = {
-        "auth_type": AUTH_TYPE_API_KEY,
-        "access_token": token,
-        "base_url": base_url,
-        "label": env_var,
+        "auth_type": AUTH_TYPE_API_KEY, "access_token": token, "base_url": base_url, "label": env_var,
     }
     try:
         from hermes_cli.env_loader import get_secret_source
         source_label = get_secret_source(env_var)
     except Exception:
         source_label = None
-    secret_source = str(source_label).strip() if source_label else None
-    if secret_source:
-        payload["secret_source"] = secret_source
+    if source_label and str(source_label).strip():
+        payload["secret_source"] = str(source_label).strip()
     return payload
 
 
@@ -2654,49 +2661,38 @@ def _env_key_var_candidates(env_vars: list[str], entries: list[PooledCredential]
     for entry in entries:
         if entry.source.startswith("env:"):
             env_name = entry.source.split(":", 1)[1].strip()
-            if env_name and env_name not in names:
+            if env_name and "[" not in env_name and ":" not in env_name and env_name not in names:
                 names.append(env_name)
     return names
 
 
 def _seed_from_env(provider: str, entries: list[PooledCredential]) -> tuple[bool, set[str]]:
     seed = _Seeder(provider, entries)
-    # A profile that seeds its own rows may exchange the raw env token for a runtime one; the
-    # generic loop would re-read the same env var and overwrite it with the RAW token.
     if _profile_seeds_pool(provider):
         return seed.result
 
+    payload_for = lambda ev, tok, url: _env_payload(env_var=ev, token=tok, base_url=url)
     if provider == "openrouter":
-        for env_var in _env_key_var_candidates(["OPENROUTER_API_KEY"], entries):
-            token = get_env_prefer_dotenv(env_var)
-            if token and seed.upsert(
-                f"env:{env_var}",
-                _env_payload(env_var=env_var, token=token, base_url=OPENROUTER_BASE_URL),
-            ):
-                _warn_env_ingestion_once(provider, env_var)
+        seed_single_and_plural_env(
+            seed, _env_key_var_candidates(["OPENROUTER_API_KEY"], entries),
+            get_env=get_env_prefer_dotenv, base_url_for=lambda _v, _t: OPENROUTER_BASE_URL,
+            payload_for=payload_for, on_seeded=lambda ev: _warn_env_ingestion_once(provider, ev),
+        )
         return seed.result
 
     pconfig = PROVIDER_REGISTRY.get(provider)
     if not pconfig or pconfig.auth_type != AUTH_TYPE_API_KEY:
         return seed.result
-
-    env_url = ""
-    if pconfig.base_url_env_var:
-        env_url = get_env_prefer_dotenv(pconfig.base_url_env_var).rstrip("/")
-
-    env_vars = list(pconfig.api_key_env_vars)
-    if provider == "anthropic":
-        env_vars = ["ANTHROPIC_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]
+    env_url = get_env_prefer_dotenv(pconfig.base_url_env_var).rstrip("/") if pconfig.base_url_env_var else ""
+    env_vars = ["ANTHROPIC_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] if provider == "anthropic" else list(pconfig.api_key_env_vars)
     env_vars = _env_key_var_candidates(env_vars, entries)
-
-    for env_var in env_vars:
-        token = get_env_prefer_dotenv(env_var)
-        if not token:
-            continue
-        base_url = env_url or pconfig.inference_base_url
-        if provider in _ENV_SEED_PROFILE_BASE_URL:
-            base_url = resolve_provider_base_url(provider, token, pconfig.inference_base_url, env_url, bundled_only=True)
-        seed.upsert(f"env:{env_var}", _env_payload(env_var=env_var, token=token, base_url=base_url))
+    base_url_for = lambda _v, tok: (
+        resolve_provider_base_url(provider, tok, pconfig.inference_base_url, env_url, bundled_only=True)
+        if provider in _ENV_SEED_PROFILE_BASE_URL else (env_url or pconfig.inference_base_url)
+    )
+    seed_single_and_plural_env(
+        seed, env_vars, get_env=get_env_prefer_dotenv, base_url_for=base_url_for, payload_for=payload_for,
+    )
     return seed.result
 
 
