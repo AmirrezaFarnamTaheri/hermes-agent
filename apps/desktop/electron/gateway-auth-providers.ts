@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 export type GatewayAuthProvider = {
   name: string
   supportsPassword: boolean
@@ -20,21 +22,14 @@ export const GATEWAY_AUTH_PROVIDERS_CACHE_MAX = 64
 export const GATEWAY_AUTH_PROVIDERS_TTL_MS = 60_000
 
 function cacheKeyFor(baseUrl: string, headers: Record<string, string>): string {
-  const entries = Object.entries(headers)
-  if (entries.length === 0) {
+  const normalized = Object.entries(headers)
+    .map(([k, v]) => [k.toLowerCase(), v] as const)
+    .sort(([a, va], [b, vb]) => a.localeCompare(b) || va.localeCompare(vb))
+  if (normalized.length === 0) {
     return baseUrl
   }
-  entries.sort(([a], [b]) => a.localeCompare(b))
-  // FNV-1a 32-bit digest over sorted header pairs avoids storing raw credentials in cache keys.
-  let hash = 0x811c9dc5
-  for (const [key, val] of entries) {
-    const piece = `${key.toLowerCase()}=${val}\n`
-    for (let i = 0; i < piece.length; i += 1) {
-      hash ^= piece.charCodeAt(i)
-      hash = Math.imul(hash, 0x01000193)
-    }
-  }
-  return `${baseUrl}\0${(hash >>> 0).toString(16)}`
+  const digest = createHash('sha256').update(JSON.stringify(normalized)).digest('hex')
+  return `${baseUrl}\0${digest}`
 }
 
 export function createGatewayAuthProvidersLookup(

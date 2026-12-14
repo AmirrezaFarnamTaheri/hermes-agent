@@ -113,4 +113,20 @@ describe('createGatewayAuthProvidersLookup', () => {
     resolvers[3]({ providers: [] })
     await p4
   })
+
+  it('distinguishes delimiter-ambiguous header values while sharing case-folded header keys', async () => {
+    const fetchJson = vi.fn(async (_url: string, headers: Record<string, string>) => ({
+      providers: [{ name: JSON.stringify(headers), supports_password: false }],
+    }))
+    const lookup = createGatewayAuthProvidersLookup(fetchJson)
+
+    const delim1 = await lookup('http://127.0.0.1:8080', { 'X-A': '1\nx-b=2' })
+    const delim2 = await lookup('http://127.0.0.1:8080', { 'X-A': '1', 'X-B': '2' })
+    expect(delim1).not.toEqual(delim2)
+    expect(fetchJson).toHaveBeenCalledTimes(2)
+
+    await lookup('http://127.0.0.1:8080', { Authorization: 'Bearer tok' })
+    await lookup('http://127.0.0.1:8080', { authorization: 'Bearer tok' })
+    expect(fetchJson).toHaveBeenCalledTimes(3)
+  })
 })
