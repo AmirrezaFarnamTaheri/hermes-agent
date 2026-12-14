@@ -22,6 +22,25 @@ _ANSI_ESCAPE_RE = re.compile(
     r"|[\x80-\x9f]",                                    # Other 8-bit C1 controls
     re.DOTALL,
 )
+# Linear-time ECMA-48 regexes when string terminators are absent (prevents O(n^2) scans).
+_ANSI_ESCAPE_NO_STR_RE = re.compile(
+    r"\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|[\x20-\x2f]+[\x30-\x7e]|[\x30-\x7e])"
+    r"|\x9b[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]"
+    r"|[\x80-\x9f]"
+)
+_ANSI_ESCAPE_OSC_ONLY_RE = re.compile(
+    r"\x1b"
+    r"(?:"
+        r"\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]"
+        r"|\][\s\S]*?(?:\x07|\x1b\\)"
+        r"|[\x20-\x2f]+[\x30-\x7e]"
+        r"|[\x30-\x7e]"
+    r")"
+    r"|\x9b[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]"
+    r"|\x9d[\s\S]*?(?:\x07|\x9c)"
+    r"|[\x80-\x9f]",
+    re.DOTALL,
+)
 # Fast-path checks: skip the full regex when no candidate bytes are present.
 _HAS_ESCAPE = re.compile(r"[\x1b\x80-\x9f]")
 _HAS_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
@@ -40,11 +59,26 @@ _UNICODE_TAG_SUB_RE = re.compile(
 _BIDI_CONTROL_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
 
 
+_REQUIRED_NATIVE_FNS = (
+    "strip_ansi",
+    "sanitize_display_text",
+    "strip_unicode_tags",
+    "strip_tool_metadata_text",
+)
+
+
+def _validated_rust_module(mod):
+    if mod is not None and all(callable(getattr(mod, name, None)) for name in _REQUIRED_NATIVE_FNS):
+        return mod
+    return None
+
+
 def _load_rust_text_utils():
     """Load compiled ``text_utils_rs`` when present, returning None on clean Python checkouts."""
     try:
-        return importlib.import_module("text_utils_rs")
-    except ImportError:
+        if (mod := _validated_rust_module(importlib.import_module("text_utils_rs"))) is not None:
+            return mod
+    except (ImportError, OSError):
         pass
     for base in sys.path:
         root_dir = base or os.curdir
@@ -70,7 +104,7 @@ def _load_rust_text_utils():
         except (ImportError, OSError):
             sys.modules.pop("text_utils_rs", None)
             return None
-        return mod
+        return _validated_rust_module(mod)
     return None
 
 
@@ -80,7 +114,19 @@ _rust_text_utils = _load_rust_text_utils()
 def _py_strip_ansi(text: str) -> str:
     if not text or not _HAS_ESCAPE.search(text):
         return text
-    return _ANSI_ESCAPE_RE.sub("", text)
+    st_idx = text.rfind("\x1b\\")
+    bel_idx = text.rfind("\x07")
+    c1st_idx = text.rfind("\x9c")
+    if st_idx >= 0:
+        cut = max(st_idx + 2, bel_idx + 1, c1st_idx + 1)
+        head_re = _ANSI_ESCAPE_RE
+    elif bel_idx >= 0 or c1st_idx >= 0:
+        cut = max(bel_idx + 1, c1st_idx + 1)
+        head_re = _ANSI_ESCAPE_OSC_ONLY_RE
+    else:
+        return _ANSI_ESCAPE_NO_STR_RE.sub("", text)
+    tail = text[cut:]
+    return head_re.sub("", text[:cut]) + (_ANSI_ESCAPE_NO_STR_RE.sub("", tail) if tail else "")
 
 
 def _py_sanitize_display_text(text: str) -> str:

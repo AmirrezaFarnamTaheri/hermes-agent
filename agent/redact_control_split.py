@@ -17,6 +17,8 @@ from hermes_cli._startup_fast import project_root_str
 # Control / zero-width characters that can split a token body (``sk-abc\x1bdef``,
 # ``ghp_abc\n123``) and escape the contiguous prefix regexes.
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202f\u2060\ufeff]")
+_LINE_BREAK_RE = re.compile(r"[\t\n\r]")
+_NON_TOKEN_BODY_RE = re.compile(r"[^A-Za-z0-9_.\-+/]")
 
 # A complete escape sequence, in the utils/text.py shapes: 7-/8-bit CSI, nF (``ESC ( B`` from
 # ``tput sgr0``), SS2/SS3 + one char (``ESC O A``), and the cursor escapes ``ESC 7/8/=/>/M``.
@@ -32,30 +34,38 @@ _NOISE_SPAN_RE = re.compile(f"{_CSI_SEQ_RE.pattern}|{_CONTROL_CHARS_RE.pattern}"
 _TOKEN_BODY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.+/")
 
 
+def _validated_strip_shadow(mod):
+    fn = getattr(mod, "strip_shadow", None)
+    return fn if callable(fn) else None
+
+
 def _load_rust_strip_shadow():
     """Load compiled ``redact_control_split_rs.strip_shadow`` when present, else None."""
     try:
-        return getattr(importlib.import_module("redact_control_split_rs"), "strip_shadow", None)
-    except ImportError:
-        pkg_dir = os.path.join(
-            project_root_str(), "rust", "redact-control-split-rs", "python", "redact_control_split_rs",
-        )
-        init_py = os.path.join(pkg_dir, "__init__.py")
-        if not os.path.isfile(init_py):
-            return None
-        spec = importlib.util.spec_from_file_location(
-            "redact_control_split_rs", init_py, submodule_search_locations=[pkg_dir],
-        )
-        if spec is None or spec.loader is None:
-            return None
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules["redact_control_split_rs"] = mod
-        try:
-            spec.loader.exec_module(mod)
-        except ImportError:
-            sys.modules.pop("redact_control_split_rs", None)
-            return None
-        return getattr(mod, "strip_shadow", None)
+        fn = _validated_strip_shadow(importlib.import_module("redact_control_split_rs"))
+        if fn is not None:
+            return fn
+    except (ImportError, OSError):
+        pass
+    pkg_dir = os.path.join(
+        project_root_str(), "rust", "redact-control-split-rs", "python", "redact_control_split_rs",
+    )
+    init_py = os.path.join(pkg_dir, "__init__.py")
+    if not os.path.isfile(init_py):
+        return None
+    spec = importlib.util.spec_from_file_location(
+        "redact_control_split_rs", init_py, submodule_search_locations=[pkg_dir],
+    )
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["redact_control_split_rs"] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except (ImportError, OSError):
+        sys.modules.pop("redact_control_split_rs", None)
+        return None
+    return _validated_strip_shadow(mod)
 
 
 _RUST_STRIP_SHADOW = _load_rust_strip_shadow()
@@ -125,7 +135,9 @@ def mask_control_split_tokens(text: str, mask_fn, prefix_re: re.Pattern,
     for start, end, plain in _union(spans):
         if not plain:
             out.append(text[pos:start])
-            out.append(mask_fn("".join(c for k, c in enumerate(text[start:end]) if not noise[start + k])))
+            raw_span = text[start:end]
+            clean_span = "".join(c for k, c in enumerate(raw_span) if not noise[start + k]) if b"\x01" in noise[start:end] else raw_span
+            out.append(mask_fn(clean_span))
             pos = end
     out.append(text[pos:])
     return "".join(out)
@@ -138,19 +150,25 @@ def _candidate_spans(text, shadow, noise, orig_idx, pattern, prefix_re, skip):
         start = orig_idx[body_start]
         end = orig_idx[m.end(1) - 1] + 1
         span = text[start:end]
-        if skip is not None and skip(m, "".join(
-                c for k, c in enumerate(re.split(r"[\t\n\r]", span, maxsplit=1)[0]) if not noise[start + k])):
-            continue
+        if skip is not None:
+            head = _LINE_BREAK_RE.split(span, maxsplit=1)[0]
+            field = "".join(c for k, c in enumerate(head) if not noise[start + k]) if b"\x01" in noise[start:start + len(head)] else head
+            if skip(m, field):
+                continue
         if ("\n" in span or "\r" in span) and prefix_re.search(span):
             line_end = bisect_left(orig_idx, start + min(i for i in (span.find("\n"), span.find("\r")) if i >= 0))
             body = body[:line_end - body_start]
             end = orig_idx[line_end - 1] + 1
             span = text[start:end]
             glued_left = start > 0 and noise[start - 1]
-            if not (glued_left or any(noise[start:end])) or not prefix_re.fullmatch(body):
+            if not (glued_left or (b"\x01" in noise[start:end])) or not prefix_re.fullmatch(body):
                 continue
-        if (all(noise[start + k] or c in _TOKEN_BODY_CHARS for k, c in enumerate(span.rstrip("=")))
-                and (end >= len(text) or text[end] != "=")):
+        trimmed = span.rstrip("=")
+        if b"\x01" not in noise[start:start + len(trimmed)]:
+            body_ok = _NON_TOKEN_BODY_RE.search(trimmed) is None
+        else:
+            body_ok = all(noise[start + k] or c in _TOKEN_BODY_CHARS for k, c in enumerate(trimmed))
+        if body_ok and (end >= len(text) or text[end] != "="):
             yield start, end, False
 
 

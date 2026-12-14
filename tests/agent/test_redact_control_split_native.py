@@ -1,5 +1,8 @@
 """Boundary, fallback, and lone-surrogate tests for ``agent.redact_control_split``."""
 
+import random
+from types import SimpleNamespace
+
 import agent.redact_control_split as rcs
 from agent.redact import redact_sensitive_text
 
@@ -36,3 +39,19 @@ def test_lone_surrogates_in_split_secret_still_redact_without_raising():
     out = redact_sensitive_text("\x1b[32msk-\nprojSuperSecretValue1234567890\x1b[0m \udce2", force=True)
     assert "SuperSecretValue" not in out
     assert "\udce2" in out
+
+
+def test_differential_fuzz_strip_shadow_and_incomplete_native():
+    assert rcs._validated_strip_shadow(SimpleNamespace()) is None
+    rng = random.Random(42)
+    atoms = [
+        "sk-abc", "123=", "next\nline", "\tcol", "\x1b[32m", "\x1b[0m",
+        "\x1bOA", "\x1b(B", "\x9b1m", "\u200b", "\ufeff", "\U0001f680",
+    ]
+    for _ in range(150):
+        sample = "".join(rng.choices(atoms, k=rng.randint(1, 24)))
+        py_shadow, py_noise, py_idx = rcs._py_strip_shadow(sample)
+        rs_shadow, rs_noise, rs_idx = rcs.strip_shadow(sample)
+        assert rs_shadow == py_shadow
+        assert bytes(rs_noise) == bytes(py_noise)
+        assert rs_idx == py_idx
