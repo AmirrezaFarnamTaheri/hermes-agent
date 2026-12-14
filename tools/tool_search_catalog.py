@@ -145,16 +145,17 @@ _tf_version = itertools.count(1)
 
 
 def _entry_token_counts(entry: CatalogEntry) -> tuple[dict[str, int], int]:
-    """Cached ``(term_freq, version)`` per entry, invalidated when ``_tokens`` is reassigned or resized."""
+    """Cached ``(term_freq, version)`` per entry, invalidated when ``_tokens`` changes by identity or content."""
     tokens = entry._tokens
+    tokens_tuple = tuple(tokens)
     cached = entry.__dict__.get("_tf_cache")
-    if cached is not None and cached[0] is tokens and cached[1] == len(tokens):
-        return cached[2], cached[3]
+    if cached is not None and cached[0] == tokens_tuple:
+        return cached[1], cached[2]
     tf: dict[str, int] = {}
-    for tok in tokens:
+    for tok in tokens_tuple:
         tf[tok] = tf.get(tok, 0) + 1
     ver = next(_tf_version)
-    entry.__dict__["_tf_cache"] = (tokens, len(tokens), tf, ver)
+    entry.__dict__["_tf_cache"] = (tokens_tuple, tf, ver)
     return tf, ver
 
 
@@ -202,16 +203,17 @@ def _build_search_index(catalog: list[CatalogEntry]) -> _SearchIndex:
 
 def _cached_search_index(catalog: list[CatalogEntry]) -> _SearchIndex:
     """1-slot thread-local index cache using weakrefs so stale catalogs never stay pinned."""
-    items = [(entry, _entry_token_counts(entry)[1]) for entry in catalog]
+    items = [(entry, entry.name, _entry_token_counts(entry)[1]) for entry in catalog]
     cached = getattr(_thread_local, "search_index_cache", None)
     if cached is not None:
         sig_weak, index = cached
         if len(sig_weak) == len(items) and all(
-            ref() is entry and ver == cur_ver for (ref, ver), (entry, cur_ver) in zip(sig_weak, items)
+            ref() is entry and cached_name == name and ver == cur_ver
+            for (ref, cached_name, ver), (entry, name, cur_ver) in zip(sig_weak, items)
         ):
             return index
     index = _build_search_index(catalog)
-    _thread_local.search_index_cache = (tuple((weakref.ref(e), ver) for e, ver in items), index)
+    _thread_local.search_index_cache = (tuple((weakref.ref(e), name, ver) for e, name, ver in items), index)
     return index
 
 

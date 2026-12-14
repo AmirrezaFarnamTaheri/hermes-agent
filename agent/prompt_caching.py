@@ -416,7 +416,12 @@ def _strip_prior_decoration(messages: list[dict[str, Any]]) -> list[dict[str, An
 
 
 def _clone_message_for_marker(msg: dict[str, Any]) -> dict[str, Any]:
-    """Copy-on-write clone for adding cache_control without deepcopying tool_calls/images."""
+    """Shallow copy-on-write clone for adding a trailing cache_control block.
+
+    Immutability contract: nested tool_calls, media blocks, and non-trailing
+    content dicts remain shared with ``msg``; downstream request transforms
+    must replace rather than mutate nested structures in place.
+    """
     cloned = dict(msg)
     content = cloned.get("content")
     if isinstance(content, list):
@@ -428,7 +433,11 @@ def _clone_message_for_marker(msg: dict[str, Any]) -> dict[str, Any]:
 
 
 def strip_anthropic_tool_cache_control(tools: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """Return copied tools without request-local Anthropic cache markers."""
+    """Return shallow-copied tools without request-local top-level cache markers.
+
+    Immutability contract: nested ``function.parameters`` schemas are shared
+    read-only with the input tool definitions.
+    """
     if not tools:
         return []
     return [
