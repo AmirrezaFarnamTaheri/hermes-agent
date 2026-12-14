@@ -185,3 +185,38 @@ def test_comment_lines_above_an_emptied_value_stay_after_it(empty):
     text = stream.getvalue()
     assert yaml.safe_load(text)["z"] == 1 and not yaml.safe_load(text)["sec"]
     assert text.startswith(("sec: {}\n" + above, "sec: []\n" + above))
+
+
+def test_text_load_preserves_scalar_spellings_and_falls_back(monkeypatch):
+    document = "version: 1.10\nflag: off\nyesno: y\nnullish: null\ndate: 2026-01-02\n"
+    expected = {"version": "1.10", "flag": "off", "yesno": "y", "nullish": "null", "date": "2026-01-02"}
+    for stream in (document, document.encode(), io.StringIO(document), io.BytesIO(document.encode())):
+        assert yaml.text_load(stream) == expected
+    assert yaml.text_load("") is None
+    with pytest.raises(yaml.YAMLError):
+        yaml.text_load("k: 1\nk: 2\n")
+    # Pure fallback handles documents the C parser rejects.
+    assert yaml.text_load("[{url: http://h}]\n") == [{"url": "http://h"}]
+
+
+@pytest.mark.parametrize("pure", [False, True])
+def test_text_load_releases_loader_graph(monkeypatch, pure):
+    loaders = []
+
+    class _Recording(yaml.YAML):
+        def load(self, stream):
+            try:
+                return super().load(stream)
+            finally:
+                loaders.append(weakref.ref(self._scanner))
+
+    monkeypatch.setattr(yaml, "YAML", _Recording)
+    gc.collect()
+    gc.disable()
+    try:
+        for _ in range(5):
+            loaders.clear()
+            assert yaml._load_text("version: 1.10\n", pure=pure) == {"version": "1.10"}
+            assert len(loaders) == 1 and loaders[0]() is None
+    finally:
+        gc.enable()
