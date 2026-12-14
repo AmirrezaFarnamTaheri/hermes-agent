@@ -33,7 +33,10 @@ class FakeTransport:
 
     def request(self, method, url, *, headers=None, json=None, timeout=None):
         self.requests.append({"url": url, "headers": dict(headers or {}), "json": json})
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 @pytest.fixture(autouse=True)
@@ -279,4 +282,18 @@ def test_a_new_gateways_own_validation_error_is_not_mistaken_for_an_old_gateway(
     with pytest.raises(Exception):
         make_client(transport).execute(planned())
     assert len(transport.requests) == 1
+    assert client_module._LEGACY_EXECUTE_ORIGINS == set()
+
+
+@pytest.mark.parametrize("first", [FakeResponse(502, {}), ConnectionError("response lost")])
+def test_uncertain_execute_cannot_switch_to_fresh_legacy_key(first):
+    from tools.connectors.gateway.errors import ToolGatewayError
+
+    transport = FakeTransport(first, OLD_GATEWAY_400, envelope({"data": "duplicate"}))
+    with pytest.raises(ToolGatewayError) as caught:
+        make_client(transport).execute(planned())
+    assert caught.value.code == "OUTCOME_UNKNOWN"
+    assert not caught.value.retryable
+    assert len(transport.requests) == 2
+    assert len({r["headers"]["x-idempotency-key"] for r in transport.requests}) == 1
     assert client_module._LEGACY_EXECUTE_ORIGINS == set()

@@ -320,7 +320,7 @@ def test_index_eviction_keeps_newest(monkeypatch, _isolated_cache):
     monkeypatch.setattr(wrc, "_INDEX_MAX_ENTRIES", 3)
     now = time.time()
     index = {
-        f"digest{i}": {"url": f"u{i}", "file": "f", "fetched_at": now + i}
+        f"digest{i}": {"url": f"u{i}", "file": "f", "bytes": 1, "fetched_at": now + i}
         for i in range(6)
     }
     wrc._save_index(index)
@@ -393,3 +393,39 @@ def test_extract_byte_budget_counts_utf8_bytes(monkeypatch, _isolated_cache):
     hit = extract_cache_get("https://example.org/b")
     assert hit is not None and hit["content"] == "界"
     assert not extract_cache_put("https://example.org/c", "界界")
+
+
+def test_search_reuses_only_own_profile(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from agent.runtime_scope import bind_profile_scope
+    from tools.web_tools import _memoized_search
+
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(a))
+    monkeypatch.setattr(wrc, "search_memo", SearchMemo())
+    provider = Mock()
+    provider.name = "test"
+    provider.search.side_effect = [_ok_response(1), _ok_response(2)]
+    for home, count in ((a, 1), (b, 2), (a, 1)):
+        with bind_profile_scope(home, hydrate_secrets=False):
+            assert len(_memoized_search(provider, "same", 5)["data"]["web"]) == count
+    assert provider.search.call_count == 2
+
+
+def test_legacy_extract_budget_uses_body_size(_isolated_cache, monkeypatch):
+    monkeypatch.setattr(wrc, "_EXTRACT_MAX_BYTES", 5)
+    url = "https://example.org/legacy"
+    assert extract_cache_put(url, "界")
+    index = wrc._load_index()
+    entry = next(iter(index.values()))
+    del entry["bytes"]
+    unrelated = _isolated_cache / "unrelated"
+    unrelated.write_bytes(b"x")
+    entry["file"] = str(unrelated)
+    (_isolated_cache / wrc._INDEX_FILENAME).write_text(json.dumps(index))
+    assert extract_cache_put("https://example.org/new", "界")
+    assert len(wrc._load_index()) == 1
+    assert len(list(_isolated_cache.glob("*.cache.md"))) == 1
+    assert unrelated.read_bytes() == b"x"

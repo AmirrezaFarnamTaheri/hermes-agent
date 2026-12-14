@@ -257,3 +257,12 @@ def test_large_log_tail_preserves_empty_lines_and_unterminated_unicode(tmp_path)
     path = tmp_path / "large.log"
     path.write_bytes(b"x" * 1_100_000 + b"\r\nlast\r\n\r\n" + "界".encode() * 5000)
     assert _read_last_n_lines(path, 3) == ["last\n", "\n", "界" * 5000]
+
+
+def test_large_log_uses_text_reader_boundaries(tmp_path):
+    path = tmp_path / "records.log"
+    records = "start\r\nbefore\u2028after\fend\n\r\nlast\x85part"
+    path.write_bytes(records.encode())
+    expected = _read_last_n_lines(path, 3)
+    path.write_bytes(b"x" * 1_100_000 + b"\n" + records.encode())
+    assert _read_last_n_lines(path, 3) == expected

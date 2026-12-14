@@ -16,7 +16,6 @@ import logging
 import os
 import re
 import stat
-import subprocess
 import tempfile
 import threading
 import time
@@ -25,7 +24,7 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from agent.memory_provider import spawn_context_thread
+from hermes_cli.goals.gate_runner import capture_gate
 from hermes_cli._subprocess_compat import noninteractive_git_env
 from hermes_time import safe_strftime
 from session_rules.automation import DEFAULT_MAX_TURNS
@@ -379,6 +378,7 @@ class GoalGate:
     # make any test pass by editing the test; a frozen path that no longer matches fails the gate.
     frozen: dict[str, str] = field(default_factory=dict)
     last_checked_turn: Optional[int] = None
+    last_checked_round: Optional[int] = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -395,6 +395,7 @@ class GoalGate:
             attempts=int(data.get("attempts") or 0),
             last_exit_code=(int(data["last_exit_code"]) if data.get("last_exit_code") is not None else None),
             last_output_tail=str(data.get("last_output_tail") or ""),
+            last_checked_round=(int(data["last_checked_round"]) if data.get("last_checked_round") is not None else None),
             last_checked_turn=(int(data["last_checked_turn"]) if data.get("last_checked_turn") is not None else None),
             frozen={str(k): str(v) for k, v in frozen.items()} if isinstance(frozen, dict) else {},
         )
@@ -513,64 +514,11 @@ def _gate_env(gate: GoalGate):
                                    extra={"PYTHONPYCACHEPREFIX": cache})
 
 
-def _capture_gate(gate: GoalGate, cwd: Optional[str], env) -> tuple[bool, int, str]:
-    """Drain both pipes concurrently. Keep enough bytes for a full UTF-8 tail per stream."""
-    from hermes_cli._subprocess_compat import IS_WINDOWS, kill_process_tree, windows_hide_flags
-
-    cap = _GATE_OUTPUT_TAIL_CHARS
-    tails = [b"", b""]
-    failures = []
-
-    def drain(pipe, index):
-        try:
-            with pipe:
-                while chunk := pipe.read1(65536):
-                    tails[index] = (tails[index] + chunk)[-4 * cap:]
-        except OSError as exc:
-            failures.append(exc)
-
-    # detached-spawn: ok — awaited gate, kill_process_tree terminates its group on timeout or interruption.
-    options: dict[str, Any] = {"creationflags": windows_hide_flags()} if IS_WINDOWS else {"process_group": 0}
-    proc = subprocess.Popen(  # noqa: S602 -- operator-authored gate
-        gate.command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        cwd=cwd or None, env=env, **options,
-    )
-    deadline = time.monotonic() + max(1, int(gate.timeout_seconds))
-    readers = []
-    timed_out = False
-    try:
-        for index, pipe in enumerate((proc.stdout, proc.stderr)):
-            reader = spawn_context_thread(drain, args=(pipe, index), name=f"goal-gate-{index}")
-            reader.start()
-            readers.append(reader)
-        for reader in readers:
-            reader.join(max(0, deadline - time.monotonic()))
-            if reader.is_alive():
-                raise subprocess.TimeoutExpired(gate.command, gate.timeout_seconds)
-        proc.wait(timeout=max(0, deadline - time.monotonic()))
-    except subprocess.TimeoutExpired:
-        timed_out = True
-    finally:
-        if proc.returncode is None:
-            kill_process_tree(proc)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(timeout=1)
-            for reader in readers:
-                reader.join(0.5)
-    stdout, stderr = (data.decode("utf-8", "replace") for data in tails)
-    if timed_out:
-        return False, -1, (stdout + stderr + f"\n[gate timed out after {gate.timeout_seconds}s]")[-cap:]
-    if failures:
-        raise failures[0]
-    combined = stdout + ("\n" + stderr if stderr else "")
-    return proc.returncode == 0, proc.returncode, combined.replace("\r\n", "\n").replace("\r", "\n")[-cap:]
-
-
 def run_gate(gate: GoalGate, *, cwd: Optional[str] = None) -> tuple[bool, int, str]:
     """A failed spawn, cleanup failure or timeout is a failed check."""
     try:
         with _gate_env(gate) as env:
-            return _capture_gate(gate, cwd, env)
+            return capture_gate(gate, cwd, env, cap=_GATE_OUTPUT_TAIL_CHARS)
     except Exception as exc:
         return False, -1, f"[gate could not run: {type(exc).__name__}: {exc}]"
 
@@ -1539,6 +1487,8 @@ class GoalManager:
             if g.last_exit_code == 0:
                 if g.last_checked_turn is None:
                     status = " (previous pass, turn unknown)"
+                elif g.last_checked_round != self._state.round:
+                    status = f" (last passed on turn {g.last_checked_turn} of a previous or unknown round)"
                 elif g.last_checked_turn != self._state.turns_used:
                     status = f" (last passed on turn {g.last_checked_turn})"
                 else:
@@ -1587,6 +1537,7 @@ class GoalManager:
                         f"[gate result discarded: frozen path(s) changed while it ran: {', '.join(changed)}. "
                         "Restore them exactly and stop anything that rewrites them.]")
             gate.last_checked_turn = state.turns_used
+            gate.last_checked_round = state.round
             gate.last_exit_code = exit_code
             gate.last_output_tail = tail
             if passed:

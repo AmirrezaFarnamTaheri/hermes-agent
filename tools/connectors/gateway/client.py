@@ -346,6 +346,13 @@ class ConnectorClient:
             log_connector_outcome(_EXECUTE_ROUTE, status, code=code,
                                   request_id=(failure.request_id if failure else None) or request_id, call=self._call)
             if status == 400 and _rejects_single_call_form(payload):
+                # A retry may have reached a different gateway after the original write.
+                # The array form changes both the request body and the idempotency key.
+                if attempt:
+                    raise ToolGatewayError(
+                        "Earlier connector outcome unknown. Verify the remote result before resubmitting.",
+                        code="OUTCOME_UNKNOWN", status=status, request_id=request_id,
+                    )
                 return None
             wait = _retry_wait(status, headers) if attempt < _MAX_RETRIES else None
             if wait is not None:

@@ -288,8 +288,10 @@ def _read_last_n_lines(path: Path, n: int) -> list:
             # for blank lines, CRLF and a final line without a terminator.
             data = b"".join(reversed(chunks))
             encoding = "utf-8-sig" if pos == 0 else "utf-8"
-            text = data.decode(encoding, errors="replace").replace("\r\n", "\n").replace("\r", "\n")
-            return text.splitlines(keepends=True)[-n:]
+            from io import BytesIO, TextIOWrapper
+
+            with TextIOWrapper(BytesIO(data), encoding=encoding, errors="replace") as stream:
+                return stream.readlines()[-n:]
     except Exception:
         return _read_all_lines(path)[-n:]
 

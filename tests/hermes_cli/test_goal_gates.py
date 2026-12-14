@@ -475,3 +475,63 @@ def test_skipped_gate_does_not_report_old_pass_as_current():
     restored = GoalState.from_json(saved.to_json())
     assert [(gate.last_checked_turn, gate.last_exit_code, gate.last_output_tail)
             for gate in restored.gates] == [(2, 1, "failed"), (1, 0, "verified")]
+
+
+def test_resumed_round_does_not_reuse_same_turn_pass():
+    from session_rules.automation import GoalState as CodecGoalState
+
+    manager = _mgr_with_goal("resumed-pass")
+    manager.add_gate("first")
+    manager.add_gate("second")
+    with patch("hermes_cli.goals.manager.run_gate", side_effect=[
+        (True, 0, ""), (True, 0, ""), (False, 1, "failed")
+    ]), patch("hermes_cli.goals.manager.judge_goal", return_value=("continue", "", False, None, False)):
+        manager.evaluate_after_turn("before resume")
+        manager.resume()
+        manager.evaluate_after_turn("after resume")
+    assert "passing" not in manager.render_gates()
+    saved = CodecGoalState.from_json(manager.state.to_json())
+    restored = GoalState.from_json(saved.to_json())
+    assert restored.round == 1
+    assert [g.last_checked_round for g in restored.gates] == [1, 0]
+
+
+@pytest.mark.platforms("linux")
+def test_gate_timeout_terminates_descendant(tmp_path):
+    import os
+    import select
+    import signal
+    from hermes_cli import _subprocess_compat as compat
+
+    if not hasattr(os, "pidfd_open"):
+        pytest.skip("requires pidfd support")
+    script = tmp_path / "child.py"
+    pidfile = tmp_path / "child.pid"
+    script.write_text(
+        "import os, signal, pathlib\n"
+        "pathlib.Path('child.pid').write_text(str(os.getpid()))\n"
+        "signal.alarm(20)\nsignal.pause()\n"
+    )
+    terminate = compat.kill_process_tree
+    descriptors = []
+
+    def observe(proc):
+        try:
+            descriptors.append(os.pidfd_open(int(pidfile.read_text())))
+        finally:
+            terminate(proc)
+
+    # Keep the shell around so a direct-child kill cannot pass the test.
+    gate = GoalGate(command=f'"{sys.executable}" child.py & wait', timeout_seconds=3)
+    try:
+        with patch.object(compat, "kill_process_tree", side_effect=observe):
+            passed, code, tail = run_gate(gate, cwd=str(tmp_path))
+        assert not passed and code == -1 and "timed out" in tail
+        assert descriptors and select.select(descriptors, [], [], 5)[0]
+    finally:
+        for fd in descriptors:
+            try:
+                if not select.select([fd], [], [], 0)[0]:
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+            finally:
+                os.close(fd)

@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import re
+import stat
 import threading
 import time
 import weakref
@@ -208,7 +209,19 @@ def _save_index(index: dict) -> bool:
         used = 0
         cutoff = time.time() - ttl_seconds()
         for key, entry in newest:
-            size = max(0, int(entry.get("bytes", 0)))
+            size = entry.get("bytes")
+            if type(size) is not int or size <= 0:
+                # Pre-budget indexes have no size. Ignore arbitrary file paths in metadata.
+                if not re.fullmatch(r"[a-f0-9]{16}", key):
+                    continue
+                try:
+                    body = d / f"{_host_slug(entry['url'])}-{key}.cache.md"
+                    info = body.lstat()
+                    if not stat.S_ISREG(info.st_mode):
+                        continue
+                    size = entry["bytes"] = info.st_size
+                except (KeyError, OSError, TypeError, ValueError):
+                    continue
             if (len(kept) < _INDEX_MAX_ENTRIES and used + size <= _EXTRACT_MAX_BYTES
                     and entry.get("fetched_at", 0) >= cutoff):
                 kept[key] = entry
@@ -217,7 +230,7 @@ def _save_index(index: dict) -> bool:
         for key in index.keys() - kept.keys():
             # Never follow the index's file field. Only derive dedicated cache names.
             if re.fullmatch(r"[a-f0-9]{16}", key):
-                with suppress(OSError, ValueError):
+                with suppress(KeyError, OSError, TypeError, ValueError):
                     slug = _host_slug(index[key]["url"])
                     (d / f"{slug}-{key}.cache.md").unlink(missing_ok=True)
         return True
