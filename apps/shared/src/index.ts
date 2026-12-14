@@ -190,6 +190,7 @@ export {
   type ThemePresetName,
   type ThemePresetPalette
 } from './theme-presets'
+export { todoTree } from './todo-tree'
 export {
   backgroundMaterialFor,
   clampIntensity,

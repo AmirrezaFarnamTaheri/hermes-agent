@@ -37,6 +37,7 @@
     "./slash-input": "./src/slash-input.ts",
     "./slash-score": "./src/slash-score.ts",
     "./theme-presets": "./src/theme-presets.ts",
+    "./todo-tree": "./src/todo-tree.ts",
     "./usage-tick": "./src/usage-tick.ts"
   },
   "types": "./src/index.ts",
