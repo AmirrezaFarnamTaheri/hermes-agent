@@ -378,6 +378,7 @@ class GoalGate:
     # Path (relative to the gate workspace) -> digest taken when the gate was added. The agent can
     # make any test pass by editing the test; a frozen path that no longer matches fails the gate.
     frozen: dict[str, str] = field(default_factory=dict)
+    last_checked_turn: Optional[int] = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -394,6 +395,7 @@ class GoalGate:
             attempts=int(data.get("attempts") or 0),
             last_exit_code=(int(data["last_exit_code"]) if data.get("last_exit_code") is not None else None),
             last_output_tail=str(data.get("last_output_tail") or ""),
+            last_checked_turn=(int(data["last_checked_turn"]) if data.get("last_checked_turn") is not None else None),
             frozen={str(k): str(v) for k, v in frozen.items()} if isinstance(frozen, dict) else {},
         )
 
@@ -584,7 +586,7 @@ class GoalState:
     max_turns: int = DEFAULT_MAX_TURNS
     created_at: float = 0.0
     last_turn_at: float = 0.0
-    last_verdict: Optional[str] = None        # "done" | "blocked" | "needs_user" | "continue" | "wait" | "skipped"
+    last_verdict: Optional[str] = None        # "done" | "blocked" | "needs_user" | "continue" | "wait" | "skipped" | "gate_failed"
     last_reason: Optional[str] = None
     paused_reason: Optional[str] = None       # why we auto-paused (budget, etc.)
     consecutive_parse_failures: int = 0       # judge-output parse failures in a row
@@ -1535,7 +1537,12 @@ class GoalManager:
         for i, g in enumerate(self._state.gates, start=1):
             status = ""
             if g.last_exit_code == 0:
-                status = " ✓ passing"
+                if g.last_checked_turn is None:
+                    status = " (previous pass, turn unknown)"
+                elif g.last_checked_turn != self._state.turns_used:
+                    status = f" (last passed on turn {g.last_checked_turn})"
+                else:
+                    status = " ✓ passing"
             elif g.last_exit_code is not None:
                 status = f" ✗ failing (exit {g.last_exit_code}, attempt {g.attempts}/{g.max_retries})"
             lock = f" (frozen: {', '.join(g.frozen)})" if g.frozen else ""
@@ -1579,6 +1586,7 @@ class GoalManager:
                     passed, exit_code, tail = False, -1, (
                         f"[gate result discarded: frozen path(s) changed while it ran: {', '.join(changed)}. "
                         "Restore them exactly and stop anything that rewrites them.]")
+            gate.last_checked_turn = state.turns_used
             gate.last_exit_code = exit_code
             gate.last_output_tail = tail
             if passed:
@@ -1901,6 +1909,8 @@ class GoalManager:
                     if gate.frozen and (refusal or gate.changed_frozen_paths(cwd)):
                         gate.last_exit_code = -1
                         gate.last_output_tail = refusal or "Frozen inputs changed after verification."
+                        state.last_verdict = "gate_failed"
+                        state.last_reason = gate.last_output_tail
                         return self._pause_decision(
                             gate.last_output_tail, "gate_failed", gate.last_output_tail,
                             f"Goal paused — {gate.last_output_tail} Restore the inputs and resume.",

@@ -442,6 +442,8 @@ def test_judge_cannot_complete_with_stale_frozen_evidence(tmp_path, monkeypatch)
     assert result["verdict"] == "gate_failed"
     assert manager.state.status == "paused"
     assert manager.state.gates[0].last_exit_code == -1
+    assert manager.state.last_verdict == "gate_failed"
+    assert "Frozen inputs changed" in manager.state.last_reason
 
 
 def test_gate_retains_only_decoded_tail_from_both_pipes(tmp_path):
@@ -453,3 +455,23 @@ def test_gate_retains_only_decoded_tail_from_both_pipes(tmp_path):
     passed, code, tail = run_gate(GoalGate(command=f'"{sys.executable}" "{script}"'))
     assert passed and code == 0
     assert tail == "界" * 2995 + "\nend\n"
+
+
+def test_skipped_gate_does_not_report_old_pass_as_current():
+    from session_rules.automation import GoalState as CodecGoalState
+
+    manager = _mgr_with_goal("old-pass")
+    manager.add_gate("first")
+    manager.add_gate("second")
+    with patch("hermes_cli.goals.manager.run_gate", side_effect=[
+        (True, 0, ""), (True, 0, "verified"), (False, 1, "failed")
+    ]), patch("hermes_cli.goals.manager.judge_goal", return_value=("continue", "", False, None, False)):
+        manager.evaluate_after_turn("first turn")
+        assert "passing" in manager.render_gates()
+        manager.evaluate_after_turn("new changes")
+    assert "passing" not in manager.render_gates()
+    assert "last passed on turn 1" in manager.render_gates()
+    saved = CodecGoalState.from_json(manager.state.to_json())
+    restored = GoalState.from_json(saved.to_json())
+    assert [(gate.last_checked_turn, gate.last_exit_code, gate.last_output_tail)
+            for gate in restored.gates] == [(2, 1, "failed"), (1, 0, "verified")]
