@@ -1,0 +1,232 @@
+{"fn": "strip_shadow", "args": ["ab"], "ok": {"$tuple": ["ab", {"$bytes": [0, 0]}, [0, 1]]}}
+{"fn": "strip_shadow", "args": ["  padded  "], "ok": {"$tuple": ["  padded  ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["a"], "ok": {"$tuple": ["a", {"$bytes": [0]}, [0]]}}
+{"fn": "strip_shadow", "args": ["hello world日本語のテキスト"], "ok": {"$tuple": ["hello world日本語のテキスト", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]]}}
+{"fn": "strip_shadow", "args": ["İstanbul"], "ok": {"$tuple": ["İstanbul", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7]]}}
+{"fn": "strip_shadow", "args": [""], "ok": {"$tuple": ["", {"$bytes": []}, []]}}
+{"fn": "strip_shadow", "args": ["tab\tseparated"], "ok": {"$tuple": ["tabseparated", {"$bytes": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12]]}}
+{"fn": "strip_shadow", "args": ["line1\nline2"], "ok": {"$tuple": ["line1line2", {"$bytes": [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10]]}}
+{"fn": "strip_shadow", "args": ["straße"], "ok": {"$tuple": ["straße", {"$bytes": [0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5]]}}
+{"fn": "strip_shadow", "args": ["HELLO:"], "ok": {"$tuple": ["HELLO:", {"$bytes": [0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5]]}}
+{"fn": "strip_shadow", "args": ["hello world"], "ok": {"$tuple": ["hello world", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]}}
+{"fn": "strip_shadow", "args": ["key_name-1"], "ok": {"$tuple": ["key_name-1", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["abc"], "ok": {"$tuple": ["abc", {"$bytes": [0, 0, 0]}, [0, 1, 2]]}}
+{"fn": "strip_shadow", "args": [":"], "ok": {"$tuple": [":", {"$bytes": [0]}, [0]]}}
+{"fn": "strip_shadow", "args": ["a😀b😀c"], "ok": {"$tuple": ["a😀b😀c", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["./x/**/*.json"], "ok": {"$tuple": ["./x/**/*.json", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]]}}
+{"fn": "strip_shadow", "args": ["ΣΊΣΥΦΟΣ"], "ok": {"$tuple": ["ΣΊΣΥΦΟΣ", {"$bytes": [0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6]]}}
+{"fn": "strip_shadow", "args": ["﻿bom"], "ok": {"$tuple": ["bom", {"$bytes": [1, 0, 0, 0]}, [1, 2, 3]]}}
+{"fn": "strip_shadow", "args": ["ns:key.path"], "ok": {"$tuple": ["ns:key.path", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]}}
+{"fn": "strip_shadow", "args": ["ünïcödé"], "ok": {"$tuple": ["ünïcödé", {"$bytes": [0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6]]}}
+{"fn": "strip_shadow", "args": ["日本語のテキスト"], "ok": {"$tuple": ["日本語のテキスト", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7]]}}
+{"fn": "strip_shadow", "args": ["a..b"], "ok": {"$tuple": ["a..b", {"$bytes": [0, 0, 0, 0]}, [0, 1, 2, 3]]}}
+{"fn": "strip_shadow", "args": ["hello"], "ok": {"$tuple": ["hello", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["Hello Worldtrailing."], "ok": {"$tuple": ["Hello Worldtrailing.", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]]}}
+{"fn": "strip_shadow", "args": ["emoji 👍🏽 mix"], "ok": {"$tuple": ["emoji 👍🏽 mix", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["a.b.c"], "ok": {"$tuple": ["a.b.c", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["﻿bomsrc/a/b.ts"], "ok": {"$tuple": ["bomsrc/a/b.ts", {"$bytes": [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]]}}
+{"fn": "strip_shadow", "args": ["straßekey_name-1"], "ok": {"$tuple": ["straßekey_name-1", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["😀"], "ok": {"$tuple": ["😀", {"$bytes": [0]}, [0]]}}
+{"fn": "strip_shadow", "args": ["hello worldhello"], "ok": {"$tuple": ["hello worldhello", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["é"], "ok": {"$tuple": ["é", {"$bytes": [0, 0]}, [0, 1]]}}
+{"fn": "strip_shadow", "args": [".leading"], "ok": {"$tuple": [".leading", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7]]}}
+{"fn": "strip_shadow", "args": ["a.b.c:"], "ok": {"$tuple": ["a.b.c:", {"$bytes": [0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5]]}}
+{"fn": "strip_shadow", "args": ["ns:key.patha:b:c"], "ok": {"$tuple": ["ns:key.patha:b:c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["ns:key.pathtrailing."], "ok": {"$tuple": ["ns:key.pathtrailing.", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]]}}
+{"fn": "strip_shadow", "args": ["hello./x/**/*.json"], "ok": {"$tuple": ["hello./x/**/*.json", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]]}}
+{"fn": "strip_shadow", "args": ["line1\nline2a"], "ok": {"$tuple": ["line1line2a", {"$bytes": [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["HELLOtab\tseparated"], "ok": {"$tuple": ["HELLOtabseparated", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17]]}}
+{"fn": "strip_shadow", "args": ["  padded  .leading"], "ok": {"$tuple": ["  padded  .leading", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]]}}
+{"fn": "strip_shadow", "args": ["😀😀"], "ok": {"$tuple": ["😀😀", {"$bytes": [0, 0]}, [0, 1]]}}
+{"fn": "strip_shadow", "args": ["HELLO"], "ok": {"$tuple": ["HELLO", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["日本語のテキストé"], "ok": {"$tuple": ["日本語のテキストé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["key_name-1emoji 👍🏽 mix"], "ok": {"$tuple": ["key_name-1emoji 👍🏽 mix", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]]}}
+{"fn": "strip_shadow", "args": ["trailing."], "ok": {"$tuple": ["trailing.", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8]]}}
+{"fn": "strip_shadow", "args": ["src/a/b.ts"], "ok": {"$tuple": ["src/a/b.ts", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["{name} has {count} items"], "ok": {"$tuple": ["{name} has {count} items", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]]}}
+{"fn": "strip_shadow", "args": ["a:b:c"], "ok": {"$tuple": ["a:b:c", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["ünïcödé{name} has {count} items"], "ok": {"$tuple": ["ünïcödé{name} has {count} items", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]]}}
+{"fn": "strip_shadow", "args": ["key_name-1a.b.c"], "ok": {"$tuple": ["key_name-1a.b.c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": ["emoji 👍🏽 mix﻿bom"], "ok": {"$tuple": ["emoji 👍🏽 mixbom", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["﻿boma"], "ok": {"$tuple": ["boma", {"$bytes": [1, 0, 0, 0, 0]}, [1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": [":ns:key.path"], "ok": {"$tuple": [":ns:key.path", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["Hello Worlda"], "ok": {"$tuple": ["Hello Worlda", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["abcstraße"], "ok": {"$tuple": ["abcstraße", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8]]}}
+{"fn": "strip_shadow", "args": ["a:b:cİstanbul"], "ok": {"$tuple": ["a:b:cİstanbul", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]]}}
+{"fn": "strip_shadow", "args": ["abca😀b😀c"], "ok": {"$tuple": ["abca😀b😀c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7]]}}
+{"fn": "strip_shadow", "args": ["Hello World"], "ok": {"$tuple": ["Hello World", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]}}
+{"fn": "strip_shadow", "args": ["ns:key.pathünïcödé"], "ok": {"$tuple": ["ns:key.pathünïcödé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]]}}
+{"fn": "strip_shadow", "args": ["﻿bomline1\nline2"], "ok": {"$tuple": ["bomline1line2", {"$bytes": [1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]}, [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": ["Hello Worldsrc/a/b.ts"], "ok": {"$tuple": ["Hello Worldsrc/a/b.ts", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]]}}
+{"fn": "strip_shadow", "args": ["abcé"], "ok": {"$tuple": ["abcé", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": [":trailing."], "ok": {"$tuple": [":trailing.", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["İstanbula😀b😀c"], "ok": {"$tuple": ["İstanbula😀b😀c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]]}}
+{"fn": "strip_shadow", "args": ["Hello World  padded  "], "ok": {"$tuple": ["Hello World  padded  ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]]}}
+{"fn": "strip_shadow", "args": ["a..ba.b.c"], "ok": {"$tuple": ["a..ba.b.c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8]]}}
+{"fn": "strip_shadow", "args": ["İstanbulhello world"], "ok": {"$tuple": ["İstanbulhello world", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]]}}
+{"fn": "strip_shadow", "args": ["éabc"], "ok": {"$tuple": ["éabc", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["﻿bomns:key.path"], "ok": {"$tuple": ["bomns:key.path", {"$bytes": [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": ["abca"], "ok": {"$tuple": ["abca", {"$bytes": [0, 0, 0, 0]}, [0, 1, 2, 3]]}}
+{"fn": "strip_shadow", "args": ["a.b.cHello World"], "ok": {"$tuple": ["a.b.cHello World", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["{name} has {count} itemsünïcödé"], "ok": {"$tuple": ["{name} has {count} itemsünïcödé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]]}}
+{"fn": "strip_shadow", "args": ["emoji 👍🏽 mixhello world"], "ok": {"$tuple": ["emoji 👍🏽 mixhello world", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]]}}
+{"fn": "strip_shadow", "args": ["a😀b😀c  padded  "], "ok": {"$tuple": ["a😀b😀c  padded  ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": ["éa😀b😀c"], "ok": {"$tuple": ["éa😀b😀c", {"$bytes": [0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6]]}}
+{"fn": "strip_shadow", "args": ["Hello Worldemoji 👍🏽 mix"], "ok": {"$tuple": ["Hello Worldemoji 👍🏽 mix", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]]}}
+{"fn": "strip_shadow", "args": ["a.b.cab"], "ok": {"$tuple": ["a.b.cab", {"$bytes": [0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6]]}}
+{"fn": "strip_shadow", "args": ["a.b.c{name} has {count} items"], "ok": {"$tuple": ["a.b.c{name} has {count} items", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]]}}
+{"fn": "strip_shadow", "args": ["Hello Worlda.b.c"], "ok": {"$tuple": ["Hello Worlda.b.c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["ns:key.pathline1\nline2"], "ok": {"$tuple": ["ns:key.pathline1line2", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21]]}}
+{"fn": "strip_shadow", "args": ["ünïcödéhello"], "ok": {"$tuple": ["ünïcödéhello", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["emoji 👍🏽 mix./x/**/*.json"], "ok": {"$tuple": ["emoji 👍🏽 mix./x/**/*.json", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]]}}
+{"fn": "strip_shadow", "args": ["./x/**/*.jsoné"], "ok": {"$tuple": ["./x/**/*.jsoné", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": ["aa..b"], "ok": {"$tuple": ["aa..b", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["helloa.b.c"], "ok": {"$tuple": ["helloa.b.c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["ünïcödéİstanbul"], "ok": {"$tuple": ["ünïcödéİstanbul", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": ["straßea:b:c"], "ok": {"$tuple": ["straßea:b:c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]}}
+{"fn": "strip_shadow", "args": ["a:b:c﻿bom"], "ok": {"$tuple": ["a:b:cbom", {"$bytes": [0, 0, 0, 0, 0, 1, 0, 0, 0]}, [0, 1, 2, 3, 4, 6, 7, 8]]}}
+{"fn": "strip_shadow", "args": ["a.b.ctrailing."], "ok": {"$tuple": ["a.b.ctrailing.", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]]}}
+{"fn": "strip_shadow", "args": ["HELLOemoji 👍🏽 mix"], "ok": {"$tuple": ["HELLOemoji 👍🏽 mix", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]]}}
+{"fn": "strip_shadow", "args": ["emoji 👍🏽 mixa.b.c"], "ok": {"$tuple": ["emoji 👍🏽 mixa.b.c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]]}}
+{"fn": "strip_shadow", "args": ["a😀b😀ca..b"], "ok": {"$tuple": ["a😀b😀ca..b", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8]]}}
+{"fn": "strip_shadow", "args": ["a..btrailing."], "ok": {"$tuple": ["a..btrailing.", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]]}}
+{"fn": "strip_shadow", "args": ["abctab\tseparated"], "ok": {"$tuple": ["abctabseparated", {"$bytes": [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["emoji 👍🏽 mix日本語のテキスト"], "ok": {"$tuple": ["emoji 👍🏽 mix日本語のテキスト", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]]}}
+{"fn": "strip_shadow", "args": ["Hello World.leading"], "ok": {"$tuple": ["Hello World.leading", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]]}}
+{"fn": "strip_shadow", "args": ["straßehello world"], "ok": {"$tuple": ["straßehello world", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]]}}
+{"fn": "strip_shadow", "args": ["HELLOa.b.c"], "ok": {"$tuple": ["HELLOa.b.c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["a..ba"], "ok": {"$tuple": ["a..ba", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["src/a/b.ts  padded  "], "ok": {"$tuple": ["src/a/b.ts  padded  ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]]}}
+{"fn": "strip_shadow", "args": ["helloa😀b😀c"], "ok": {"$tuple": ["helloa😀b😀c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["line1\nline2a:b:c"], "ok": {"$tuple": ["line1line2a:b:c", {"$bytes": [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["﻿bom  padded  "], "ok": {"$tuple": ["bom  padded  ", {"$bytes": [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]]}}
+{"fn": "strip_shadow", "args": ["ΣΊΣΥΦΟΣünïcödé"], "ok": {"$tuple": ["ΣΊΣΥΦΟΣünïcödé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]]}}
+{"fn": "strip_shadow", "args": ["./x/**/*.jsonstraße"], "ok": {"$tuple": ["./x/**/*.jsonstraße", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]]}}
+{"fn": "strip_shadow", "args": ["  padded  hello"], "ok": {"$tuple": ["  padded  hello", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": [".leadingstraße"], "ok": {"$tuple": [".leadingstraße", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]]}}
+{"fn": "strip_shadow", "args": [":ΣΊΣΥΦΟΣ"], "ok": {"$tuple": [":ΣΊΣΥΦΟΣ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7]]}}
+{"fn": "strip_shadow", "args": ["tab\tseparatedİstanbul"], "ok": {"$tuple": ["tabseparatedİstanbul", {"$bytes": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]]}}
+{"fn": "strip_shadow", "args": [".leadingünïcödé"], "ok": {"$tuple": [".leadingünïcödé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": ["abc  padded  "], "ok": {"$tuple": ["abc  padded  ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]]}}
+{"fn": "strip_shadow", "args": ["a😀b😀cemoji 👍🏽 mix"], "ok": {"$tuple": ["a😀b😀cemoji 👍🏽 mix", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]]}}
+{"fn": "strip_shadow", "args": ["ΣΊΣΥΦΟΣns:key.path"], "ok": {"$tuple": ["ΣΊΣΥΦΟΣns:key.path", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]]}}
+{"fn": "strip_shadow", "args": ["ünïcödéhello world"], "ok": {"$tuple": ["ünïcödéhello world", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]]}}
+{"fn": "strip_shadow", "args": ["trailing.line1\nline2"], "ok": {"$tuple": ["trailing.line1line2", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19]]}}
+{"fn": "strip_shadow", "args": ["a./x/**/*.json"], "ok": {"$tuple": ["a./x/**/*.json", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]]}}
+{"fn": "strip_shadow", "args": ["ns:key.path./x/**/*.json"], "ok": {"$tuple": ["ns:key.path./x/**/*.json", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]]}}
+{"fn": "strip_shadow", "args": ["key_name-1a"], "ok": {"$tuple": ["key_name-1a", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]}}
+{"fn": "strip_shadow", "args": ["abcab"], "ok": {"$tuple": ["abcab", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["日本語のテキストa:b:c"], "ok": {"$tuple": ["日本語のテキストa:b:c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]]}}
+{"fn": "strip_shadow", "args": ["./x/**/*.jsonünïcödé"], "ok": {"$tuple": ["./x/**/*.jsonünïcödé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]]}}
+{"fn": "strip_shadow", "args": ["hellotab\tseparated"], "ok": {"$tuple": ["hellotabseparated", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17]]}}
+{"fn": "strip_shadow", "args": ["key_name-1ünïcödé"], "ok": {"$tuple": ["key_name-1ünïcödé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]]}}
+{"fn": "strip_shadow", "args": ["key_name-1日本語のテキスト"], "ok": {"$tuple": ["key_name-1日本語のテキスト", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]]}}
+{"fn": "strip_shadow", "args": ["a:b:ca.b.c"], "ok": {"$tuple": ["a:b:ca.b.c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["ns:key.pathsrc/a/b.ts"], "ok": {"$tuple": ["ns:key.pathsrc/a/b.ts", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]]}}
+{"fn": "strip_shadow", "args": ["ab:"], "ok": {"$tuple": ["ab:", {"$bytes": [0, 0, 0]}, [0, 1, 2]]}}
+{"fn": "strip_shadow", "args": ["ns:key.path{name} has {count} items"], "ok": {"$tuple": ["ns:key.path{name} has {count} items", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34]]}}
+{"fn": "strip_shadow", "args": ["emoji 👍🏽 mixline1\nline2"], "ok": {"$tuple": ["emoji 👍🏽 mixline1line2", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22]]}}
+{"fn": "strip_shadow", "args": ["a😀b😀ctab\tseparated"], "ok": {"$tuple": ["a😀b😀ctabseparated", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17]]}}
+{"fn": "strip_shadow", "args": ["ΣΊΣΥΦΟΣtab\tseparated"], "ok": {"$tuple": ["ΣΊΣΥΦΟΣtabseparated", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19]]}}
+{"fn": "strip_shadow", "args": ["a:b:cünïcödé"], "ok": {"$tuple": ["a:b:cünïcödé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["日本語のテキストns:key.path"], "ok": {"$tuple": ["日本語のテキストns:key.path", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]]}}
+{"fn": "strip_shadow", "args": ["absrc/a/b.ts"], "ok": {"$tuple": ["absrc/a/b.ts", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["src/a/b.tsa😀b😀c"], "ok": {"$tuple": ["src/a/b.tsa😀b😀c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": ["line1\nline2é"], "ok": {"$tuple": ["line1line2é", {"$bytes": [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12]]}}
+{"fn": "strip_shadow", "args": ["ns:key.patha..b"], "ok": {"$tuple": ["ns:key.patha..b", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": ["日本語のテキストİstanbul"], "ok": {"$tuple": ["日本語のテキストİstanbul", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["éa"], "ok": {"$tuple": ["éa", {"$bytes": [0, 0, 0]}, [0, 1, 2]]}}
+{"fn": "strip_shadow", "args": ["tab\tseparatedkey_name-1"], "ok": {"$tuple": ["tabseparatedkey_name-1", {"$bytes": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]]}}
+{"fn": "strip_shadow", "args": ["emoji 👍🏽 mix  padded  "], "ok": {"$tuple": ["emoji 👍🏽 mix  padded  ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]]}}
+{"fn": "strip_shadow", "args": ["日本語のテキストsrc/a/b.ts"], "ok": {"$tuple": ["日本語のテキストsrc/a/b.ts", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]]}}
+{"fn": "strip_shadow", "args": ["hello worldünïcödé"], "ok": {"$tuple": ["hello worldünïcödé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]]}}
+{"fn": "strip_shadow", "args": ["line1\nline2./x/**/*.json"], "ok": {"$tuple": ["line1line2./x/**/*.json", {"$bytes": [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]]}}
+{"fn": "strip_shadow", "args": ["Hello World:"], "ok": {"$tuple": ["Hello World:", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["./x/**/*.jsona..b"], "ok": {"$tuple": ["./x/**/*.jsona..b", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]]}}
+{"fn": "strip_shadow", "args": ["line1\nline2hello world"], "ok": {"$tuple": ["line1line2hello world", {"$bytes": [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]]}}
+{"fn": "strip_shadow", "args": ["a..b{name} has {count} items"], "ok": {"$tuple": ["a..b{name} has {count} items", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]]}}
+{"fn": "strip_shadow", "args": [":.leading"], "ok": {"$tuple": [":.leading", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8]]}}
+{"fn": "strip_shadow", "args": ["😀a:b:c"], "ok": {"$tuple": ["😀a:b:c", {"$bytes": [0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5]]}}
+{"fn": "strip_shadow", "args": ["ns:key.pathkey_name-1"], "ok": {"$tuple": ["ns:key.pathkey_name-1", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]]}}
+{"fn": "strip_shadow", "args": ["./x/**/*.jsonkey_name-1"], "ok": {"$tuple": ["./x/**/*.jsonkey_name-1", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]]}}
+{"fn": "strip_shadow", "args": ["a.b.chello"], "ok": {"$tuple": ["a.b.chello", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["hello worldhello world"], "ok": {"$tuple": ["hello worldhello world", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]]}}
+{"fn": "strip_shadow", "args": ["日本語のテキストhello world"], "ok": {"$tuple": ["日本語のテキストhello world", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]]}}
+{"fn": "strip_shadow", "args": ["abc﻿bom"], "ok": {"$tuple": ["abcbom", {"$bytes": [0, 0, 0, 1, 0, 0, 0]}, [0, 1, 2, 4, 5, 6]]}}
+{"fn": "strip_shadow", "args": [".leadingline1\nline2"], "ok": {"$tuple": [".leadingline1line2", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18]]}}
+{"fn": "strip_shadow", "args": ["key_name-1ab"], "ok": {"$tuple": ["key_name-1ab", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["aba..b"], "ok": {"$tuple": ["aba..b", {"$bytes": [0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5]]}}
+{"fn": "strip_shadow", "args": ["日本語のテキストa😀b😀c"], "ok": {"$tuple": ["日本語のテキストa😀b😀c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]]}}
+{"fn": "strip_shadow", "args": ["straßeİstanbul"], "ok": {"$tuple": ["straßeİstanbul", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]]}}
+{"fn": "strip_shadow", "args": ["HELLOhello world"], "ok": {"$tuple": ["HELLOhello world", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["ΣΊΣΥΦΟΣé"], "ok": {"$tuple": ["ΣΊΣΥΦΟΣé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8]]}}
+{"fn": "strip_shadow", "args": ["ΣΊΣΥΦΟΣΣΊΣΥΦΟΣ"], "ok": {"$tuple": ["ΣΊΣΥΦΟΣΣΊΣΥΦΟΣ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]]}}
+{"fn": "strip_shadow", "args": ["{name} has {count} items{name} has {count} items"], "ok": {"$tuple": ["{name} has {count} items{name} has {count} items", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]]}}
+{"fn": "strip_shadow", "args": ["emoji 👍🏽 mixtrailing."], "ok": {"$tuple": ["emoji 👍🏽 mixtrailing.", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]]}}
+{"fn": "strip_shadow", "args": ["::"], "ok": {"$tuple": ["::", {"$bytes": [0, 0]}, [0, 1]]}}
+{"fn": "strip_shadow", "args": ["src/a/b.tsé"], "ok": {"$tuple": ["src/a/b.tsé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["HELLOΣΊΣΥΦΟΣ"], "ok": {"$tuple": ["HELLOΣΊΣΥΦΟΣ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["ünïcödéΣΊΣΥΦΟΣ"], "ok": {"$tuple": ["ünïcödéΣΊΣΥΦΟΣ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]]}}
+{"fn": "strip_shadow", "args": ["ab日本語のテキスト"], "ok": {"$tuple": ["ab日本語のテキスト", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["emoji 👍🏽 mixİstanbul"], "ok": {"$tuple": ["emoji 👍🏽 mixİstanbul", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]]}}
+{"fn": "strip_shadow", "args": ["hellohello"], "ok": {"$tuple": ["hellohello", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["straße{name} has {count} items"], "ok": {"$tuple": ["straße{name} has {count} items", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]]}}
+{"fn": "strip_shadow", "args": ["src/a/b.tsa"], "ok": {"$tuple": ["src/a/b.tsa", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]}}
+{"fn": "strip_shadow", "args": ["aline1\nline2"], "ok": {"$tuple": ["aline1line2", {"$bytes": [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["HELLOa:b:c"], "ok": {"$tuple": ["HELLOa:b:c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["a😀b😀cHELLO"], "ok": {"$tuple": ["a😀b😀cHELLO", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["emoji 👍🏽 mixkey_name-1"], "ok": {"$tuple": ["emoji 👍🏽 mixkey_name-1", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]]}}
+{"fn": "strip_shadow", "args": ["ΣΊΣΥΦΟΣsrc/a/b.ts"], "ok": {"$tuple": ["ΣΊΣΥΦΟΣsrc/a/b.ts", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]]}}
+{"fn": "strip_shadow", "args": ["hello worlda:b:c"], "ok": {"$tuple": ["hello worlda:b:c", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["tab\tseparatedsrc/a/b.ts"], "ok": {"$tuple": ["tabseparatedsrc/a/b.ts", {"$bytes": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]]}}
+{"fn": "strip_shadow", "args": ["abcHello World"], "ok": {"$tuple": ["abcHello World", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]]}}
+{"fn": "strip_shadow", "args": ["abİstanbul"], "ok": {"$tuple": ["abİstanbul", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["İstanbulünïcödé"], "ok": {"$tuple": ["İstanbulünïcödé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": ["trailing.ünïcödé"], "ok": {"$tuple": ["trailing.ünïcödé", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": [".leading.leading"], "ok": {"$tuple": [".leading.leading", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["a..bé"], "ok": {"$tuple": ["a..bé", {"$bytes": [0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5]]}}
+{"fn": "strip_shadow", "args": ["  padded  😀"], "ok": {"$tuple": ["  padded  😀", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]}}
+{"fn": "strip_shadow", "args": ["日本語のテキストline1\nline2"], "ok": {"$tuple": ["日本語のテキストline1line2", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18]]}}
+{"fn": "strip_shadow", "args": ["HELLOline1\nline2"], "ok": {"$tuple": ["HELLOline1line2", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["straßeΣΊΣΥΦΟΣ"], "ok": {"$tuple": ["straßeΣΊΣΥΦΟΣ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]]}}
+{"fn": "strip_shadow", "args": ["ab./x/**/*.json"], "ok": {"$tuple": ["ab./x/**/*.json", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": ["./x/**/*.jsonabc"], "ok": {"$tuple": ["./x/**/*.jsonabc", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]]}}
+{"fn": "strip_shadow", "args": ["helloΣΊΣΥΦΟΣ"], "ok": {"$tuple": ["helloΣΊΣΥΦΟΣ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["İstanbulline1\nline2"], "ok": {"$tuple": ["İstanbulline1line2", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18]]}}
+{"fn": "strip_shadow", "args": ["tab\tseparatedab"], "ok": {"$tuple": ["tabseparatedab", {"$bytes": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]]}}
+{"fn": "strip_shadow", "args": ["hello world.leading"], "ok": {"$tuple": ["hello world.leading", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]]}}
+{"fn": "strip_shadow", "args": ["aba:b:c"], "ok": {"$tuple": ["aba:b:c", {"$bytes": [0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6]]}}
+{"fn": "strip_shadow", "args": ["HELLOa..b"], "ok": {"$tuple": ["HELLOa..b", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8]]}}
+{"fn": "strip_shadow", "args": ["Hello WorldHello World"], "ok": {"$tuple": ["Hello WorldHello World", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]]}}
+{"fn": "strip_shadow", "args": ["héllo wörld"], "ok": {"$tuple": ["héllo wörld", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]}}
+{"fn": "strip_shadow", "args": ["👍🏽 thumbs"], "ok": {"$tuple": ["👍🏽 thumbs", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8]]}}
+{"fn": "strip_shadow", "args": ["日本語"], "ok": {"$tuple": ["日本語", {"$bytes": [0, 0, 0]}, [0, 1, 2]]}}
+{"fn": "strip_shadow", "args": ["ılık ırmak"], "ok": {"$tuple": ["ılık ırmak", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["👨‍👩‍👧 family"], "ok": {"$tuple": ["👨👩👧 family", {"$bytes": [0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 2, 4, 5, 6, 7, 8, 9, 10, 11]]}}
+{"fn": "strip_shadow", "args": ["a b"], "ok": {"$tuple": ["a b", {"$bytes": [0, 0, 0]}, [0, 1, 2]]}}
+{"fn": "strip_shadow", "args": ["a😀b"], "ok": {"$tuple": ["a😀b", {"$bytes": [0, 0, 0]}, [0, 1, 2]]}}
+{"fn": "strip_shadow", "args": ["a²b x½ y①"], "ok": {"$tuple": ["a²b x½ y①", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8]]}}
+{"fn": "strip_shadow", "args": ["aⅠb Ⅻ"], "ok": {"$tuple": ["aⅠb Ⅻ", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["a𐐀b 𝐀bc"], "ok": {"$tuple": ["a𐐀b 𝐀bc", {"$bytes": [0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6]]}}
+{"fn": "strip_shadow", "args": ["कि ٣٤"], "ok": {"$tuple": ["कि ٣٤", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["Iı İi"], "ok": {"$tuple": ["Iı İi", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["K K k"], "ok": {"$tuple": ["K K k", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["ſ s S"], "ok": {"$tuple": ["ſ s S", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["x‍y 👨‍👩‍👧"], "ok": {"$tuple": ["xy 👨👩👧", {"$bytes": [0, 1, 0, 0, 0, 1, 0, 1, 0]}, [0, 2, 3, 4, 6, 8]]}}
+{"fn": "strip_shadow", "args": ["a b c　d"], "ok": {"$tuple": ["a b c　d", {"$bytes": [0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6]]}}
+{"fn": "strip_shadow", "args": ["١٢٣ ٤٥"], "ok": {"$tuple": ["١٢٣ ٤٥", {"$bytes": [0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5]]}}
+{"fn": "strip_shadow", "args": ["𝟘𝟙 ²³"], "ok": {"$tuple": ["𝟘𝟙 ²³", {"$bytes": [0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4]]}}
+{"fn": "strip_shadow", "args": ["snake_case foo-bar o'neil"], "ok": {"$tuple": ["snake_case foo-bar o'neil", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]]}}
+{"fn": "strip_shadow", "args": ["ǅungla Ǆ"], "ok": {"$tuple": ["ǅungla Ǆ", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7]]}}
+{"fn": "strip_shadow", "args": ["one\r\ntwo threefour"], "ok": {"$tuple": ["onetwothreefour", {"$bytes": [0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]]}}
+{"fn": "strip_shadow", "args": ["café café"], "ok": {"$tuple": ["café café", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]}}
+{"fn": "strip_shadow", "args": ["ΣΑΣ σας ς"], "ok": {"$tuple": ["ΣΑΣ σας ς", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8]]}}
+{"fn": "strip_shadow", "args": ["\u001b[32msk-aaaaaaaaaaaaaaaaaaaaaaaa\u001b[0m"], "ok": {"$tuple": ["sk-aaaaaaaaaaaaaaaaaaaaaaaa", {"$bytes": [1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1]}, [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]]}}
+{"fn": "strip_shadow", "args": ["sk-aaaaaaaaaaaa\u001b[31mbbbbbbbbbbbb"], "ok": {"$tuple": ["sk-aaaaaaaaaaaabbbbbbbbbbbb", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]]}}
+{"fn": "strip_shadow", "args": ["sk-aaaaaaaaaaaaaaa\u001bbbbbbbbbbbbbbbbbbbbbbbbb\u001b[0m\r\nbutton [ref=e3]"], "ok": {"$tuple": ["sk-aaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbutton [ref=e3]", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]]}}
+{"fn": "strip_shadow", "args": ["sk-aaaaa\u001bNOT TOKEN, prose!\u001b[31mbbbbbbbbbb end"], "ok": {"$tuple": ["sk-aaaaaT TOKEN, prose!bbbbbbbbbb end", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44]]}}
+{"fn": "strip_shadow", "args": ["\u001b[31mOPENAI key:\u001b(B\u001b[msk-proj-QQQQQQ\u001b7\u001b8\u001bM\u001bOA\u001bOéQQ"], "ok": {"$tuple": ["OPENAI key:sk-proj-QQQQQQQQ", {"$bytes": [1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]}, [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 48, 49]]}}
+{"fn": "strip_shadow", "args": ["31msk-1230morphan"], "ok": {"$tuple": ["sk-123rphan", {"$bytes": [1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]}, [4, 5, 6, 7, 8, 9, 15, 16, 17, 18, 19]]}}
+{"fn": "strip_shadow", "args": ["glc_eyJvIjogIjEyMzQ1​NjcifQ==﻿⁠ done"], "ok": {"$tuple": ["glc_eyJvIjogIjEyMzQ1NjcifQ== done", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 31, 32, 33, 34, 35]]}}
+{"fn": "strip_shadow", "args": ["\u001b[32msk-abc\u001b[0mdef ghp_abc\n123456​7890 \u001b(Bhello\u001bOAx\u001b731mfoo\u001b[0m\n"], "ok": {"$tuple": ["sk-abcdef ghp_abc1234567890 helloxfoo", {"$bytes": [1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1]}, [5, 6, 7, 8, 9, 10, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32, 34, 35, 36, 37, 38, 42, 43, 44, 45, 46, 50, 57, 58, 59]]}}
+{"fn": "strip_shadow", "args": ["Traceback (most recent call last):\n  File 'gateway/run.py', line 412, in dispatch\n"], "ok": {"$tuple": ["Traceback (most recent call last):  File 'gateway/run.py', line 412, in dispatch", {"$bytes": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]}, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80]]}}
