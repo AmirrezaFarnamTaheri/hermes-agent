@@ -2412,61 +2412,6 @@ def _worker_profile_scope(hermes_home: str):
         yield
 
 
-def _resolve_worker_cli_toolsets(hermes_home: Optional[str]) -> Optional[list[str]]:
-    """Return the assigned profile's effective CLI toolsets for a worker.
-
-    Resolved at dispatch time and passed as an explicit ``--toolsets`` pin so
-    worker startup cannot fall back to a stale root/active-profile config or a
-    profile whose top-level ``toolsets`` is only the kanban orchestrator
-    surface. ``model_tools`` still appends the task-scoped kanban lifecycle
-    tools when ``HERMES_KANBAN_TASK`` is set.
-    """
-    if not hermes_home:
-        return None
-    try:
-        from hermes_cli.config import load_config
-        from tools.toolsets import _get_platform_tools
-
-        with _worker_profile_scope(hermes_home):
-            cfg = load_config()
-            toolsets = sorted(_get_platform_tools(cfg, "cli"))
-        return toolsets or None
-    except Exception as exc:
-        _kb._log.debug(
-            "kanban worker: could not resolve CLI toolsets for HERMES_HOME=%r (%s)",
-            hermes_home,
-            exc,
-        )
-        return None
-
-
-_retagged_workspace_roots: set[str] = set()
-
-def _retag_legacy_worker_sessions(workspaces_root_path: str) -> None:
-    """Reclaim pre-tag worker rows in state.db so they leave the session lists.
-
-    Best-effort: the durable gate is ``state_meta`` in
-    ``retag_worker_sessions``; the in-process set avoids reopening
-    state.db on every spawn. A tick must never fail because a session DB was
-    busy or missing.
-    """
-    if workspaces_root_path in _retagged_workspace_roots:
-        return
-    try:
-        from persistence_assembly import open_persistence, profile_scope
-
-        # Inside the gateway the dispatcher shares the process's store for the profile, not one more
-        # writer connection on the same state.db (#100896).
-        store = open_persistence(profile_scope())
-        try:
-            store.sessions.retag_worker_sessions(workspaces_root_path)
-        finally:
-            store.close()
-        _retagged_workspace_roots.add(workspaces_root_path)
-    except Exception as exc:
-        _kb._log.debug("kanban worker: legacy session retag skipped (%s)", exc)
-
-
 def _worker_argv(task: Task, profile_arg: str, hermes_home: Optional[str]) -> list[str]:
     """The profile owner executes; this subprocess only waits for its receipt. ``-P``: cwd is the
     task workspace, and a Hermes worktree there must not shadow the tree pinned on PYTHONPATH."""
