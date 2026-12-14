@@ -510,26 +510,63 @@ def _gate_env(gate: GoalGate):
                                    extra={"PYTHONPYCACHEPREFIX": cache})
 
 
-def run_gate(gate: GoalGate, *, cwd: Optional[str] = None) -> tuple[bool, int, str]:
-    """Run one gate through the shell. Returns ``(passed, exit_code, output_tail)``; a timeout kills
-    the process and counts as exit code -1."""
+def _capture_gate(gate: GoalGate, cwd: Optional[str], env) -> tuple[bool, int, str]:
+    """Drain both pipes concurrently. Keep enough bytes for a full UTF-8 tail per stream."""
+    from hermes_cli._subprocess_compat import IS_WINDOWS, kill_process_tree, windows_hide_flags
+
+    cap = _GATE_OUTPUT_TAIL_CHARS
+    tails = [b"", b""]
+    failures = []
+
+    def drain(pipe, index):
+        try:
+            with pipe:
+                while chunk := pipe.read1(65536):
+                    tails[index] = (tails[index] + chunk)[-4 * cap:]
+        except OSError as exc:
+            failures.append(exc)
+
+    options = {"creationflags": windows_hide_flags()} if IS_WINDOWS else {"process_group": 0}
+    proc = subprocess.Popen(  # noqa: S602 -- operator-authored gate
+        gate.command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        cwd=cwd or None, env=env, **options,
+    )
+    deadline = time.monotonic() + max(1, int(gate.timeout_seconds))
+    readers = []
+    timed_out = False
     try:
-        # Inside the try: a cache dir that cannot be made or removed (full disk, unwritable scratch)
-        # is a failed gate the loop reports, not an exception that ends the goal check.
+        for index, pipe in enumerate((proc.stdout, proc.stderr)):
+            reader = threading.Thread(target=drain, args=(pipe, index), daemon=True)
+            reader.start()
+            readers.append(reader)
+        for reader in readers:
+            reader.join(max(0, deadline - time.monotonic()))
+            if reader.is_alive():
+                raise subprocess.TimeoutExpired(gate.command, gate.timeout_seconds)
+        proc.wait(timeout=max(0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    finally:
+        if proc.returncode is None:
+            kill_process_tree(proc)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=1)
+            for reader in readers:
+                reader.join(0.5)
+    stdout, stderr = (data.decode("utf-8", "replace") for data in tails)
+    if timed_out:
+        return False, -1, (stdout + stderr + f"\n[gate timed out after {gate.timeout_seconds}s]")[-cap:]
+    if failures:
+        raise failures[0]
+    combined = stdout + ("\n" + stderr if stderr else "")
+    return proc.returncode == 0, proc.returncode, combined.replace("\r\n", "\n").replace("\r", "\n")[-cap:]
+
+
+def run_gate(gate: GoalGate, *, cwd: Optional[str] = None) -> tuple[bool, int, str]:
+    """A failed spawn, cleanup failure or timeout is a failed check."""
+    try:
         with _gate_env(gate) as env:
-            # utf-8/replace: operator-configured output is arbitrary bytes; strict codepage decoding
-            # of one unmappable byte (emoji/CJK on a non-UTF-8 Windows console) kills the reader
-            # thread and the tail the agent needs arrives empty.
-            proc = subprocess.run(  # noqa: S602 -- goal gates are user-authored shell commands
-                gate.command, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=max(1, int(gate.timeout_seconds)), cwd=cwd or None, env=env,
-                check=False,
-            )
-        combined = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
-        return proc.returncode == 0, proc.returncode, combined[-_GATE_OUTPUT_TAIL_CHARS:]
-    except subprocess.TimeoutExpired as exc:
-        out = "".join(c if isinstance(c, str) else c.decode("utf-8", "replace") for c in (exc.stdout, exc.stderr) if c)
-        return False, -1, (out + f"\n[gate timed out after {gate.timeout_seconds}s]")[-_GATE_OUTPUT_TAIL_CHARS:]
+            return _capture_gate(gate, cwd, env)
     except Exception as exc:
         return False, -1, f"[gate could not run: {type(exc).__name__}: {exc}]"
 
@@ -1855,6 +1892,17 @@ class GoalManager:
             )
 
         if verdict == "done":
+            # A later gate or an edit during the judge call can invalidate an earlier pass.
+            if any(gate.frozen for gate in state.gates):
+                cwd, refusal = _gate_workspace()
+                for gate in state.gates:
+                    if gate.frozen and (refusal or gate.changed_frozen_paths(cwd)):
+                        gate.last_exit_code = -1
+                        gate.last_output_tail = refusal or "Frozen inputs changed after verification."
+                        return self._pause_decision(
+                            gate.last_output_tail, "gate_failed", gate.last_output_tail,
+                            f"Goal paused — {gate.last_output_tail} Restore the inputs and resume.",
+                        )
             state.status = "done"
             self._save()
             return _decision("done", False, None, "done", reason, f"✓ Goal achieved: {reason}")

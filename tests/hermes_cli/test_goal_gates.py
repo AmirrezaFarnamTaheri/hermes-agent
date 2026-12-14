@@ -423,3 +423,33 @@ def test_frozen_digests_survive_reload_and_the_compression_codec():
     via_codec = CodecGoalState.from_json(state.to_json())
     assert via_codec.gates[0].frozen == {"tests": "ab" * 32}
     assert GoalState.from_json(via_codec.to_json()).gates[0].frozen == {"tests": "ab" * 32}
+
+
+def test_judge_cannot_complete_with_stale_frozen_evidence(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    check = tmp_path / "check.txt"
+    check.write_text("original")
+    manager = _mgr_with_goal("stale-evidence")
+    with patch("hermes_cli.goals.manager._gate_workspace", return_value=(str(tmp_path), None)):
+        manager.add_gate("echo ok", freeze=["check.txt"])
+
+        def judge(*args, **kwargs):
+            check.write_text("changed")
+            return "done", "passed", False, None, False
+
+        with patch("hermes_cli.goals.manager.judge_goal", side_effect=judge):
+            result = manager.evaluate_after_turn("done")
+    assert result["verdict"] == "gate_failed"
+    assert manager.state.status == "paused"
+    assert manager.state.gates[0].last_exit_code == -1
+
+
+def test_gate_retains_only_decoded_tail_from_both_pipes(tmp_path):
+    script = tmp_path / "large.py"
+    script.write_text(
+        "import os\nos.write(1, b'x' * 2000000 + '界'.encode() * 4000)\nos.write(2, b'end\\r\\n')",
+        encoding="utf-8",
+    )
+    passed, code, tail = run_gate(GoalGate(command=f'"{sys.executable}" "{script}"'))
+    assert passed and code == 0
+    assert tail == "界" * 2995 + "\nend\n"

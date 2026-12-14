@@ -230,6 +230,8 @@ async def test_topic_restore_quote_never_exposes_compaction_scaffolding(tmp_path
         f"{_SUMMARY_END_MARKER}"
     )
     seed_messages(db, "restorable", {"role": "assistant", "content": summary})
+    for _ in range(21):
+        seed_messages(db, "restorable", {"role": "user", "content": "follow-up"})
     runner = _make_runner(session_db=db)
 
     result = await runner._restore_telegram_topic_session(

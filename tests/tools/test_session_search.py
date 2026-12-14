@@ -1876,3 +1876,25 @@ class TestOwnEchoRetryEdges:
         result = json.loads(session_search(query=query, db=db, persistence=persistence, current_session_id="s_cur"))
         assert [r["session_id"] for r in result["results"]] == ["s_past"], result
         assert "hidden_same_lineage" not in result, result
+
+
+@pytest.mark.parametrize("size", [0, 1, 29, 30, 31, 65])
+def test_session_ends_do_not_hydrate_discarded_rows(db, persistence, monkeypatch, size):
+    seed_session(db, "ends", "cli")
+    for number in range(size):
+        seed_messages(db, "ends", {"role": "user", "content": str(number)})
+    repo = persistence.messages
+    original = type(repo).read_transcript
+
+    def bounded(self, sid, request=None):
+        assert request is not None and 0 <= request.limit <= 30
+        return original(self, sid, request)
+
+    monkeypatch.setattr(type(repo), "read_transcript", bounded)
+    result = json.loads(session_search(session_id="ends", db=db, persistence=persistence))
+    assert result["message_count"] == size
+    assert result["truncated"] == (size > 30)
+    expected = list(range(size))
+    if size > 30:
+        expected = expected[:20] + expected[-10:]
+    assert [int(m["content"]) for m in result["messages"]] == expected

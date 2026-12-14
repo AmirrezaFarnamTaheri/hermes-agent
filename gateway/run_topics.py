@@ -813,12 +813,21 @@ class GatewayTopicThreadsMixin:
         await self._rename_telegram_topic_for_session_title(source, session_id, title)
         last_assistant = None
         with suppress(Exception):
-            for message in reversed([row.as_wire_row() for row in await db.messages.read_transcript(session_id)]):
-                if message.get("role") != "assistant":
-                    continue
-                projected = project_compaction_message_for_display(message)
-                if projected is not None and projected.get("content"):
-                    last_assistant = str(projected.get("content"))
+            from persistence.conversation.messages import TranscriptRead
+
+            cursor = None
+            while True:
+                page = await db.messages.read_transcript_page(
+                    session_id, TranscriptRead(limit=20, latest=True, before_cursor=cursor))
+                for row in reversed(page.rows):
+                    if row.role != "assistant":
+                        continue
+                    projected = project_compaction_message_for_display(row.as_wire_row())
+                    if projected is not None and projected.get("content"):
+                        last_assistant = str(projected["content"])
+                        break
+                if last_assistant or not page.has_more or page.next_cursor is None or page.next_cursor == cursor:
                     break
+                cursor = page.next_cursor
         response = t("gateway.topic.restored", title=title)
         return response + (t("gateway.topic.restored_last_message", text=last_assistant) if last_assistant else "")
