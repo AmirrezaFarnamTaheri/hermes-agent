@@ -169,19 +169,55 @@ def _corpus_stats(catalog: list[CatalogEntry]) -> _CorpusStats:
     return doc_lengths, avg_dl, doc_freq, len(catalog)
 
 
-def _cached_corpus_stats(catalog: list[CatalogEntry]) -> _CorpusStats:
-    """1-slot thread-local cache using weakrefs so repeated queries skip DF counting without pinning catalogs."""
+_SearchIndex = tuple[
+    _CorpusStats,
+    dict[str, tuple[int, ...]],
+    dict[str, tuple[int, ...]],
+    tuple[tuple[dict[str, int], int], ...],
+]
+
+
+def _build_search_index(catalog: list[CatalogEntry]) -> _SearchIndex:
+    """Build BM25 corpus stats plus ascending inverted postings without strong Entry refs."""
+    doc_lengths: list[int] = []
+    doc_freq: dict[str, int] = {}
+    postings_lists: dict[str, list[int]] = {}
+    exact_lists: dict[str, list[int]] = {}
+    entry_tfs: list[tuple[dict[str, int], int]] = []
+    for idx, entry in enumerate(catalog):
+        doc_len = len(entry._tokens)
+        doc_lengths.append(doc_len)
+        tf = _entry_token_counts(entry)[0]
+        entry_tfs.append((tf, doc_len))
+        exact_lists.setdefault(entry.name.lower(), []).append(idx)
+        for tok in tf:
+            doc_freq[tok] = doc_freq.get(tok, 0) + 1
+            postings_lists.setdefault(tok, []).append(idx)
+    avg_dl = sum(doc_lengths) / max(len(doc_lengths), 1)
+    stats: _CorpusStats = (doc_lengths, avg_dl, doc_freq, len(catalog))
+    postings = {tok: tuple(idxs) for tok, idxs in postings_lists.items()}
+    exact_name_idx = {name: tuple(idxs) for name, idxs in exact_lists.items()}
+    return stats, postings, exact_name_idx, tuple(entry_tfs)
+
+
+def _cached_search_index(catalog: list[CatalogEntry]) -> _SearchIndex:
+    """1-slot thread-local index cache using weakrefs so stale catalogs never stay pinned."""
     items = [(entry, _entry_token_counts(entry)[1]) for entry in catalog]
-    cached = getattr(_thread_local, "corpus_cache", None)
+    cached = getattr(_thread_local, "search_index_cache", None)
     if cached is not None:
-        sig_weak, stats = cached
+        sig_weak, index = cached
         if len(sig_weak) == len(items) and all(
             ref() is entry and ver == cur_ver for (ref, ver), (entry, cur_ver) in zip(sig_weak, items)
         ):
-            return stats
-    stats = _corpus_stats(catalog)
-    _thread_local.corpus_cache = (tuple((weakref.ref(e), ver) for e, ver in items), stats)
-    return stats
+            return index
+    index = _build_search_index(catalog)
+    _thread_local.search_index_cache = (tuple((weakref.ref(e), ver) for e, ver in items), index)
+    return index
+
+
+def _cached_corpus_stats(catalog: list[CatalogEntry]) -> _CorpusStats:
+    """1-slot thread-local cache using weakrefs so repeated queries skip DF counting without pinning catalogs."""
+    return _cached_search_index(catalog)[0]
 
 
 def _gate_tokens(query_tokens: list[str], doc_freq: dict[str, int]) -> frozenset[str]:
@@ -228,14 +264,44 @@ def search_catalog(catalog: list[CatalogEntry], query: str, limit: int = 5, *,
     query_tokens = _tokenize(query) if catalog and limit > 0 else []
     if not query_tokens:
         return []
-    corpus_stats = corpus_stats or _cached_corpus_stats(catalog)
+    exact_name = query.strip().lower()
+    if corpus_stats is None:
+        (_, avg_dl, doc_freq, n_docs), postings, exact_name_idx, entry_tfs = _cached_search_index(catalog)
+        gates = _gate_tokens(query_tokens, doc_freq)
+        answerable = [t for t in dict.fromkeys(query_tokens) if doc_freq.get(t, 0) > 0]
+        required_terms = _required_term_coverage(len(answerable))
+        exact_indices = exact_name_idx.get(exact_name, ())
+        exact_set = frozenset(exact_indices) if exact_indices else ()
+        if not exact_indices and len(gates) == 1:
+            cand_indices = postings.get(next(iter(gates)), ())
+        else:
+            cand_set = set(exact_indices)
+            for gate in gates:
+                cand_set.update(postings.get(gate, ()))
+            cand_indices = sorted(cand_set)
+
+        scored: list[tuple[float, CatalogEntry]] = []
+        for idx in cand_indices:
+            entry = catalog[idx]
+            if idx in exact_set:
+                scored.append((float("inf"), entry))
+                continue
+            doc_tf, doc_len = entry_tfs[idx]
+            if required_terms > 1 and sum(1 for t in answerable if t in doc_tf) < required_terms:
+                continue
+            scored.append((
+                _bm25_score_tf(query_tokens, doc_tf, doc_len, avg_dl, doc_freq, n_docs),
+                entry,
+            ))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [e for _, e in scored[:limit]]
+
     _, avg_dl, doc_freq, n_docs = corpus_stats
     gates = _gate_tokens(query_tokens, doc_freq)
     answerable = [t for t in dict.fromkeys(query_tokens) if doc_freq.get(t, 0) > 0]
     required_terms = _required_term_coverage(len(answerable))
-    exact_name = query.strip().lower()
 
-    scored: list[tuple[float, CatalogEntry]] = []
+    scored = []
     for entry in catalog:
         if entry.name.lower() == exact_name:
             scored.append((float("inf"), entry))
