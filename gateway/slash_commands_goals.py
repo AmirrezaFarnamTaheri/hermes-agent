@@ -19,14 +19,6 @@ def _quiet_bool(fn) -> bool:
         return False
 
 
-def _mgr_call(prefix: str, fn, *args, errors=(RuntimeError, ValueError)):
-    """``(result, None)`` from ``fn(*args)``, or ``(None, "<prefix>: <exc>")`` on a manager error."""
-    try:
-        return fn(*args), None
-    except errors as exc:
-        return None, f"{prefix}: {exc}"
-
-
 class GatewayGoalCommandsMixin:
     """Autonomy-loop gateway commands: /goal, /loop, /refine, /review."""
 
