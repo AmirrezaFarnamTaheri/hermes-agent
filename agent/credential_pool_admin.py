@@ -1,12 +1,15 @@
 """Locked credential-pool administration and target resolution."""
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import replace
 from typing import Any, Optional, Tuple, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from agent.credential_pool import CredentialPool, PooledCredential
+
+_UNSET = object()
 
 
 def _cleared_status_copy(entry: PooledCredential) -> PooledCredential:
@@ -27,12 +30,15 @@ class CredentialNotSavedError(RuntimeError):
 class CredentialPoolAdminMixin:
     def reset_status(self, credential_id: str) -> Optional[PooledCredential]:
         """Clear only the target's local error state, preserving sibling cooldowns."""
+        from agent.credential_pool_admission import entry_quota_group, get_pool_admission
+
         with self._lock:
             entry = self._find(lambda e: e.id == credential_id)
             if entry is None:
                 return None
             if isinstance(probes := getattr(self, "_half_open_probes", None), dict):
                 probes.pop(credential_id, None)
+            get_pool_admission(self).clear(credential_id, quota_group=entry_quota_group(entry))
             cleared = _cleared_status_copy(entry)
             self._replace_entry(entry, cleared)
             self._persist(status_cleared_ids=[cleared.id])
@@ -58,6 +64,69 @@ class CredentialPoolAdminMixin:
             raise ValueError(f"Weight must be between {MIN_CREDENTIAL_WEIGHT} and {MAX_CREDENTIAL_WEIGHT} (got {weight}).")
         return self.set_extra(credential_id, weight=w, weight_updated_at=time.time())
 
+    def set_limits(
+        self: CredentialPool,
+        credential_id: str,
+        *,
+        quota_group: Any = _UNSET,
+        rpm_limit: Any = _UNSET,
+        tpm_limit: Any = _UNSET,
+        daily_budget_usd: Any = _UNSET,
+        clear: bool = False,
+    ) -> Optional[PooledCredential]:
+        """Configure or clear quota_group, RPM, TPM, and daily budget limits and persist."""
+        from agent.credential_pool_admission import ADMISSION_CONFIG_KEYS, normalize_quota_group
+
+        updates: dict[str, Any] = {}
+        removals: set[str] = (set(ADMISSION_CONFIG_KEYS) - {"limits_updated_at"}) if clear else set()
+        if quota_group is not _UNSET:
+            norm_group = normalize_quota_group(quota_group)
+            if norm_group is None:
+                removals.add("quota_group")
+            else:
+                updates["quota_group"] = norm_group
+                removals.discard("quota_group")
+        for key, raw in (("rpm_limit", rpm_limit), ("tpm_limit", tpm_limit)):
+            if raw is _UNSET:
+                continue
+            if raw is None:
+                removals.add(key)
+                continue
+            if isinstance(raw, bool):
+                raise ValueError(f"Invalid {key}: {raw!r}")
+            val = int(raw)
+            if val <= 0:
+                removals.add(key)
+            else:
+                updates[key] = val
+                removals.discard(key)
+        if daily_budget_usd is not _UNSET:
+            if daily_budget_usd is None:
+                removals.add("daily_budget_usd")
+            elif isinstance(daily_budget_usd, bool):
+                raise ValueError(f"Invalid daily_budget_usd: {daily_budget_usd!r}")
+            else:
+                bud = float(daily_budget_usd)
+                if not math.isfinite(bud):
+                    raise ValueError(f"Invalid daily_budget_usd: {daily_budget_usd!r}")
+                if bud <= 0.0:
+                    removals.add("daily_budget_usd")
+                else:
+                    updates["daily_budget_usd"] = round(bud, 6)
+                    removals.discard("daily_budget_usd")
+
+        with self._lock:
+            entry = self._find(lambda e: e.id == credential_id)
+            if entry is None:
+                return None
+            new_extra = {k: v for k, v in entry.extra.items() if k not in removals}
+            new_extra.update(updates)
+            new_extra["limits_updated_at"] = time.time()
+            updated = replace(entry, extra=new_extra)
+            self._replace_entry(entry, updated)
+            self._persist()
+            return updated
+
     def reset_statuses(self) -> int:
         """Clear exhaustion state on every entry. Returns how many were cleared.
 
@@ -66,9 +135,11 @@ class CredentialPoolAdminMixin:
         disk-recency merge reads a cleared ``last_status_at`` (None -> epoch 0)
         as a stale snapshot and would copy a still-binding cooldown back.
         """
+        from agent.credential_pool_admission import get_pool_admission
         from agent.credential_pool_health import has_circuit_failure_state
 
         with self._lock:
+            get_pool_admission(self).clear()
             stale = [
                 e for e in self._entries
                 if e.last_status or e.last_status_at or e.last_error_code or e.failure_reason

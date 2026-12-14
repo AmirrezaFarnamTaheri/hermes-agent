@@ -44,6 +44,29 @@ def agent_session_source(agent: Any) -> str:
     return session_source_for(getattr(agent, "platform", None))
 
 
+def _record_credential_pool_usage(
+    agent: Any, *, total_tokens: int, output_tokens: int, cost_usd: float, duration_s: float,
+) -> None:
+    """Fold response token/cost/timing telemetry into the active pooled credential."""
+    pool = getattr(agent, "_credential_pool", None)
+    cred_id = getattr(agent, "_credential_pool_entry_id", None)
+    record_fn = getattr(pool, "record_usage", None) if pool is not None else None
+    if not cred_id or not callable(record_fn):
+        return
+    try:
+        record_fn(
+            cred_id,
+            tokens=int(total_tokens or 0),
+            output_tokens=int(output_tokens or 0),
+            cost_usd=float(cost_usd or 0.0),
+            duration_s=float(duration_s) if duration_s is not None else None,
+            ttft_ms=getattr(agent, "_last_api_ttft_ms", None),
+            rate_limit_state=getattr(agent, "_rate_limit_state", None),
+        )
+    except (RuntimeError, OSError, ValueError, TypeError) as exc:
+        logger.debug("credential pool record_usage skipped: %s", exc)
+
+
 def cache_clock_column(event: Any) -> dict[str, str]:
     """``prompt_cache_clock`` kwarg for the token batch: only when this response moved the clock."""
     if event is None:
@@ -322,6 +345,13 @@ def record_response_usage(
     if _cost_delta is not None:
         with session_totals_lock(agent):
             agent.session_estimated_cost_usd += _cost_delta
+    _record_credential_pool_usage(
+        agent,
+        total_tokens=total_tokens,
+        output_tokens=completion_tokens,
+        cost_usd=_cost_delta or 0.0,
+        duration_s=api_duration,
+    )
     agent.session_cost_status = cost_result.status
     agent.session_cost_source = cost_result.source
 

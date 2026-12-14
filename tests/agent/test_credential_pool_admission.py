@@ -1,0 +1,320 @@
+"""Tests for quota-group capacity sharing, RPM/TPM/budget admission, and adaptive health routing."""
+
+from __future__ import annotations
+
+import json
+import time
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from agent.credential_pool import (
+    AUTH_TYPE_API_KEY,
+    SOURCE_MANUAL,
+    STATUS_EXHAUSTED,
+    STRATEGY_HEALTH_AWARE,
+    STRATEGY_LEAST_INFLIGHT,
+    CredentialPool,
+    PooledCredential,
+    load_pool,
+)
+from agent.credential_pool_admission import get_pool_admission, next_utc_midnight, utc_day_str
+from agent.credential_pool_health import reset_shared_swrr
+from agent.rate_limit_tracker import RateLimitBucket, RateLimitState
+
+
+@pytest.fixture(autouse=True)
+def _isolate_shared_swrr():
+    reset_shared_swrr()
+    yield
+    reset_shared_swrr()
+
+
+def _entry(
+    cred_id: str,
+    label: str,
+    *,
+    weight: int = 1,
+    priority: int = 0,
+    extra: dict | None = None,
+) -> PooledCredential:
+    merged = {"weight": weight} if weight != 1 else {}
+    if extra:
+        merged.update(extra)
+    return PooledCredential(
+        provider="openrouter",
+        id=cred_id,
+        label=label,
+        auth_type=AUTH_TYPE_API_KEY,
+        priority=priority,
+        source=SOURCE_MANUAL,
+        access_token=f"sk-or-{cred_id}",
+        extra=merged,
+    )
+
+
+def test_quota_group_cooldown_propagates_only_for_shared_quota_faults():
+    pool = CredentialPool(
+        "openrouter",
+        [
+            _entry("a1", "org-a-key1", priority=0, extra={"quota_group": "org-a"}),
+            _entry("a2", "org-a-key2", priority=1, extra={"quota_group": "org-a"}),
+            _entry("b1", "org-b-key1", priority=2, extra={"quota_group": "org-b"}),
+        ],
+    )
+    a1 = pool.select()
+    assert a1 is not None and a1.id == "a1"
+    # Sibling a2 in org-a must be skipped because org-a shares the 429 cooldown.
+    picked = pool.mark_exhausted_and_rotate(
+        status_code=429, credential_id=a1.id, error_context={"reason": "rate_limit_exceeded"},
+    )
+    assert picked is not None and picked.id == "b1"
+    snaps = {s.credential_id: s for s in pool.health_snapshots()}
+    assert snaps["a2"].is_available is False
+    assert snaps["a2"].admission_blocked_reason == "quota_group_cooldown"
+    assert pool.next_available_at() is None  # b1 is still available
+
+    # If b1 also hits a 402 billing exhaustion, pool exposes next_available_at().
+    assert pool.mark_exhausted_and_rotate(
+        status_code=402, credential_id=picked.id, error_context={"reason": "insufficient_credits"},
+    ) is None
+    assert pool.next_available_at() is not None
+
+    # Key-specific 401 auth fault must NOT block a sibling in the same quota_group.
+    pool2 = CredentialPool(
+        "openrouter",
+        [
+            _entry("k1", "org-k1", priority=0, extra={"quota_group": "org-shared"}),
+            _entry("k2", "org-k2", priority=1, extra={"quota_group": "org-shared"}),
+        ],
+    )
+    k1 = pool2.select()
+    assert k1 is not None and k1.id == "k1"
+    picked2 = pool2.mark_exhausted_and_rotate(
+        status_code=401, credential_id=k1.id, error_context={"reason": "invalid_api_key"},
+    )
+    assert picked2 is not None and picked2.id == "k2"
+
+
+def test_quota_group_shares_active_leases_across_strategies():
+    pool = CredentialPool(
+        "openrouter",
+        [
+            _entry("a1", "org-a-1", priority=0, extra={"quota_group": "org-a"}),
+            _entry("a2", "org-a-2", priority=1, extra={"quota_group": "org-a"}),
+            _entry("b1", "org-b-1", priority=2, extra={"quota_group": "org-b"}),
+        ],
+    )
+    pool.acquire_lease("a1")
+    pool.acquire_lease("a1")
+
+    for strategy in (STRATEGY_LEAST_INFLIGHT, STRATEGY_HEALTH_AWARE):
+        pool.set_strategy(strategy)
+        # Although a2 itself has 0 direct leases, org-a has 2 leases while org-b has 0.
+        picked = pool.select()
+        assert picked is not None and picked.id == "b1"
+
+
+def test_rpm_and_tpm_sliding_windows_block_recover_and_clear(monkeypatch):
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+
+    pool = CredentialPool(
+        "openrouter",
+        [
+            _entry("a", "key-a", priority=0, extra={"rpm_limit": 2, "tpm_limit": 1000}),
+            _entry("b", "key-b", priority=1, extra={"tpm_limit": 500}),
+        ],
+    )
+    pool.record_usage("a", tokens=100, output_tokens=50, duration_s=1.0, persist=False)
+    pool.record_usage("a", tokens=100, output_tokens=50, duration_s=1.0, persist=False)
+    # key-a reached rpm_limit=2, so selection routes to key-b.
+    assert pool.select().id == "b"
+
+    # key-b hits tpm_limit=500 -> both blocked until oldest entry in a/b ages out at +60s.
+    pool.record_usage("b", tokens=500, output_tokens=100, duration_s=1.0, persist=False)
+    assert pool.select() is None
+    retry_at = pool.next_available_at()
+    assert retry_at == pytest.approx(now[0] + 60.0)
+
+    now[0] += 61.0
+    recovered = pool.select()
+    assert recovered is not None and recovered.id == "a"
+
+    # reset_status clears the in-memory sliding window immediately.
+    pool.record_usage("a", tokens=100, output_tokens=10, duration_s=1.0, persist=False)
+    pool.record_usage("a", tokens=100, output_tokens=10, duration_s=1.0, persist=False)
+    assert pool.select().id == "b"
+    pool.reset_status("a")
+    assert pool.select().id == "a"
+
+
+def test_rate_limit_header_exhaustion_blocks_single_and_group(monkeypatch):
+    now = [1_700_000_100.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+
+    pool = CredentialPool(
+        "openrouter",
+        [
+            _entry("a1", "org-a-1", priority=0, extra={"quota_group": "org-a"}),
+            _entry("a2", "org-a-2", priority=1, extra={"quota_group": "org-a"}),
+            _entry("b1", "org-b-1", priority=2),
+        ],
+    )
+    rl_state = RateLimitState(
+        requests_min=RateLimitBucket(limit=60, remaining=0, reset_seconds=25.0, captured_at=now[0]),
+        captured_at=now[0],
+        provider="openrouter",
+    )
+    pool.record_usage("a1", tokens=50, rate_limit_state=rl_state, persist=False)
+    assert pool.select().id == "b1"
+    snaps = {s.credential_id: s for s in pool.health_snapshots()}
+    assert snaps["a1"].admission_blocked_reason == "rate_limit_header"
+    assert snaps["a2"].admission_blocked_reason == "rate_limit_header"
+
+    now[0] += 26.0
+    assert pool.select().id == "a1"
+
+
+def test_daily_budget_blocks_across_group_rolls_over_utc_and_reconciles(tmp_path, monkeypatch):
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    for env in ("OPENROUTER_API_KEY", "OPENROUTER_API_KEYS"):
+        monkeypatch.delenv(env, raising=False)
+
+    (tmp_path / "hermes").mkdir(parents=True, exist_ok=True)
+    p0 = load_pool("openrouter")
+    e1 = p0.add_entry(_entry("k1", "org-k1"))
+    e2 = p0.add_entry(_entry("k2", "org-k2"))
+    e3 = p0.add_entry(_entry("k3", "fallback"))
+
+    p0.set_limits(e1.id, quota_group="org-prod", daily_budget_usd=1.0)
+    p0.set_limits(e2.id, quota_group="org-prod", daily_budget_usd=1.0)
+
+    # Fresh pool sees persisted limits and picks up budget exhaustion when crossed.
+    p1 = load_pool("openrouter")
+    p1.record_usage(e1.id, tokens=1000, output_tokens=200, cost_usd=0.60, duration_s=2.0)
+    p1.record_usage(e2.id, tokens=1000, output_tokens=200, cost_usd=0.45, duration_s=2.0)
+    # Cross-process pool p2 observes budget exceedance & group total spend ($1.05 >= $1.00).
+    p2 = load_pool("openrouter")
+    picked = p2.select()
+    assert picked is not None and picked.id == e3.id
+    snaps = {s.credential_id: s for s in p2.health_snapshots()}
+    assert snaps[e1.id].admission_blocked_reason == "daily_budget"
+    assert snaps[e2.id].admission_blocked_reason == "daily_budget"
+    assert snaps[e1.id].daily_spend_usd == pytest.approx(0.60)
+    assert snaps[e2.id].daily_spend_usd == pytest.approx(0.45)
+
+    # Advance past UTC midnight -> spend resets automatically and e1 becomes eligible again.
+    now[0] = next_utc_midnight(now[0]) + 5.0
+    assert p2.select().id == e1.id
+
+
+def test_peer_relative_latency_and_capped_weight_dominance():
+    # Healthy baseline weights [1, 100]: degraded key w=100 must NOT dominate healthy w=1.
+    pool = CredentialPool(
+        "openrouter",
+        [
+            _entry("heavy", "heavy-flaky", weight=100, priority=0),
+            _entry("light", "light-healthy", weight=1, priority=1),
+        ],
+    )
+    pool.set_strategy(STRATEGY_HEALTH_AWARE)
+    pool.record_failure("heavy", status_code=503, trip_circuit=False)
+    pool.record_failure("heavy", status_code=503, trip_circuit=False)
+    pool.record_success("light", latency_ms=500.0)
+    assert pool.select().id == "light"
+
+    # Peer-normalized latency: slow reasoning model peers (~8000ms median) shouldn't crush healthy 8500ms keys
+    # relative to a genuinely slow 28000ms key.
+    pool2 = CredentialPool(
+        "openrouter",
+        [
+            _entry("slow", "reasoning-slow", priority=0),
+            _entry("fast1", "reasoning-p1", priority=1),
+            _entry("fast2", "reasoning-p2", priority=2),
+        ],
+    )
+    pool2.set_strategy(STRATEGY_HEALTH_AWARE)
+    pool2.record_usage("slow", output_tokens=400, duration_s=28.0, ttft_ms=28_000.0, persist=False)
+    pool2.record_usage("fast1", output_tokens=400, duration_s=8.0, ttft_ms=8_000.0, persist=False)
+    pool2.record_usage("fast2", output_tokens=400, duration_s=8.0, ttft_ms=8_200.0, persist=False)
+    assert pool2.select().id == "fast1"
+    snaps = {s.credential_id: s for s in pool2.health_snapshots()}
+    assert snaps["fast1"].ewma_tps == pytest.approx(50.0)
+    assert snaps["fast1"].ewma_ttft_ms == pytest.approx(8000.0)
+
+
+def test_turn_usage_feeds_credential_pool_record_usage():
+    from agent.turn_usage import record_response_usage
+
+    pool = CredentialPool(
+        "openai",
+        [_entry("c1", "openai-1", extra={"rpm_limit": 5, "daily_budget_usd": 10.0})],
+    )
+    pool._current_id = "c1"
+    now = time.time()
+    rl_state = RateLimitState(
+        requests_min=RateLimitBucket(limit=5, remaining=0, reset_seconds=12.0, captured_at=now),
+        captured_at=now,
+        provider="openai",
+    )
+    agent = SimpleNamespace(
+        provider="openai",
+        model="gpt-4o",
+        base_url="https://api.openai.com/v1",
+        api_mode="chat_completions",
+        api_key="sk-test",
+        platform="cli",
+        session_id=None,
+        _session_db=None,
+        _session_db_created=True,
+        verbose_logging=False,
+        quiet_mode=True,
+        log_prefix="",
+        session_api_calls=0,
+        session_prompt_tokens=0,
+        session_completion_tokens=0,
+        session_total_tokens=0,
+        session_input_tokens=0,
+        session_output_tokens=0,
+        session_cache_read_tokens=0,
+        session_cache_write_tokens=0,
+        session_reasoning_tokens=0,
+        session_estimated_cost_usd=0.0,
+        _credential_pool=pool,
+        _credential_pool_entry_id="c1",
+        _rate_limit_state=rl_state,
+        _last_api_ttft_ms=320.0,
+        _vprint=lambda *a, **k: None,
+        _safe_print=lambda *a, **k: None,
+    )
+    compressor = SimpleNamespace(
+        threshold_tokens=100_000,
+        update_from_response=lambda *_a, **_k: None,
+        _verify_compaction_cleared_threshold=False,
+        _context_probed=False,
+    )
+    agent.context_compressor = compressor
+    response = SimpleNamespace(
+        id="resp_1",
+        usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=200, total_tokens=1200),
+    )
+    record_response_usage(
+        agent,
+        response,
+        messages=[{"role": "user", "content": "hi"}],
+        api_call_count=1,
+        api_duration=2.0,
+        compression_attempts=0,
+        max_compression_attempts=3,
+    )
+    snap = pool.health_snapshots()[0]
+    assert snap.ewma_ttft_ms == pytest.approx(320.0)
+    assert snap.ewma_tps == pytest.approx(100.0)
+    assert snap.admission_blocked_reason == "rate_limit_header"
+    assert snap.daily_spend_usd >= 0.0
+    assert get_pool_admission(pool) is not None
+    assert utc_day_str(now)

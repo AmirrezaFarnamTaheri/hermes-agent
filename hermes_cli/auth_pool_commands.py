@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 import time
 import uuid
 from typing import Any
 
 from agent.credential_persistence import fingerprint_secret_value
+from agent.credential_pool_admin import _UNSET
+from agent.credential_pool_admission import normalize_quota_group
 from agent.credential_pool import (
     AUTH_TYPE_API_KEY,
     AUTH_TYPE_OAUTH,
@@ -66,12 +69,26 @@ def validate_weight_arg(raw_weight: Any) -> int | None:
     return weight
 
 
-def weight_extra_for_add(raw_weight: Any) -> dict[str, Any]:
-    """Build persisted ``extra`` weight fields after upfront validation."""
+def validate_quota_group_arg(raw_group: Any) -> str | None:
+    """Validate optional ``--quota-group`` identifier before mutating the store."""
+    try:
+        return normalize_quota_group(raw_group)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+def weight_extra_for_add(raw_weight: Any, raw_quota_group: Any = None) -> dict[str, Any]:
+    """Build persisted ``extra`` weight/quota-group fields after upfront validation."""
     weight = validate_weight_arg(raw_weight)
-    if weight is None or weight == DEFAULT_CREDENTIAL_WEIGHT:
-        return {}
-    return {"weight": weight, "weight_updated_at": time.time()}
+    quota_group = validate_quota_group_arg(raw_quota_group)
+    extra: dict[str, Any] = {}
+    if weight is not None and weight != DEFAULT_CREDENTIAL_WEIGHT:
+        extra["weight"] = weight
+        extra["weight_updated_at"] = time.time()
+    if quota_group is not None:
+        extra["quota_group"] = quota_group
+        extra["limits_updated_at"] = time.time()
+    return extra
 
 
 def apply_weight_arg(pool: Any, entry_id: str, raw_weight: Any) -> int | None:
@@ -88,7 +105,7 @@ def add_api_keys_batch(args: Any, provider: str, pool: Any, base_url: str) -> li
     tokens = split_multi_api_keys(raw_keys)
     if not tokens:
         raise SystemExit("No usable API keys found in --api-keys.")
-    weight_extra = weight_extra_for_add(getattr(args, "weight", None))
+    weight_extra = weight_extra_for_add(getattr(args, "weight", None), getattr(args, "quota_group", None))
 
     existing_tokens = {e.runtime_api_key for e in pool.entries() if e.runtime_api_key}
     existing_fps = {
@@ -224,12 +241,21 @@ def auth_health_command(args: Any) -> None:
         for idx, snap in enumerate(snaps, start=1):
             lat = f"{snap.ewma_latency_ms:.0f}ms" if snap.ewma_latency_ms is not None else "-"
             cool = f" cooldown={snap.cooldown_remaining_s:.0f}s" if snap.cooldown_remaining_s > 0 else ""
-            state = "ready" if snap.is_available else (snap.last_status or "unavailable")
+            state = "ready" if snap.is_available else (snap.admission_blocked_reason or snap.last_status or "unavailable")
+            extras = ""
+            if snap.quota_group:
+                extras += f" group={snap.quota_group}"
+            if snap.daily_budget_usd is not None:
+                extras += f" spend=${snap.daily_spend_usd:.2f}/${snap.daily_budget_usd:.2f}"
+            elif snap.daily_spend_usd > 0:
+                extras += f" spend=${snap.daily_spend_usd:.2f}"
+            if snap.ewma_tps is not None:
+                extras += f" tps={snap.ewma_tps:.1f}"
             print(
                 f"  #{idx}  {snap.label:<20} {snap.auth_type:<7} w={snap.weight:<3} "
                 f"health={snap.health_score:.2f} circuit={snap.circuit_state:<9} "
                 f"lat={lat:<6} ok/err={snap.success_count}/{snap.error_count} "
-                f"inflight={snap.active_leases} req={snap.request_count} [{state}{cool}]"
+                f"inflight={snap.active_leases} req={snap.request_count}{extras} [{state}{cool}]"
             )
         print()
 
@@ -283,3 +309,54 @@ def auth_probe_command(args: Any) -> None:
         print(f"  #{idx}  {entry.label:<20} {entry.auth_type:<7} [{mark}] {detail}")
     if any_unhealthy:
         raise SystemExit(1)
+
+
+def auth_limits_command(args: Any) -> None:
+    """``hermes auth limits <provider> <target>``: configure quota group and admission caps."""
+    from hermes_cli.auth_commands import _typed_provider
+
+    clear = bool(getattr(args, "clear", False))
+    raw_group = getattr(args, "quota_group", None)
+    raw_rpm = getattr(args, "rpm", None)
+    raw_tpm = getattr(args, "tpm", None)
+    raw_budget = getattr(args, "daily_budget", None)
+    group_arg: Any = _UNSET if raw_group is None else raw_group
+    rpm_arg: Any = _UNSET if raw_rpm is None else raw_rpm
+    tpm_arg: Any = _UNSET if raw_tpm is None else raw_tpm
+    budget_arg: Any = _UNSET if raw_budget is None else raw_budget
+    if not clear and all(v is _UNSET for v in (group_arg, rpm_arg, tpm_arg, budget_arg)):
+        raise SystemExit("Pass at least one of --quota-group, --rpm, --tpm, --daily-budget, or --clear.")
+    if raw_group is not None:
+        validate_quota_group_arg(raw_group)
+    if raw_budget is not None:
+        try:
+            if isinstance(raw_budget, bool) or not math.isfinite(float(raw_budget)):
+                raise ValueError("non-finite")
+        except (TypeError, ValueError) as exc:
+            raise SystemExit(f"Invalid --daily-budget {raw_budget!r}.") from exc
+
+    provider = _typed_provider(getattr(args, "provider", ""), listed=True)
+    pool = load_pool(provider)
+    index, matched, error = pool.resolve_target(getattr(args, "target", None))
+    if matched is None or index is None:
+        raise SystemExit(f"{error} Provider: {provider}.")
+    try:
+        updated = pool.set_limits(
+            matched.id,
+            quota_group=group_arg,
+            rpm_limit=rpm_arg,
+            tpm_limit=tpm_arg,
+            daily_budget_usd=budget_arg,
+            clear=clear,
+        )
+    except (TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    if updated is None:
+        raise SystemExit(f'No credential matching "{getattr(args, "target", None)}" for provider {provider}.')
+    parts = [
+        f"group={updated.extra.get('quota_group') or '-'}",
+        f"rpm={updated.extra.get('rpm_limit') or '-'}",
+        f"tpm={updated.extra.get('tpm_limit') or '-'}",
+        f"daily_budget=${updated.extra['daily_budget_usd']:.2f}" if "daily_budget_usd" in updated.extra else "daily_budget=-",
+    ]
+    print(f'Set {provider} credential #{index} ("{updated.label}") limits: ' + ", ".join(parts))

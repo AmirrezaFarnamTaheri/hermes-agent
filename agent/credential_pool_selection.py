@@ -382,13 +382,19 @@ class CredentialPoolSelectionMixin:
     def _eligible(
         self, entries: list[PooledCredential], endpoint_url: Optional[str] = None, as_called: AsCalled = None,
     ) -> list[PooledCredential]:
-        """Filter *entries* by endpoint before excluding open circuits and busy half-open probes."""
+        """Filter *entries* by endpoint, open circuits/probes, and RPM/TPM/budget/group admission."""
+        from agent.credential_pool_admission import get_pool_admission
         from agent.credential_pool_health import filter_circuit_open
         scoped = _serving(entries, endpoint_url, as_called)
-        return filter_circuit_open(
+        usable = filter_circuit_open(
             scoped,
             allow_fail_open=bool(getattr(self, "_allow_circuit_fail_open", False)),
             half_open_probes=self.__dict__.setdefault("_half_open_probes", {}),
+        )
+        return get_pool_admission(self).filter_admitted(
+            usable,
+            all_entries=list(self._entries),  # ty: ignore[missing-attribute]
+            sole_credential=self._is_sole_credential(),  # ty: ignore[missing-attribute]
         )
 
     def select(self, *, model: Optional[str] = None, endpoint_url: Optional[str] = None) -> Optional[PooledCredential]:
@@ -513,7 +519,7 @@ class CredentialPoolSelectionMixin:
         from agent.credential_pool_health import select_weighted_or_health
 
         if (picked := select_weighted_or_health(
-            self._strategy, available, self._swrr, self._active_leases,  # ty: ignore[missing-attribute]
+            self._strategy, available, self._swrr, self._active_leases, all_entries=self._entries,  # ty: ignore[missing-attribute]
         )) is not None:
             return picked
         if self._strategy == STRATEGY_RANDOM:
@@ -596,9 +602,10 @@ def _health(row: dict[str, Any]) -> tuple:
     return (
         row.get("last_status"), row.get("last_status_at"), row.get("status_cleared_at"),
         tuple(sorted(cooldowns.items())) if isinstance(cooldowns, dict) else None,
-        row.get("weight"), row.get("weight_updated_at"), row.get("health_updated_at"),
-        row.get("circuit_state"), row.get("circuit_open_until"),
+        row.get("weight"), row.get("weight_updated_at"), row.get("limits_updated_at"),
+        row.get("health_updated_at"), row.get("circuit_state"), row.get("circuit_open_until"),
         row.get("success_count"), row.get("error_count"),
+        row.get("daily_spend_usd"), row.get("daily_spend_day"),
     )
 
 

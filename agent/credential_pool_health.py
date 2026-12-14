@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
+import statistics
 import threading
 import time
 from contextlib import contextmanager
@@ -11,6 +13,19 @@ from dataclasses import asdict, dataclass
 from typing import Any, Callable, Iterator, Optional, TYPE_CHECKING
 
 from agent.credential_persistence import fingerprint_secret_value
+from agent.credential_pool_admission import (
+    ADMISSION_CONFIG_KEYS,
+    PoolAdmissionState,
+    USAGE_TELEMETRY_KEYS,
+    entry_daily_budget_usd,
+    entry_daily_spend_usd,
+    entry_limit_int,
+    entry_quota_group,
+    get_pool_admission,
+    group_active_leases,
+    quota_group_cooldown_until,
+    updated_extra_on_usage,
+)
 from hermes_constants import get_hermes_home
 
 if TYPE_CHECKING:
@@ -61,7 +76,7 @@ _CIRCUIT_TRANSIENT_KEYS = (
     "failure_reason",
 )
 
-HEALTH_TELEMETRY_KEYS = (HEALTH_EXTRA_KEYS - {"weight", "weight_updated_at"}) | {"failure_reason"}
+HEALTH_TELEMETRY_KEYS = (HEALTH_EXTRA_KEYS - {"weight", "weight_updated_at"}) | {"failure_reason"} | USAGE_TELEMETRY_KEYS
 
 _RECONCILE_HEALTH_KEYS = (
     "circuit_state",
@@ -73,6 +88,10 @@ _RECONCILE_HEALTH_KEYS = (
     "error_count",
     "ewma_latency_ms",
     "ewma_success_rate",
+    "ewma_ttft_ms",
+    "ewma_tps",
+    "daily_spend_usd",
+    "daily_spend_day",
     "last_success_at",
     "health_updated_at",
 )
@@ -123,6 +142,14 @@ class CredentialHealthSnapshot:
     last_success_at: Optional[float]
     cooldown_remaining_s: float
     is_available: bool
+    quota_group: Optional[str] = None
+    rpm_limit: Optional[int] = None
+    tpm_limit: Optional[int] = None
+    daily_budget_usd: Optional[float] = None
+    daily_spend_usd: float = 0.0
+    ewma_tps: Optional[float] = None
+    ewma_ttft_ms: Optional[float] = None
+    admission_blocked_reason: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -199,7 +226,9 @@ def circuit_next_available_at(entries: list[Any], *, now: Optional[float] = None
     return deadlines
 
 
-def compute_health_score(entry: Any, *, now: Optional[float] = None) -> float:
+def compute_health_score(
+    entry: Any, *, now: Optional[float] = None, latency_baseline_ms: Optional[float] = None,
+) -> float:
     """Compute composite normalized health score in ``[0.0, 1.0]``."""
     from agent.credential_pool import STATUS_DEAD, STATUS_EXHAUSTED, _exhausted_until
 
@@ -221,15 +250,18 @@ def compute_health_score(entry: Any, *, now: Optional[float] = None) -> float:
     succ = _as_int(extra, "success_count")
     err = _as_int(extra, "error_count")
     consec = _as_int(extra, "consecutive_failures")
-    ewma_ms = _as_float(extra, "ewma_latency_ms")
+    ewma_ms = _as_float(extra, "ewma_ttft_ms")
+    if ewma_ms is None:
+        ewma_ms = _as_float(extra, "ewma_latency_ms")
     ewma_rate = _as_float(extra, "ewma_success_rate")
 
     # Prefer exponentially decayed success rate so recovered keys shed legacy errors over time.
     rate = max(0.0, min(1.0, ewma_rate)) if ewma_rate is not None else (succ + 2.0) / (succ + err + 2.0)
     streak_factor = 0.7 ** min(consec, 6)
+    baseline = max(200.0, float(latency_baseline_ms) if latency_baseline_ms is not None else HEALTH_LATENCY_BASELINE_MS)
     latency_factor = 1.0
-    if ewma_ms is not None and ewma_ms > HEALTH_LATENCY_BASELINE_MS:
-        excess = (ewma_ms - HEALTH_LATENCY_BASELINE_MS) / (4.0 * HEALTH_LATENCY_BASELINE_MS)
+    if ewma_ms is not None and ewma_ms > baseline:
+        excess = (ewma_ms - baseline) / (4.0 * baseline)
         latency_factor = 1.0 / (1.0 + excess)
     score = rate * streak_factor * latency_factor
     return round(max(0.05, min(1.0, score)), 4)
@@ -324,6 +356,19 @@ def reconcile_health_extra(entry_extra: dict[str, Any], row: dict[str, Any]) -> 
         if "weight_updated_at" in row:
             merged["weight_updated_at"] = row["weight_updated_at"]
 
+    local_l_ts = _as_float(merged, "limits_updated_at") or 0.0
+    disk_l_ts = _as_float(row, "limits_updated_at") or 0.0
+    limit_fields = ADMISSION_CONFIG_KEYS - {"limits_updated_at"}
+    has_missing_limit = disk_l_ts == local_l_ts == 0.0 and any(k in row and k not in merged for k in limit_fields)
+    if disk_l_ts > local_l_ts or has_missing_limit:
+        for key in limit_fields:
+            if key in row:
+                merged[key] = row[key]
+            elif disk_l_ts > local_l_ts:
+                merged.pop(key, None)
+        if "limits_updated_at" in row:
+            merged["limits_updated_at"] = row["limits_updated_at"]
+
     cleared_ts = _as_float(row, "status_cleared_at") or 0.0
     local_h_ts = _as_float(merged, "health_updated_at") or 0.0
     disk_h_ts = _as_float(row, "health_updated_at") or 0.0
@@ -412,11 +457,12 @@ def _configured_circuit_fail_open(provider: str) -> bool:
 
 
 def init_pool_health_state(pool: Any, provider: str) -> None:
-    """Initialize load-balancing, circuit fail-open, and probe reservation fields on *pool*."""
+    """Initialize load-balancing, admission, circuit fail-open, and probe reservation fields."""
     pool._swrr = shared_swrr(str(get_hermes_home()), provider)
     pool._half_open_probes = {}
     pool._last_health_persist_at = 0.0
     pool._allow_circuit_fail_open = _configured_circuit_fail_open(provider)
+    pool._admission = PoolAdmissionState()
 
 
 def split_multi_api_keys(raw: Optional[str]) -> list[str]:
@@ -561,11 +607,32 @@ def reserve_probe_if_half_open(
         half_open_probes[entry.id] = cur_now
 
 
+def _health_aware_sort_key(
+    entry: Any, *, now: float, peer_baseline: float, eff_leases: dict[str, int],
+) -> tuple[float, float, float, int, int]:
+    """Composite routing key: squared health times capped weight boost over shared active leases."""
+    health = compute_health_score(entry, now=now, latency_baseline_ms=peer_baseline)
+    weight_boost = 1.0 + math.log2(entry_weight(entry))
+    routing_score = (health * health) * weight_boost / (1.0 + eff_leases.get(entry.id, 0))
+    extra = entry.extra if isinstance(getattr(entry, "extra", None), dict) else {}
+    eff_lat = _as_float(extra, "ewma_ttft_ms") or _as_float(extra, "ewma_latency_ms") or 0.0
+    eff_tps = _as_float(extra, "ewma_tps") or 0.0
+    return (
+        routing_score,
+        -eff_lat,
+        eff_tps,
+        -int(getattr(entry, "request_count", 0) or 0),
+        -int(getattr(entry, "priority", 0) or 0),
+    )
+
+
 def select_weighted_or_health(
     strategy: str,
     available: list[Any],
     swrr: SmoothWeightedRR,
     active_leases: dict[str, int],
+    *,
+    all_entries: Optional[list[Any]] = None,
 ) -> Any:
     """Select an entry for ``weighted_round_robin``, ``health_aware``, or ``least_inflight``."""
     from agent.credential_pool import (
@@ -576,23 +643,29 @@ def select_weighted_or_health(
 
     if strategy == STRATEGY_WEIGHTED_ROUND_ROBIN:
         return swrr.peek(available)
-    if strategy == STRATEGY_HEALTH_AWARE and len(available) > 1:
+    if len(available) <= 1:
+        return None
+    eff_leases = group_active_leases(all_entries or available, active_leases)
+    if strategy == STRATEGY_HEALTH_AWARE:
         now = time.time()
+        peer_latencies = [
+            lat for e in available
+            if (lat := (_as_float(e.extra, "ewma_ttft_ms") or _as_float(e.extra, "ewma_latency_ms"))) is not None
+            and lat > 0
+        ]
+        peer_baseline = statistics.median(peer_latencies) if len(peer_latencies) >= 2 else HEALTH_LATENCY_BASELINE_MS
         return max(
             available,
-            key=lambda e: (
-                compute_health_score(e, now=now) * entry_weight(e) / (1.0 + active_leases.get(e.id, 0)),
-                -(_as_float(e.extra, "ewma_latency_ms") or 0.0),
-                -int(getattr(e, "request_count", 0) or 0),
-                -int(getattr(e, "priority", 0) or 0),
+            key=lambda e: _health_aware_sort_key(
+                e, now=now, peer_baseline=peer_baseline, eff_leases=eff_leases,
             ),
         )
-    if strategy == STRATEGY_LEAST_INFLIGHT and len(available) > 1:
+    if strategy == STRATEGY_LEAST_INFLIGHT:
         now = time.time()
         return min(
             available,
             key=lambda e: (
-                active_leases.get(e.id, 0) / entry_weight(e),
+                eff_leases.get(e.id, 0) / entry_weight(e),
                 -compute_health_score(e, now=now),
                 int(getattr(e, "request_count", 0) or 0),
                 int(getattr(e, "priority", 0) or 0),
@@ -601,18 +674,37 @@ def select_weighted_or_health(
     return None
 
 
+def pool_next_available_at(pool: Any, scoped_entries: list[Any], *, now: Optional[float] = None) -> list[float]:
+    """Return future circuit and admission recovery deadlines for *scoped_entries*."""
+    deadlines = circuit_next_available_at(scoped_entries, now=now)
+    deadlines.extend(
+        get_pool_admission(pool).admission_next_available_at(
+            scoped_entries,
+            all_entries=list(pool._entries),
+            sole_credential=pool._is_sole_credential(),
+            now=now,
+        )
+    )
+    return deadlines
+
+
 def build_health_snapshots(
     entries: list[Any],
     *,
     available_ids: set[str],
     active_leases: dict[str, int],
     sole_credential: bool,
+    admission: Optional[PoolAdmissionState] = None,
     now: Optional[float] = None,
 ) -> list[CredentialHealthSnapshot]:
     """Build secret-free :class:`CredentialHealthSnapshot` rows for every entry."""
     from agent.credential_pool import STATUS_EXHAUSTED, _exhausted_until
 
     cur_now = time.time() if now is None else now
+    group_cooldowns = (
+        quota_group_cooldown_until(entries, sole_credential=sole_credential, now=cur_now)
+        if admission is not None else {}
+    )
     snapshots: list[CredentialHealthSnapshot] = []
     for entry in entries:
         extra = entry.extra if isinstance(getattr(entry, "extra", None), dict) else {}
@@ -621,6 +713,12 @@ def build_health_snapshots(
             until = _exhausted_until(entry, sole_credential=sole_credential)
             if until is not None and until > cur_now:
                 cooldown_left = round(until - cur_now, 2)
+        blocked_reason = (
+            admission.blocked_reason_and_until(
+                entry, group_cooldowns=group_cooldowns, all_entries=entries, now=cur_now
+            )[0]
+            if admission is not None else None
+        )
         snapshots.append(
             CredentialHealthSnapshot(
                 credential_id=entry.id,
@@ -641,6 +739,14 @@ def build_health_snapshots(
                 last_success_at=_as_float(extra, "last_success_at"),
                 cooldown_remaining_s=cooldown_left,
                 is_available=entry.id in available_ids,
+                quota_group=entry_quota_group(entry),
+                rpm_limit=entry_limit_int(entry, "rpm_limit"),
+                tpm_limit=entry_limit_int(entry, "tpm_limit"),
+                daily_budget_usd=entry_daily_budget_usd(entry),
+                daily_spend_usd=round(entry_daily_spend_usd(entry, now=cur_now), 6),
+                ewma_tps=_as_float(extra, "ewma_tps"),
+                ewma_ttft_ms=_as_float(extra, "ewma_ttft_ms"),
+                admission_blocked_reason=blocked_reason,
             )
         )
     return snapshots
@@ -764,20 +870,83 @@ class CredentialPoolHealthMixin:
             if lease_id is not None:
                 self.release_lease(lease_id)
 
+    def record_usage(
+        self: CredentialPool,
+        credential_id: Optional[str] = None,
+        *,
+        tokens: int = 0,
+        output_tokens: int = 0,
+        cost_usd: float = 0.0,
+        duration_s: Optional[float] = None,
+        ttft_ms: Optional[float] = None,
+        rate_limit_state: Any = None,
+        persist: Optional[bool] = None,
+    ) -> Any:
+        """Record admission window tokens/headers and persist UTC daily spend, TTFT, and TPS EWMA."""
+        with self._lock:
+            target_id = credential_id or self._current_id
+            entry = self._find(lambda e: e.id == target_id) if target_id else None
+            if entry is None:
+                return None
+            cur_now = time.time()
+            get_pool_admission(self).record(
+                entry.id,
+                tokens=tokens,
+                quota_group=entry_quota_group(entry),
+                rate_limit_state=rate_limit_state,
+                now=cur_now,
+            )
+            if cost_usd <= 0.0 and output_tokens <= 0 and ttft_ms is None:
+                return entry
+            prev_spend = entry_daily_spend_usd(entry, now=cur_now)
+            budget = entry_daily_budget_usd(entry)
+            updated_extra = updated_extra_on_usage(
+                entry.extra,
+                cost_usd=cost_usd,
+                output_tokens=output_tokens,
+                duration_s=duration_s,
+                ttft_ms=ttft_ms,
+                now=cur_now,
+            )
+            if persist is None:
+                group = entry_quota_group(entry)
+                other_spend = (
+                    sum(
+                        entry_daily_spend_usd(e, now=cur_now)
+                        for e in self._entries
+                        if e.id != entry.id and entry_quota_group(e) == group
+                    )
+                    if group else 0.0
+                )
+                new_spend = float(updated_extra.get("daily_spend_usd") or 0.0)
+                budget_crossed = budget is not None and (prev_spend + other_spend) < budget <= (new_spend + other_spend)
+                last_persist = getattr(self, "_last_health_persist_at", 0.0)
+                should_persist = budget_crossed or (time.monotonic() - last_persist) >= HEALTH_PERSIST_INTERVAL_SECONDS
+            else:
+                should_persist = bool(persist)
+            adopted = self._adopt(entry, persist=should_persist, extra=updated_extra)
+            if should_persist:
+                self._last_health_persist_at = time.monotonic()
+            return adopted
+
     def health_snapshots(self: CredentialPool, *, model: Optional[str] = None) -> list[CredentialHealthSnapshot]:
         """Return secret-free health telemetry snapshots without mutating or persisting pool state."""
         with self._lock:
+            sole = self._is_sole_credential()
             available, _ = self._available_entries(clear_expired=False, refresh=False, model=model, read_only=True)
             usable = filter_circuit_open(
                 available,
                 allow_fail_open=bool(getattr(self, "_allow_circuit_fail_open", False)),
                 half_open_probes=self.__dict__.setdefault("_half_open_probes", {}),
             )
+            admission = get_pool_admission(self)
+            usable = admission.filter_admitted(usable, all_entries=list(self._entries), sole_credential=sole)
             return build_health_snapshots(
                 list(self._entries),
                 available_ids={e.id for e in usable},
                 active_leases=dict(self._active_leases),
-                sole_credential=self._is_sole_credential(),
+                sole_credential=sole,
+                admission=admission,
             )
 
     @contextmanager

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from agent.credential_pool_admin import CredentialPoolAdminMixin
 from agent.credential_pool_health import (
-    CredentialPoolHealthMixin, HEALTH_EXTRA_KEYS, circuit_next_available_at, cleared_health_telemetry_extra,
-    filter_circuit_open, init_pool_health_state, seed_single_and_plural_env, updated_extra_on_failure,
+    CredentialPoolHealthMixin, HEALTH_EXTRA_KEYS, cleared_health_telemetry_extra, filter_circuit_open,
+    init_pool_health_state, pool_next_available_at, seed_single_and_plural_env, updated_extra_on_failure,
 )
 from agent.credential_pool_model_cooldowns import CredentialPoolModelCooldownMixin, model_cooldown_until
 from agent.credential_pool_errors import (
@@ -1034,7 +1034,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 for until in (model_cooldown_until(entry, model),)
                 if until is not None
             )
-            candidates.extend(circuit_next_available_at(_serving(self._entries, endpoint_url)))
+            candidates.extend(pool_next_available_at(self, _serving(self._entries, endpoint_url)))
             return min(candidates) if candidates else None
 
     def entries(self) -> list[PooledCredential]:

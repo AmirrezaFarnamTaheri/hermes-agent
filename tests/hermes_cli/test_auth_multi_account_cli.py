@@ -195,3 +195,78 @@ def test_auth_add_validates_before_save_and_protects_duplicate_batch_order(tmp_p
                 priority=None,
             )
         )
+
+
+def test_auth_add_quota_group_limits_clear_and_health_json(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    for key in ("OPENROUTER_API_KEY", "OPENROUTER_API_KEYS"):
+        monkeypatch.delenv(key, raising=False)
+    (tmp_path / "hermes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "hermes" / "auth.json").write_text(json.dumps({"version": 1, "providers": {}}), encoding="utf-8")
+
+    from hermes_cli.auth_commands import auth_add_command, auth_health_command, auth_limits_command
+
+    auth_add_command(
+        SimpleNamespace(
+            provider="openrouter",
+            auth_type="api-key",
+            api_key="sk-group-1",
+            api_keys=None,
+            label="org1-key",
+            weight=3,
+            quota_group="org-alpha",
+            priority=None,
+        )
+    )
+    capsys.readouterr()
+
+    # Invalid quota-group rejects cleanly before mutating stored limits.
+    with pytest.raises(SystemExit):
+        auth_limits_command(
+            SimpleNamespace(
+                provider="openrouter",
+                target="1",
+                quota_group="bad group with spaces",
+                rpm=None,
+                tpm=None,
+                daily_budget=None,
+                clear=False,
+            )
+        )
+    assert load_pool("openrouter").entries()[0].extra.get("quota_group") == "org-alpha"
+
+    auth_limits_command(
+        SimpleNamespace(
+            provider="openrouter",
+            target="1",
+            quota_group="org-beta",
+            rpm=12,
+            tpm=50000,
+            daily_budget=5.5,
+            clear=False,
+        )
+    )
+    capsys.readouterr()
+
+    auth_health_command(SimpleNamespace(provider="openrouter", json=True))
+    payload = json.loads(capsys.readouterr().out)
+    cred = payload["openrouter"]["credentials"][0]
+    assert cred["quota_group"] == "org-beta"
+    assert cred["rpm_limit"] == 12
+    assert cred["tpm_limit"] == 50000
+    assert cred["daily_budget_usd"] == pytest.approx(5.5)
+
+    auth_limits_command(
+        SimpleNamespace(
+            provider="openrouter",
+            target="1",
+            quota_group=None,
+            rpm=None,
+            tpm=None,
+            daily_budget=None,
+            clear=True,
+        )
+    )
+    cleared_extra = load_pool("openrouter").entries()[0].extra
+    for key in ("quota_group", "rpm_limit", "tpm_limit", "daily_budget_usd"):
+        assert key not in cleared_extra
