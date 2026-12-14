@@ -1,5 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 
+import { createGatewayAuthProvidersLookup } from './gateway-auth-providers'
 import { createGlobalRemoteSessionRoute, probeRemoteAuthMode } from './global-remote-session-route'
 import { createHermesCloudRuntime, lateCloudTokenRoute, registerHermesCloudIpc } from './hermes-cloud-runtime'
 import type { GatewayEndpoint } from './local-gateway'
@@ -5775,56 +5776,10 @@ async function watchDirectory(owner, rawDir) {
 }
 
 // Best-effort read of a gateway's advertised auth providers, cached per base
-// URL for the life of the process. Used by the oauth pre-flight guard to tell
-// a password-provider gateway (which cannot satisfy the bearer/cookie checks
-// by design) from a real OAuth one. Any failure returns [] so callers keep the
-// strict guard — backends predating /api/auth/providers are unaffected.
-const GATEWAY_AUTH_PROVIDERS_CACHE_MAX = 64
-const gatewayAuthProvidersCache = new Map<string, any[]>()
-
-async function gatewayAuthProviders(baseUrl, headers = {}) {
-  const cached = gatewayAuthProvidersCache.get(baseUrl)
-
-  if (cached) {
-    gatewayAuthProvidersCache.delete(baseUrl)
-    gatewayAuthProvidersCache.set(baseUrl, cached)
-
-    return cached
-  }
-
-  let providers = []
-
-  try {
-    const body = (await fetchPublicJson(
-      `${baseUrl}/api/auth/providers`,
-      requestOptionsWithHeaders({ timeoutMs: 8_000 }, headers)
-    )) as any
-
-    if (Array.isArray(body?.providers)) {
-      providers = body.providers
-        .filter(p => p && typeof p === 'object')
-        .map(p => ({ name: String(p.name || ''), supportsPassword: Boolean(p.supports_password) }))
-        .filter(p => p.name)
-    }
-
-    gatewayAuthProvidersCache.delete(baseUrl)
-    gatewayAuthProvidersCache.set(baseUrl, providers)
-
-    while (gatewayAuthProvidersCache.size > GATEWAY_AUTH_PROVIDERS_CACHE_MAX) {
-      const oldest = gatewayAuthProvidersCache.keys().next().value
-
-      if (oldest === undefined) {
-        break
-      }
-
-      gatewayAuthProvidersCache.delete(oldest)
-    }
-  } catch {
-    // Optional metadata — an unreadable list keeps the strict guard.
-  }
-
-  return providers
-}
+// URL (bounded LRU) for the life of the process.
+const gatewayAuthProviders = createGatewayAuthProvidersLookup((url, headers) =>
+  fetchPublicJson(url, requestOptionsWithHeaders({ timeoutMs: 8_000 }, headers)),
+)
 
 // Build the readiness probe for a connection's auth mode. A gated gateway
 // must be probed with the SAME credentials the rest of the connection uses:
