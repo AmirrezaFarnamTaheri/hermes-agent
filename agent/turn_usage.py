@@ -50,10 +50,15 @@ def _record_credential_pool_usage(
     """Fold response token/cost/timing telemetry into the active pooled credential."""
     pool = getattr(agent, "_credential_pool", None)
     cred_id = getattr(agent, "_credential_pool_entry_id", None)
+    res_id = getattr(agent, "_credential_pool_reservation_id", None)
+    agent._credential_pool_reservation_id = None
     record_fn = getattr(pool, "record_usage", None) if pool is not None else None
     if not cred_id or not callable(record_fn):
         return
     try:
+        extra_kwargs: dict[str, Any] = {}
+        if res_id:
+            extra_kwargs["reservation_id"] = res_id
         record_fn(
             cred_id,
             tokens=int(total_tokens or 0),
@@ -62,6 +67,7 @@ def _record_credential_pool_usage(
             duration_s=float(duration_s) if duration_s is not None else None,
             ttft_ms=getattr(agent, "_last_api_ttft_ms", None),
             rate_limit_state=getattr(agent, "_rate_limit_state", None),
+            **extra_kwargs,
         )
     except (RuntimeError, OSError, ValueError, TypeError) as exc:
         logger.debug("credential pool record_usage skipped: %s", exc)

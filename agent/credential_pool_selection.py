@@ -533,7 +533,7 @@ class CredentialPoolSelectionMixin:
         count: bool = True, acquire_lease: bool = False,
     ) -> PooledCredential:
         from agent.credential_pool import STRATEGY_ROUND_ROBIN, STRATEGY_WEIGHTED_ROUND_ROBIN
-        from agent.credential_pool_health import reserve_probe_if_half_open
+        from agent.credential_pool_health import reserve_pool_admission, reserve_probe_if_half_open
         if count:
             entry = self._adopt(entry, persist=False, request_count=entry.request_count + 1)
         if count and self._strategy == STRATEGY_WEIGHTED_ROUND_ROBIN:  # ty: ignore[missing-attribute]
@@ -541,6 +541,7 @@ class CredentialPoolSelectionMixin:
         reserve_probe_if_half_open(self.__dict__.setdefault("_half_open_probes", {}), entry)
         if acquire_lease:
             self._active_leases[entry.id] = self._active_leases.get(entry.id, 0) + 1  # ty: ignore[missing-attribute]
+            reserve_pool_admission(self, entry)
         rotate = self._strategy == STRATEGY_ROUND_ROBIN and len(available) > 1
         if rotate:
             rotated = [candidate for candidate in self._entries if candidate.id != entry.id]
@@ -605,7 +606,7 @@ def _health(row: dict[str, Any]) -> tuple:
         row.get("weight"), row.get("weight_updated_at"), row.get("limits_updated_at"),
         row.get("health_updated_at"), row.get("circuit_state"), row.get("circuit_open_until"),
         row.get("success_count"), row.get("error_count"),
-        row.get("daily_spend_usd"), row.get("daily_spend_day"),
+        row.get("rate_limit_reset_at"), row.get("daily_spend_usd"), row.get("daily_spend_day"),
     )
 
 

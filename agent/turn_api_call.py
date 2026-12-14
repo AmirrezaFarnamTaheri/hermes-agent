@@ -206,9 +206,13 @@ def perform_api_call(
     _cred_pool = getattr(agent, "_credential_pool", None)
     _cred_id = getattr(agent, "_credential_pool_entry_id", None)
     _leased_id: Optional[str] = None
+    agent._credential_pool_reservation_id = None
     if _cred_pool is not None and _cred_id and callable(getattr(_cred_pool, "acquire_lease", None)):
         try:
             _cred_id, _leased_id = _admit_pool_credential(agent, _cred_pool, _cred_id)
+            consume_res = getattr(_cred_pool, "consume_last_reservation", None)
+            if callable(consume_res):
+                agent._credential_pool_reservation_id = consume_res(_cred_id)
         except CredentialPoolAdmissionError:
             raise
         except (RuntimeError, OSError, ValueError, TypeError) as exc:

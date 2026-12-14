@@ -2,24 +2,27 @@
 
 from __future__ import annotations
 
-import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 
 from agent.credential_pool import (
     AUTH_TYPE_API_KEY,
     SOURCE_MANUAL,
-    STATUS_EXHAUSTED,
     STRATEGY_HEALTH_AWARE,
     STRATEGY_LEAST_INFLIGHT,
     CredentialPool,
     PooledCredential,
     load_pool,
 )
-from agent.credential_pool_admission import get_pool_admission, next_utc_midnight, utc_day_str
+from agent.credential_pool_admission import (
+    get_pool_admission,
+    next_utc_midnight,
+    reset_shared_pool_admission,
+    utc_day_str,
+)
 from agent.credential_pool_health import reset_shared_swrr
 from agent.rate_limit_tracker import RateLimitBucket, RateLimitState
 
@@ -27,8 +30,10 @@ from agent.rate_limit_tracker import RateLimitBucket, RateLimitState
 @pytest.fixture(autouse=True)
 def _isolate_shared_swrr():
     reset_shared_swrr()
+    reset_shared_pool_admission()
     yield
     reset_shared_swrr()
+    reset_shared_pool_admission()
 
 
 def _entry(
@@ -318,3 +323,122 @@ def test_turn_usage_feeds_credential_pool_record_usage():
     assert snap.daily_spend_usd >= 0.0
     assert get_pool_admission(pool) is not None
     assert utc_day_str(now)
+
+
+def test_pre_dispatch_reservation_blocks_concurrent_rpm_burst_and_reconciles():
+    pool = CredentialPool("openrouter", [_entry("k1", "single-rpm", extra={"rpm_limit": 1, "tpm_limit": 500})])
+
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        results = list(ex.map(lambda _i: pool.select_and_lease()[0], range(10)))
+
+    admitted = [r for r in results if r is not None]
+    assert len(admitted) == 1
+    res_id = pool.consume_last_reservation("k1")
+    # Reconciling actual tokens in-place must NOT add a second RPM request or exceed tpm_limit when < 500.
+    pool.record_usage("k1", tokens=100, output_tokens=50, duration_s=1.0, reservation_id=res_id, persist=False)
+    pool.release_lease("k1")
+    assert pool.select() is None  # Still blocked by rpm_limit=1 (not double-counted).
+
+
+def test_effective_group_limits_prevent_sibling_bypass():
+    pool = CredentialPool(
+        "openrouter",
+        [
+            _entry("a1", "org-a-limited", priority=0, extra={"quota_group": "org-shared", "rpm_limit": 2}),
+            _entry("a2", "org-a-unset", priority=1, extra={"quota_group": "org-shared"}),
+        ],
+    )
+    e1, l1 = pool.select_and_lease()
+    pool.release_lease(l1)
+    e2, l2 = pool.select_and_lease()
+    pool.release_lease(l2)
+    assert e1 is not None and e2 is not None
+    # Both Key A (rpm_limit=2) and sibling Key B (unset) must be blocked once org-shared hits 2 RPM.
+    assert pool.select() is None
+    snaps = {s.credential_id: s for s in pool.health_snapshots()}
+    assert snaps["a1"].admission_blocked_reason == "rpm_limit"
+    assert snaps["a2"].admission_blocked_reason == "rpm_limit"
+    assert snaps["a2"].rpm_limit == 2
+
+
+def test_shared_admission_across_load_pool_and_persisted_header_reset(tmp_path, monkeypatch):
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    for env in ("OPENROUTER_API_KEY", "OPENROUTER_API_KEYS"):
+        monkeypatch.delenv(env, raising=False)
+
+    (tmp_path / "hermes").mkdir(parents=True, exist_ok=True)
+    p0 = load_pool("openrouter")
+    k1 = p0.add_entry(_entry("k1", "org-1", extra={"quota_group": "org-shared", "rpm_limit": 2}))
+    p0.add_entry(_entry("k2", "org-2", extra={"quota_group": "org-shared"}))
+
+    # Separate load_pool() instances share process-wide 60s RPM windows.
+    entry, lid = p0.select_and_lease()
+    assert entry is not None and lid is not None
+    p0.release_lease(lid)
+    p1 = load_pool("openrouter")
+    entry2, lid2 = p1.select_and_lease()
+    assert entry2 is not None and lid2 is not None
+    p1.release_lease(lid2)
+    assert load_pool("openrouter").select() is None
+
+    # Persisted 1m header reset fences block across fresh admission states (e.g. separate process).
+    now[0] += 61.0
+    rl = RateLimitState(
+        requests_min=RateLimitBucket(limit=10, remaining=0, reset_seconds=20.0, captured_at=now[0]),
+        captured_at=now[0],
+        provider="openrouter",
+    )
+    p1.record_usage(k1.id, rate_limit_state=rl)
+    reset_shared_pool_admission()
+    p_other_proc = load_pool("openrouter")
+    assert p_other_proc.select() is None
+    assert p_other_proc.next_available_at() == pytest.approx(now[0] + 20.0)
+
+
+def test_token_rotation_preserves_daily_spend_accounting(tmp_path, monkeypatch):
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    monkeypatch.delenv("OPENROUTER_API_KEYS", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-old-spend-key")
+    (tmp_path / "hermes").mkdir(parents=True, exist_ok=True)
+
+    p1 = load_pool("openrouter")
+    p1.record_usage(p1.entries()[0].id, output_tokens=100, cost_usd=2.50, duration_s=1.0, ttft_ms=500.0, persist=True)
+    # Rotate token via env change -> health metrics (TTFT/TPS) reset, daily spend MUST survive.
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-new-spend-key")
+    p2 = load_pool("openrouter")
+    snap = p2.health_snapshots()[0]
+    assert snap.ewma_ttft_ms is None
+    assert snap.ewma_tps is None
+    assert snap.daily_spend_usd == pytest.approx(2.50)
+
+
+def test_next_available_at_uses_max_deadline_per_entry_and_min_across_entries(monkeypatch):
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    pool = CredentialPool(
+        "openrouter",
+        [
+            _entry("both", "rpm-and-budget", priority=0, extra={"rpm_limit": 1, "daily_budget_usd": 1.0}),
+            _entry("rpm_only", "only-rpm", priority=1, extra={"rpm_limit": 1}),
+        ],
+    )
+    pool.record_usage("both", tokens=100, output_tokens=50, cost_usd=1.25, duration_s=1.0, persist=False)
+    # On "both" alone: daily_budget (midnight) exceeds rpm (+60s), so max deadline is midnight.
+    snaps = {s.credential_id: s for s in pool.health_snapshots()}
+    assert snaps["both"].admission_blocked_reason == "daily_budget"
+
+    # When both entries are blocked ("both" until midnight, "rpm_only" until +60s), pool returns earliest ready (+60s).
+    pool.record_usage("rpm_only", tokens=100, output_tokens=50, duration_s=1.0, persist=False)
+    assert pool.next_available_at() == pytest.approx(now[0] + 60.0)
+
+    # Once rpm_only is replaced/removed or we check single-entry pool blocked by both RPM and budget -> midnight.
+    single = CredentialPool(
+        "openrouter",
+        [_entry("single", "single", extra={"rpm_limit": 1, "daily_budget_usd": 1.0})],
+    )
+    single.record_usage("single", tokens=100, output_tokens=50, cost_usd=1.25, duration_s=1.0, persist=False)
+    assert single.next_available_at() == pytest.approx(next_utc_midnight(now[0]))

@@ -6,6 +6,7 @@ import math
 import re
 import threading
 import time
+import uuid
 from collections import deque
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
@@ -20,16 +21,21 @@ ADMISSION_CONFIG_KEYS = frozenset({
     "daily_budget_usd",
     "limits_updated_at",
 })
-USAGE_TELEMETRY_KEYS = frozenset({
-    "daily_spend_usd",
-    "daily_spend_day",
+LATENCY_TELEMETRY_KEYS = frozenset({
     "ewma_ttft_ms",
     "ewma_tps",
 })
+SPEND_ACCOUNTING_KEYS = frozenset({
+    "daily_spend_usd",
+    "daily_spend_day",
+})
+USAGE_TELEMETRY_KEYS = LATENCY_TELEMETRY_KEYS | SPEND_ACCOUNTING_KEYS
 
 _QUOTA_GROUP_RE = re.compile(r"^[A-Za-z0-9._:@/-]{1,64}$")
 _SHARED_QUOTA_COOLDOWN_KINDS = frozenset({"throttle", "rate_limit", "quota", "billing", "overloaded"})
 _SHARED_QUOTA_REASON_TOKENS = ("rate_limit", "quota", "billing", "credit", "overloaded", "throttle")
+_SHARED_ADMISSION_LOCK = threading.Lock()
+_SHARED_ADMISSION: dict[tuple[str, str], PoolAdmissionState] = {}
 
 
 def normalize_quota_group(raw: Any) -> Optional[str]:
@@ -108,6 +114,69 @@ def entry_daily_spend_usd(entry: Any, *, now: Optional[float] = None) -> float:
     except (TypeError, ValueError):
         return 0.0
     return max(0.0, spend) if math.isfinite(spend) else 0.0
+
+
+def effective_group_limits(
+    entry: Any, all_entries: list[Any],
+) -> tuple[Optional[int], Optional[int], Optional[float]]:
+    """Return authoritative ``(rpm_limit, tpm_limit, daily_budget_usd)``, taking strictest cap in ``quota_group``."""
+    group = entry_quota_group(entry)
+    if not group:
+        return (
+            entry_limit_int(entry, "rpm_limit"),
+            entry_limit_int(entry, "tpm_limit"),
+            entry_daily_budget_usd(entry),
+        )
+    mates = [e for e in all_entries if entry_quota_group(e) == group] or [entry]
+    rpms = [v for e in mates if (v := entry_limit_int(e, "rpm_limit")) is not None]
+    tpms = [v for e in mates if (v := entry_limit_int(e, "tpm_limit")) is not None]
+    budgets = [v for e in mates if (v := entry_daily_budget_usd(e)) is not None]
+    return (
+        min(rpms) if rpms else None,
+        min(tpms) if tpms else None,
+        min(budgets) if budgets else None,
+    )
+
+
+def persisted_header_reset_until(
+    entry: Any, all_entries: list[Any], *, now: Optional[float] = None,
+) -> float:
+    """Return latest persisted ``rate_limit_reset_at`` across *entry* (or its ``quota_group`` siblings)."""
+    cur_now = time.time() if now is None else now
+    group = entry_quota_group(entry)
+    scope = [e for e in all_entries if entry_quota_group(e) == group] if group else [entry]
+    best = 0.0
+    for item in scope:
+        raw = _entry_extra(item).get("rate_limit_reset_at")
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            ts = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(ts) and ts > cur_now and ts > best:
+            best = ts
+    return best
+
+
+def reconcile_daily_spend_extra(
+    merged: dict[str, Any], row: dict[str, Any], *, now: Optional[float] = None,
+) -> None:
+    """Reconcile UTC daily spend monotonically without letting rotation or stale snapshots zero spend."""
+    today = utc_day_str(now)
+    local_day = str(merged.get("daily_spend_day") or "")
+    disk_day = str(row.get("daily_spend_day") or "")
+    try:
+        local_val = max(0.0, float(merged.get("daily_spend_usd") or 0.0)) if local_day == today else 0.0
+    except (TypeError, ValueError):
+        local_val = 0.0
+    try:
+        disk_val = max(0.0, float(row.get("daily_spend_usd") or 0.0)) if disk_day == today else 0.0
+    except (TypeError, ValueError):
+        disk_val = 0.0
+    if local_day == today or disk_day == today:
+        merged["daily_spend_day"] = today
+        merged["daily_spend_usd"] = round(max(local_val, disk_val), 6)
 
 
 def _is_shared_quota_cooldown(entry: Any) -> bool:
@@ -213,14 +282,19 @@ def updated_extra_on_usage(
 
 
 class PoolAdmissionState:
-    """Thread-safe in-memory 60s RPM/TPM sliding windows and provider header exhaustion fences."""
+    """Process-shared 60s RPM/TPM sliding-window reservations and provider header exhaustion fences.
+
+    60s RPM/TPM request/token reservations are shared across all pool instances in this process for the same
+    ``(hermes_home, provider)`` scope; UTC daily spend and provider header reset fences persist across processes
+    in ``auth.json``.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._events: dict[str, deque[tuple[float, int]]] = {}
+        self._events: dict[str, deque[list[Any]]] = {}
         self._header_reset_until: dict[str, float] = {}
 
-    def _pruned_events(self, key: str, cur_now: float) -> deque[tuple[float, int]]:
+    def _pruned_events(self, key: str, cur_now: float) -> deque[list[Any]]:
         q = self._events.get(key)
         if q is None:
             return deque()
@@ -231,6 +305,81 @@ class PoolAdmissionState:
             self._events.pop(key, None)
         return q
 
+    def reserve(
+        self,
+        cred_id: str,
+        *,
+        estimated_tokens: int = 0,
+        quota_group: Optional[str] = None,
+        now: Optional[float] = None,
+    ) -> str:
+        """Reserve pre-dispatch RPM/TPM capacity and return a correlation ``reservation_id``."""
+        cur_now = time.time() if now is None else now
+        tok = max(0, int(estimated_tokens or 0))
+        res_id = uuid.uuid4().hex[:12]
+        keys = (cred_id, f"group:{quota_group}") if quota_group else (cred_id,)
+        with self._lock:
+            for key in keys:
+                q = self._events.setdefault(key, deque())
+                q.append([cur_now, tok, res_id])
+                self._pruned_events(key, cur_now)
+        return res_id
+
+    def _apply_rate_limit_headers(
+        self, keys: tuple[str, ...], rate_limit_state: Any, cur_now: float,
+    ) -> Optional[float]:
+        new_reset_until: Optional[float] = None
+        for attr in ("requests_min", "tokens_min"):
+            bucket = getattr(rate_limit_state, attr, None)
+            if bucket is None:
+                continue
+            limit = int(getattr(bucket, "limit", 0) or 0)
+            remaining = int(getattr(bucket, "remaining", 0) or 0)
+            if limit <= 0 or remaining > 0:
+                continue
+            rem_s = getattr(bucket, "remaining_seconds_now", None)
+            if rem_s is None:
+                rem_s = getattr(bucket, "reset_seconds", 0.0)
+            try:
+                wait_s = float(rem_s or 0.0)
+            except (TypeError, ValueError):
+                wait_s = 0.0
+            if wait_s > 0.0:
+                until = cur_now + wait_s
+                if new_reset_until is None or until > new_reset_until:
+                    new_reset_until = until
+                for key in keys:
+                    if until > self._header_reset_until.get(key, 0.0):
+                        self._header_reset_until[key] = until
+        return new_reset_until
+
+    def reconcile(
+        self,
+        cred_id: str,
+        *,
+        reservation_id: Optional[str] = None,
+        actual_tokens: int = 0,
+        quota_group: Optional[str] = None,
+        rate_limit_state: Any = None,
+        now: Optional[float] = None,
+    ) -> Optional[float]:
+        """Reconcile an existing reservation with actual usage (or record standalone) + return header reset."""
+        cur_now = time.time() if now is None else now
+        tok = max(0, int(actual_tokens or 0))
+        keys = (cred_id, f"group:{quota_group}") if quota_group else (cred_id,)
+        with self._lock:
+            for key in keys:
+                q = self._pruned_events(key, cur_now)
+                match = next((it for it in reversed(q) if reservation_id and it[2] == reservation_id), None)
+                if match is not None:
+                    match[1] = tok
+                else:
+                    q = self._events.setdefault(key, deque())
+                    q.append([cur_now, tok, reservation_id or ""])
+            if rate_limit_state is None:
+                return None
+            return self._apply_rate_limit_headers(keys, rate_limit_state, cur_now)
+
     def record(
         self,
         cred_id: str,
@@ -239,38 +388,15 @@ class PoolAdmissionState:
         quota_group: Optional[str] = None,
         rate_limit_state: Any = None,
         now: Optional[float] = None,
-    ) -> None:
+    ) -> Optional[float]:
         """Record one completed request and any exhausted 1m provider rate-limit header buckets."""
-        cur_now = time.time() if now is None else now
-        tok = max(0, int(tokens or 0))
-        keys = (cred_id, f"group:{quota_group}") if quota_group else (cred_id,)
-        with self._lock:
-            for key in keys:
-                q = self._events.setdefault(key, deque())
-                q.append((cur_now, tok))
-                self._pruned_events(key, cur_now)
-            if rate_limit_state is None:
-                return
-            for attr in ("requests_min", "tokens_min"):
-                bucket = getattr(rate_limit_state, attr, None)
-                if bucket is None:
-                    continue
-                limit = int(getattr(bucket, "limit", 0) or 0)
-                remaining = int(getattr(bucket, "remaining", 0) or 0)
-                if limit <= 0 or remaining > 0:
-                    continue
-                rem_s = getattr(bucket, "remaining_seconds_now", None)
-                if rem_s is None:
-                    rem_s = getattr(bucket, "reset_seconds", 0.0)
-                try:
-                    wait_s = float(rem_s or 0.0)
-                except (TypeError, ValueError):
-                    wait_s = 0.0
-                if wait_s > 0.0:
-                    until = cur_now + wait_s
-                    for key in keys:
-                        if until > self._header_reset_until.get(key, 0.0):
-                            self._header_reset_until[key] = until
+        return self.reconcile(
+            cred_id,
+            actual_tokens=tokens,
+            quota_group=quota_group,
+            rate_limit_state=rate_limit_state,
+            now=now,
+        )
 
     def clear(self, cred_id: Optional[str] = None, *, quota_group: Optional[str] = None) -> None:
         """Clear admission windows and header fences for *cred_id* (or all entries when None)."""
@@ -287,7 +413,7 @@ class PoolAdmissionState:
         q = self._pruned_events(key, cur_now)
         if not q:
             return 0, 0, None
-        return len(q), sum(t for _, t in q), q[0][0]
+        return len(q), sum(item[1] for item in q), q[0][0]
 
     def blocked_reason_and_until(
         self,
@@ -297,39 +423,41 @@ class PoolAdmissionState:
         all_entries: list[Any],
         now: Optional[float] = None,
     ) -> tuple[Optional[str], Optional[float]]:
-        """Return ``(reason, retry_at_epoch)`` if *entry* is admission-blocked right now."""
+        """Return ``(reason, retry_at_epoch)`` for the longest active admission block on *entry*."""
         cur_now = time.time() if now is None else now
         group = entry_quota_group(entry)
+        blocks: list[tuple[str, float]] = []
+
         if group and (gcd := group_cooldowns.get(group)) is not None and gcd > cur_now:
-            return "quota_group_cooldown", gcd
+            blocks.append(("quota_group_cooldown", gcd))
 
         scope_keys = (entry.id, f"group:{group}") if group else (entry.id,)
         with self._lock:
             hdr_until = max((self._header_reset_until.get(k, 0.0) for k in scope_keys), default=0.0)
-            if hdr_until > cur_now:
-                return "rate_limit_header", hdr_until
-
             win_key = f"group:{group}" if group else entry.id
             req_count, tok_sum, oldest_ts = self._window_stats(win_key, cur_now)
 
-        rpm_limit = entry_limit_int(entry, "rpm_limit")
+        persisted_hdr = persisted_header_reset_until(entry, all_entries, now=cur_now)
+        max_hdr = max(hdr_until, persisted_hdr)
+        if max_hdr > cur_now:
+            blocks.append(("rate_limit_header", max_hdr))
+
+        rpm_limit, tpm_limit, budget = effective_group_limits(entry, all_entries)
         if rpm_limit is not None and req_count >= rpm_limit and oldest_ts is not None:
-            return "rpm_limit", oldest_ts + ADMISSION_WINDOW_SECONDS
-
-        tpm_limit = entry_limit_int(entry, "tpm_limit")
+            blocks.append(("rpm_limit", oldest_ts + ADMISSION_WINDOW_SECONDS))
         if tpm_limit is not None and tok_sum >= tpm_limit and oldest_ts is not None:
-            return "tpm_limit", oldest_ts + ADMISSION_WINDOW_SECONDS
-
-        budget = entry_daily_budget_usd(entry)
+            blocks.append(("tpm_limit", oldest_ts + ADMISSION_WINDOW_SECONDS))
         if budget is not None:
             if group:
                 spend = sum(entry_daily_spend_usd(e, now=cur_now) for e in all_entries if entry_quota_group(e) == group)
             else:
                 spend = entry_daily_spend_usd(entry, now=cur_now)
             if spend >= budget:
-                return "daily_budget", next_utc_midnight(cur_now)
+                blocks.append(("daily_budget", next_utc_midnight(cur_now)))
 
-        return None, None
+        if not blocks:
+            return None, None
+        return max(blocks, key=lambda item: item[1])
 
     def filter_admitted(
         self,
@@ -372,6 +500,23 @@ class PoolAdmissionState:
             if until is not None and until > cur_now:
                 deadlines.append(until)
         return deadlines
+
+
+def shared_pool_admission(home_key: str, provider: str) -> PoolAdmissionState:
+    """Return process-shared :class:`PoolAdmissionState` scoped by ``(hermes_home, provider)``."""
+    key = (home_key, provider)
+    with _SHARED_ADMISSION_LOCK:
+        inst = _SHARED_ADMISSION.get(key)
+        if inst is None:
+            inst = PoolAdmissionState()
+            _SHARED_ADMISSION[key] = inst
+        return inst
+
+
+def reset_shared_pool_admission() -> None:
+    """Clear shared admission states (for isolated tests)."""
+    with _SHARED_ADMISSION_LOCK:
+        _SHARED_ADMISSION.clear()
 
 
 def get_pool_admission(pool: Any) -> PoolAdmissionState:

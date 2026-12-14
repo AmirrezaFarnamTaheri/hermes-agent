@@ -15,15 +15,16 @@ from typing import Any, Callable, Iterator, Optional, TYPE_CHECKING
 from agent.credential_persistence import fingerprint_secret_value
 from agent.credential_pool_admission import (
     ADMISSION_CONFIG_KEYS,
+    LATENCY_TELEMETRY_KEYS,
     PoolAdmissionState,
-    USAGE_TELEMETRY_KEYS,
-    entry_daily_budget_usd,
+    effective_group_limits,
     entry_daily_spend_usd,
-    entry_limit_int,
     entry_quota_group,
     get_pool_admission,
     group_active_leases,
     quota_group_cooldown_until,
+    reconcile_daily_spend_extra,
+    shared_pool_admission,
     updated_extra_on_usage,
 )
 from hermes_constants import get_hermes_home
@@ -74,9 +75,15 @@ _CIRCUIT_TRANSIENT_KEYS = (
     "circuit_open_until",
     "circuit_trips",
     "failure_reason",
+    "rate_limit_reset_at",
 )
 
-HEALTH_TELEMETRY_KEYS = (HEALTH_EXTRA_KEYS - {"weight", "weight_updated_at"}) | {"failure_reason"} | USAGE_TELEMETRY_KEYS
+# F6: Latency/error metrics stay tied to credential generation; daily_spend_* persists across rotation.
+HEALTH_TELEMETRY_KEYS = (
+    (HEALTH_EXTRA_KEYS - {"weight", "weight_updated_at"})
+    | {"failure_reason", "rate_limit_reset_at"}
+    | LATENCY_TELEMETRY_KEYS
+)
 
 _RECONCILE_HEALTH_KEYS = (
     "circuit_state",
@@ -90,8 +97,7 @@ _RECONCILE_HEALTH_KEYS = (
     "ewma_success_rate",
     "ewma_ttft_ms",
     "ewma_tps",
-    "daily_spend_usd",
-    "daily_spend_day",
+    "rate_limit_reset_at",
     "last_success_at",
     "health_updated_at",
 )
@@ -381,8 +387,9 @@ def reconcile_health_extra(entry_extra: dict[str, Any], row: dict[str, Any]) -> 
         for key in _RECONCILE_HEALTH_KEYS:
             if key in row:
                 merged[key] = row[key]
-            elif key in ("circuit_opened_at", "circuit_open_until"):
+            elif key in ("circuit_opened_at", "circuit_open_until", "rate_limit_reset_at"):
                 merged.pop(key, None)
+    reconcile_daily_spend_extra(merged, row)
     return merged
 
 
@@ -457,12 +464,13 @@ def _configured_circuit_fail_open(provider: str) -> bool:
 
 
 def init_pool_health_state(pool: Any, provider: str) -> None:
-    """Initialize load-balancing, admission, circuit fail-open, and probe reservation fields."""
-    pool._swrr = shared_swrr(str(get_hermes_home()), provider)
+    """Initialize load-balancing, shared admission, circuit fail-open, and probe reservation fields."""
+    home_key = str(get_hermes_home())
+    pool._swrr = shared_swrr(home_key, provider)
     pool._half_open_probes = {}
     pool._last_health_persist_at = 0.0
     pool._allow_circuit_fail_open = _configured_circuit_fail_open(provider)
-    pool._admission = PoolAdmissionState()
+    pool._admission = shared_pool_admission(home_key, provider)
 
 
 def split_multi_api_keys(raw: Optional[str]) -> list[str]:
@@ -674,18 +682,52 @@ def select_weighted_or_health(
     return None
 
 
-def pool_next_available_at(pool: Any, scoped_entries: list[Any], *, now: Optional[float] = None) -> list[float]:
-    """Return future circuit and admission recovery deadlines for *scoped_entries*."""
-    deadlines = circuit_next_available_at(scoped_entries, now=now)
-    deadlines.extend(
-        get_pool_admission(pool).admission_next_available_at(
-            scoped_entries,
-            all_entries=list(pool._entries),
-            sole_credential=pool._is_sole_credential(),
-            now=now,
-        )
+def reserve_pool_admission(pool: Any, entry: Any, *, estimated_tokens: int = 0) -> str:
+    """Atomically reserve pre-dispatch admission capacity and remember it for this thread."""
+    res_id = get_pool_admission(pool).reserve(
+        entry.id,
+        estimated_tokens=estimated_tokens,
+        quota_group=entry_quota_group(entry),
     )
-    return deadlines
+    pool.__dict__.setdefault("_last_reservations", {})[threading.get_ident()] = (entry.id, res_id)
+    return res_id
+
+
+def pool_next_available_at(
+    pool: Any, scoped_entries: list[Any], *, model: Optional[str] = None, now: Optional[float] = None,
+) -> Optional[float]:
+    """Return earliest recovery timestamp across *scoped_entries* using max active block per entry."""
+    from agent.credential_pool import STATUS_DEAD, STATUS_EXHAUSTED, _exhausted_until
+    from agent.credential_pool_model_cooldowns import model_cooldown_until
+
+    cur_now = time.time() if now is None else now
+    all_entries = list(pool._entries)
+    sole = pool._is_sole_credential()
+    admission = get_pool_admission(pool)
+    group_cooldowns = quota_group_cooldown_until(all_entries, sole_credential=sole, now=cur_now)
+    per_entry_ready: list[float] = []
+    for entry in scoped_entries:
+        if entry.last_status == STATUS_DEAD:
+            continue
+        deadlines: list[float] = []
+        if entry.last_status == STATUS_EXHAUSTED:
+            until = _exhausted_until(entry, sole_credential=sole)
+            if until is not None and until > cur_now:
+                deadlines.append(until)
+        if (mc := model_cooldown_until(entry, model)) is not None and mc > cur_now:
+            deadlines.append(mc)
+        if effective_circuit_state(entry, now=cur_now) == CIRCUIT_OPEN:
+            co = _as_float(entry.extra, "circuit_open_until") if isinstance(entry.extra, dict) else None
+            if co is not None and co > cur_now:
+                deadlines.append(co)
+        _reason, adm_until = admission.blocked_reason_and_until(
+            entry, group_cooldowns=group_cooldowns, all_entries=all_entries, now=cur_now,
+        )
+        if adm_until is not None and adm_until > cur_now:
+            deadlines.append(adm_until)
+        if deadlines:
+            per_entry_ready.append(max(deadlines))
+    return min(per_entry_ready) if per_entry_ready else None
 
 
 def build_health_snapshots(
@@ -719,6 +761,7 @@ def build_health_snapshots(
             )[0]
             if admission is not None else None
         )
+        rpm_lim, tpm_lim, bud_usd = effective_group_limits(entry, entries)
         snapshots.append(
             CredentialHealthSnapshot(
                 credential_id=entry.id,
@@ -740,9 +783,9 @@ def build_health_snapshots(
                 cooldown_remaining_s=cooldown_left,
                 is_available=entry.id in available_ids,
                 quota_group=entry_quota_group(entry),
-                rpm_limit=entry_limit_int(entry, "rpm_limit"),
-                tpm_limit=entry_limit_int(entry, "tpm_limit"),
-                daily_budget_usd=entry_daily_budget_usd(entry),
+                rpm_limit=rpm_lim,
+                tpm_limit=tpm_lim,
+                daily_budget_usd=bud_usd,
                 daily_spend_usd=round(entry_daily_spend_usd(entry, now=cur_now), 6),
                 ewma_tps=_as_float(extra, "ewma_tps"),
                 ewma_ttft_ms=_as_float(extra, "ewma_ttft_ms"),
@@ -870,6 +913,18 @@ class CredentialPoolHealthMixin:
             if lease_id is not None:
                 self.release_lease(lease_id)
 
+    def consume_last_reservation(self: CredentialPool, credential_id: Optional[str] = None) -> Optional[str]:
+        """Pop the current thread's latest pre-dispatch admission reservation id if it matches."""
+        with self._lock:
+            table = getattr(self, "_last_reservations", None)
+            if not isinstance(table, dict):
+                return None
+            rec = table.get(threading.get_ident())
+            if rec is None or (credential_id is not None and rec[0] != credential_id):
+                return None
+            table.pop(threading.get_ident(), None)
+            return rec[1]
+
     def record_usage(
         self: CredentialPool,
         credential_id: Optional[str] = None,
@@ -880,36 +935,47 @@ class CredentialPoolHealthMixin:
         duration_s: Optional[float] = None,
         ttft_ms: Optional[float] = None,
         rate_limit_state: Any = None,
+        reservation_id: Optional[str] = None,
         persist: Optional[bool] = None,
     ) -> Any:
-        """Record admission window tokens/headers and persist UTC daily spend, TTFT, and TPS EWMA."""
+        """Reconcile admission usage/header resets and persist UTC daily spend, TTFT, and TPS EWMA."""
         with self._lock:
             target_id = credential_id or self._current_id
             entry = self._find(lambda e: e.id == target_id) if target_id else None
             if entry is None:
                 return None
             cur_now = time.time()
-            get_pool_admission(self).record(
+            group = entry_quota_group(entry)
+            hdr_reset = get_pool_admission(self).reconcile(
                 entry.id,
-                tokens=tokens,
-                quota_group=entry_quota_group(entry),
+                reservation_id=reservation_id,
+                actual_tokens=tokens,
+                quota_group=group,
                 rate_limit_state=rate_limit_state,
                 now=cur_now,
             )
-            if cost_usd <= 0.0 and output_tokens <= 0 and ttft_ms is None:
+            has_usage_metrics = cost_usd > 0.0 or output_tokens > 0 or ttft_ms is not None
+            if not has_usage_metrics and hdr_reset is None:
                 return entry
             prev_spend = entry_daily_spend_usd(entry, now=cur_now)
-            budget = entry_daily_budget_usd(entry)
-            updated_extra = updated_extra_on_usage(
-                entry.extra,
-                cost_usd=cost_usd,
-                output_tokens=output_tokens,
-                duration_s=duration_s,
-                ttft_ms=ttft_ms,
-                now=cur_now,
+            eff_budget = effective_group_limits(entry, list(self._entries))[2]
+            updated_extra = (
+                updated_extra_on_usage(
+                    entry.extra,
+                    cost_usd=cost_usd,
+                    output_tokens=output_tokens,
+                    duration_s=duration_s,
+                    ttft_ms=ttft_ms,
+                    now=cur_now,
+                )
+                if has_usage_metrics else dict(entry.extra)
             )
+            hdr_persisted = False
+            if hdr_reset is not None and hdr_reset > (_as_float(updated_extra, "rate_limit_reset_at") or 0.0):
+                updated_extra["rate_limit_reset_at"] = round(hdr_reset, 3)
+                updated_extra["health_updated_at"] = cur_now
+                hdr_persisted = True
             if persist is None:
-                group = entry_quota_group(entry)
                 other_spend = (
                     sum(
                         entry_daily_spend_usd(e, now=cur_now)
@@ -919,9 +985,13 @@ class CredentialPoolHealthMixin:
                     if group else 0.0
                 )
                 new_spend = float(updated_extra.get("daily_spend_usd") or 0.0)
-                budget_crossed = budget is not None and (prev_spend + other_spend) < budget <= (new_spend + other_spend)
+                budget_crossed = eff_budget is not None and (prev_spend + other_spend) < eff_budget <= (new_spend + other_spend)
                 last_persist = getattr(self, "_last_health_persist_at", 0.0)
-                should_persist = budget_crossed or (time.monotonic() - last_persist) >= HEALTH_PERSIST_INTERVAL_SECONDS
+                should_persist = (
+                    hdr_persisted
+                    or budget_crossed
+                    or (time.monotonic() - last_persist) >= HEALTH_PERSIST_INTERVAL_SECONDS
+                )
             else:
                 should_persist = bool(persist)
             adopted = self._adopt(entry, persist=should_persist, extra=updated_extra)
