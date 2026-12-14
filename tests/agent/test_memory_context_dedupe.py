@@ -47,3 +47,11 @@ def test_a_bullet_with_continuation_lines_is_never_touched():
 
     assert _body(build_memory_context_block(raw)) == raw
     assert _body(build_memory_context_block(nested)) == nested
+
+
+def test_blank_line_before_provenance_keeps_both_claims():
+    raw = "- use staging\n- use staging\n\n  recorded for project B"
+    block = build_memory_context_block(raw)
+    assert _body(block) == raw
+    from session_rules.turns import sanitize_context
+    assert sanitize_context(block) == ""

@@ -25,6 +25,7 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from agent.memory_provider import spawn_context_thread
 from hermes_cli._subprocess_compat import noninteractive_git_env
 from hermes_time import safe_strftime
 from session_rules.automation import DEFAULT_MAX_TURNS
@@ -536,7 +537,7 @@ def _capture_gate(gate: GoalGate, cwd: Optional[str], env) -> tuple[bool, int, s
     timed_out = False
     try:
         for index, pipe in enumerate((proc.stdout, proc.stderr)):
-            reader = threading.Thread(target=drain, args=(pipe, index), daemon=True)
+            reader = spawn_context_thread(drain, args=(pipe, index), name=f"goal-gate-{index}")
             reader.start()
             readers.append(reader)
         for reader in readers:

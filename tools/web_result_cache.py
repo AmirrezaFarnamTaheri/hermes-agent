@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple
 from urllib.parse import urlparse
 from hermes_constants import hermes_home_key
+from tools.skill_usage import skill_file_lock
 from utils import atomic_json_write
 
 logger = logging.getLogger(__name__)
@@ -332,7 +333,6 @@ def extract_cache_record_final_url(
     SSRF gates against the page it actually serves (a blocklist added after caching must still bite).
     Compare-and-set on *content*: when another fetch of the same key wrote its body in between (or this
     write was skipped), the entry is left alone rather than pairing that body with this final URL."""
-    from tools.skill_usage import skill_file_lock
 
     if (root := _cache_dir()) is None:
         return
@@ -359,7 +359,6 @@ def extract_cache_put(
         if len(content) > MAX_STORED_TEXT_CHARS or file_path is None:
             return False
         from utils.spill_safety import write_text_exclusive
-        from tools.skill_usage import skill_file_lock
 
         if len(content.encode("utf-8")) > _EXTRACT_MAX_BYTES:
             return False

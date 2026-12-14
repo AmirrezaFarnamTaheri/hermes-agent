@@ -26,3 +26,22 @@ Scope limits: single-process warm path; the system-prompt skill index
 (`agent/prompt_builder.py`) and the legacy flat-`<name>.md` `rglob` walk inside
 `_collect_skill_candidates` are unchanged (the rglob is now the largest remaining cost on
 the stress tree).
+
+## Compare recorded task outcomes
+
+Run `python -m evals.evo_skills.paired oracle.jsonl baseline.jsonl candidate.jsonl`
+on sanitized, held-out fixtures. Freeze the inputs and expected results independently
+of the model. Record one row per case per arm including all retries. Use fixture
+digests for identity, normalized artifact hashes for observations and ordered
+effect IDs from a simulated tool recorder. Never replay live writes.
+
+An example oracle row and the corresponding run row follow.
+
+```jsonl
+{"case":"resume","fixture":"v1","expected":"saved","effects":["commit-A"]}
+{"case":"resume","fixture":"v1","observed":"saved","effects":["commit-A"],"claimed_done":true,"cost_micros":20,"elapsed_ms":50}
+```
+
+Exit 2 indicates invalid input. Exit 1 flags regressions, mismatched effects,
+false completion or zero verified cases. Exit 0 still requires review of remaining
+failures, cost and latency before promotion. The command never changes active skills.

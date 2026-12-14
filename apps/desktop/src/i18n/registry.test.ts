@@ -202,3 +202,11 @@ describe('translateNow', () => {
     )
   })
 })
+
+it('shares the fallback for unknown locales and isolates subsequently registered translations', () => {
+  const english = resolveTranslations('en', 'redesign')
+  expect(resolveTranslations('unknown-id', 'redesign')).toBe(english)
+  registerAppLocale('pl', { endonym: 'Polski', translations: { common: { save: 'Zapisz' } } })
+  expect(resolveTranslations('pl', 'redesign').common.save).toBe('Zapisz')
+  expect(resolveTranslations('en', 'redesign').common.save).toBe(english.common.save)
+})
