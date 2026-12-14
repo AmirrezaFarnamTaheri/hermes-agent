@@ -44,9 +44,16 @@ def _redact_json(value: Any) -> Any:
     return redact_trajectory_value(value)
 
 
+# Keys whose string values can match JSON/header/YAML/affixed redaction rules only when paired with key name.
+_JSON_FIELD_RETRY_KEY_RE = re.compile(
+    r"key|token|secret|pass|pwd|auth|bearer|cookie|cred|private|signing|encrypt|master|hmac|symmetric|access|data",
+    re.IGNORECASE,
+)
+
+
 def _redact_field(key: Any, value: str) -> str:
     cleaned = _redact_text(value)
-    if cleaned != value:
+    if cleaned != value or not value or not _JSON_FIELD_RETRY_KEY_RE.search(str(key)):
         return cleaned
     try:
         return json.loads(redact_sensitive_text(json.dumps({key: value}, ensure_ascii=False), force=True))[key]
