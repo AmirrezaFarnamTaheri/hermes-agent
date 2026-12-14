@@ -347,3 +347,23 @@ def test_assigned_card_with_unresolvable_profile_is_auth_not_ambient(tmp_path, m
             "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance'", (tid,)).fetchone()[0])
     assert receipt["classification"] == "auth"
     assert "'ghost'" in receipt["detail"] and "cannot be resolved" in receipt["detail"]
+
+
+def test_reassignment_invalidates_pending_acceptance(tmp_path, monkeypatch):
+    from hermes_cli import kanban_pr_acceptance_store as acceptance
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    kb.init_db()
+    with connect() as conn:
+        tid = kb.create_task(conn, title="Publish", completion_contract="acme/repo", assignee="first")
+
+        def collect(contract, published_pr, *, assignee):
+            assert assignee == "first"
+            assert kb.assign_task(conn, tid, "second")
+            return {"ok": True}
+
+        monkeypatch.setattr(acceptance, "collect_acceptance", collect)
+        assert not kb.complete_task(conn, tid, result="checked", metadata={
+            "published_pr": "https://github.com/acme/repo/pull/7",
+        })
+        assert kb.get_task(conn, tid).status != "done"
