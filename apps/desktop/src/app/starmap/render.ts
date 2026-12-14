@@ -89,8 +89,19 @@ const SCRAMBLE_CHARS = 'ﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾜ�
 // Reference radius the sprite is rendered at — larger than the usual billboarded
 // screen-space orb, so sprites scale down in normal use and stay crisp.
 const SPRITE_R = 96
+const SPRITE_CACHE_MAX = 64
 
 const spriteCache = new Map<string, HTMLCanvasElement>()
+
+/** Release Chromium's offscreen RGBA backing stores when the star map unmounts. */
+export function clearSpriteCache(): void {
+  for (const canvas of spriteCache.values()) {
+    canvas.width = 0
+    canvas.height = 0
+  }
+
+  spriteCache.clear()
+}
 
 // Build (or fetch) the orb sprite for one appearance: an offset radial gradient
 // from a hot core → darkened body → translucent rim, clipped to the disk, so a
@@ -102,6 +113,9 @@ function sphereSprite(ink: Rgb, strength: number, bodyDarken: number): HTMLCanva
   const cached = spriteCache.get(key)
 
   if (cached) {
+    spriteCache.delete(key)
+    spriteCache.set(key, cached)
+
     return cached
   }
 
@@ -135,6 +149,23 @@ function sphereSprite(ink: Rgb, strength: number, bodyDarken: number): HTMLCanva
   g2.arc(c, c, R, 0, Math.PI * 2)
   g2.fill()
   spriteCache.set(key, cv)
+
+  while (spriteCache.size > SPRITE_CACHE_MAX) {
+    const oldest = spriteCache.keys().next().value
+
+    if (oldest === undefined) {
+      break
+    }
+
+    const evicted = spriteCache.get(oldest)
+
+    if (evicted) {
+      evicted.width = 0
+      evicted.height = 0
+    }
+
+    spriteCache.delete(oldest)
+  }
 
   return cv
 }

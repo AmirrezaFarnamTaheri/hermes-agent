@@ -5779,12 +5779,16 @@ async function watchDirectory(owner, rawDir) {
 // a password-provider gateway (which cannot satisfy the bearer/cookie checks
 // by design) from a real OAuth one. Any failure returns [] so callers keep the
 // strict guard — backends predating /api/auth/providers are unaffected.
+const GATEWAY_AUTH_PROVIDERS_CACHE_MAX = 64
 const gatewayAuthProvidersCache = new Map<string, any[]>()
 
 async function gatewayAuthProviders(baseUrl, headers = {}) {
   const cached = gatewayAuthProvidersCache.get(baseUrl)
 
   if (cached) {
+    gatewayAuthProvidersCache.delete(baseUrl)
+    gatewayAuthProvidersCache.set(baseUrl, cached)
+
     return cached
   }
 
@@ -5803,7 +5807,18 @@ async function gatewayAuthProviders(baseUrl, headers = {}) {
         .filter(p => p.name)
     }
 
+    gatewayAuthProvidersCache.delete(baseUrl)
     gatewayAuthProvidersCache.set(baseUrl, providers)
+
+    while (gatewayAuthProvidersCache.size > GATEWAY_AUTH_PROVIDERS_CACHE_MAX) {
+      const oldest = gatewayAuthProvidersCache.keys().next().value
+
+      if (oldest === undefined) {
+        break
+      }
+
+      gatewayAuthProvidersCache.delete(oldest)
+    }
   } catch {
     // Optional metadata — an unreadable list keeps the strict guard.
   }
@@ -6535,8 +6550,14 @@ function installZoomShortcuts(window) {
 const lastContextMenuPoint = new Map<number, { x: number; y: number }>()
 
 function installContextMenuBridge(window: BrowserWindow) {
+  const webContentsId = window.webContents.id
+
+  window.webContents.once('destroyed', () => {
+    lastContextMenuPoint.delete(webContentsId)
+  })
+
   window.webContents.on('context-menu', (_event, params) => {
-    lastContextMenuPoint.set(window.webContents.id, { x: params.x, y: params.y })
+    lastContextMenuPoint.set(webContentsId, { x: params.x, y: params.y })
 
     const suggestions = Array.isArray(params.dictionarySuggestions) ? params.dictionarySuggestions : []
 

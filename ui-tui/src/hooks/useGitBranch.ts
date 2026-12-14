@@ -5,10 +5,26 @@ import { useEffect, useState } from 'react'
 
 const TTL_MS = 15_000
 const TIMEOUT_MS = 500
+const GIT_BRANCH_CACHE_MAX = 64
 
 const pexec = promisify(execFile)
 const cache = new Map<string, { at: number; branch: null | string }>()
 const inflight = new Map<string, Promise<null | string>>()
+
+function rememberBranch(cwd: string, entry: { at: number; branch: null | string }): void {
+  cache.delete(cwd)
+  cache.set(cwd, entry)
+
+  while (cache.size > GIT_BRANCH_CACHE_MAX) {
+    const oldest = cache.keys().next().value
+
+    if (oldest === undefined) {
+      break
+    }
+
+    cache.delete(oldest)
+  }
+}
 
 const resolveBranch = async (cwd: string): Promise<null | string> => {
   try {
@@ -52,7 +68,7 @@ export function useGitBranch(cwd: string): null | string {
       }
 
       const b = await fetchBranch(cwd)
-      cache.set(cwd, { at: Date.now(), branch: b })
+      rememberBranch(cwd, { at: Date.now(), branch: b })
 
       if (!cancelled) {
         setBranch(b)
