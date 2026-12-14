@@ -111,6 +111,8 @@ def redact_authorization_headers(text: str, mask) -> str:
 # values would otherwise leak when a curl command is echoed into tool output.
 SECRET_HEADER_NAME_LIST = ("x-api-key", "x-goog-api-key", "api-key", "apikey", "x-api-token", "x-auth-token", "x-access-token")
 _SECRET_HEADER_NAMES = rf"(?:{'|'.join(SECRET_HEADER_NAME_LIST)})"
+_SECRET_HEADER_GATE_RE = re.compile("|".join(SECRET_HEADER_NAME_LIST), re.IGNORECASE)
+_COOKIE_GATE_RE = re.compile(r"cookie", re.IGNORECASE)
 _SECRET_HEADER_LINE_RE = re.compile(
     rf"(^[ \t]*(?:[<>][ \t]+)?{_SECRET_HEADER_NAMES}[ \t]*:[ \t]*)([^\r\n]+)",
     re.IGNORECASE | re.MULTILINE,
@@ -289,28 +291,30 @@ def _mask_unquoted_curl_header_value(m: re.Match) -> str:
 def redact_header_credentials(text: str) -> str:
     """Mask secret-header and cookie-header values in raw, curl and inline forms; the JSON
     forms run with the assignment passes in agent/redact.py."""
-    text = _SECRET_HEADER_LINE_RE.sub(
-        _redact_header_line_value,
-        text,
-    )
-    for pattern in (
-        _SECRET_HEADER_DOUBLE_QUOTED_RE,
-        _SECRET_HEADER_SINGLE_QUOTED_RE,
-    ):
-        text = pattern.sub(_mask_quoted_header_value, text)
-    text = _SECRET_HEADER_UNQUOTED_CURL_RE.sub(_mask_unquoted_curl_header_value, text)
-    text = _SECRET_HEADER_INLINE_RE.sub(_redact_inline_secret_header, text)
+    if _SECRET_HEADER_GATE_RE.search(text):
+        text = _SECRET_HEADER_LINE_RE.sub(
+            _redact_header_line_value,
+            text,
+        )
+        for pattern in (
+            _SECRET_HEADER_DOUBLE_QUOTED_RE,
+            _SECRET_HEADER_SINGLE_QUOTED_RE,
+        ):
+            text = pattern.sub(_mask_quoted_header_value, text)
+        text = _SECRET_HEADER_UNQUOTED_CURL_RE.sub(_mask_unquoted_curl_header_value, text)
+        text = _SECRET_HEADER_INLINE_RE.sub(_redact_inline_secret_header, text)
 
     # Cookie: / Set-Cookie: header values (session/auth/CSRF tokens), whole payload masked.
     # Not gated on ``code_file``: terminal output from ``curl -i`` is scrubbed with
     # code_file=True, and a raw ``Cookie: name=value`` line is a credential wherever it
     # appears, like the secret headers above. The JSON-fixture exemption lives in the
     # assignment passes. IGNORECASE is the filter, so ``CoOkie:`` cannot slip past.
-    text = _COOKIE_HEADER_LINE_RE.sub(_redact_header_line_value, text)
-    for pattern in (_COOKIE_HEADER_DOUBLE_QUOTED_RE, _COOKIE_HEADER_SINGLE_QUOTED_RE):
-        text = pattern.sub(lambda m: m.group(1) + m.group(2) + "***" + m.group(4), text)
-    text = _COOKIE_HEADER_UNQUOTED_CURL_RE.sub(lambda m: m.group(1) + "***", text)
-    text = _COOKIE_HEADER_INLINE_RE.sub(lambda m: m.group(1) + "***", text)
+    if _COOKIE_GATE_RE.search(text):
+        text = _COOKIE_HEADER_LINE_RE.sub(_redact_header_line_value, text)
+        for pattern in (_COOKIE_HEADER_DOUBLE_QUOTED_RE, _COOKIE_HEADER_SINGLE_QUOTED_RE):
+            text = pattern.sub(lambda m: m.group(1) + m.group(2) + "***" + m.group(4), text)
+        text = _COOKIE_HEADER_UNQUOTED_CURL_RE.sub(lambda m: m.group(1) + "***", text)
+        text = _COOKIE_HEADER_INLINE_RE.sub(lambda m: m.group(1) + "***", text)
     return text
 
 
@@ -368,4 +372,6 @@ def _redact_cookie_assignment(m: "re.Match[str]", mask) -> str:
 def redact_cookie_assignments(text: str, mask) -> str:
     """``cookie=`` / ``*_COOKIE=`` assignment values (an ``=`` gated assignment pass in
     agent/redact.py)."""
+    if not _COOKIE_GATE_RE.search(text):
+        return text
     return _COOKIE_ASSIGN_RE.sub(lambda m: _redact_cookie_assignment(m, mask), text)
