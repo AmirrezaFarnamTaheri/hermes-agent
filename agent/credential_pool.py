@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from agent.credential_pool_admin import CredentialPoolAdminMixin
 from agent.credential_pool_health import (
-    CredentialPoolHealthMixin, HEALTH_EXTRA_KEYS, circuit_next_available_at, cleared_health_telemetry_extra,
-    filter_circuit_open, init_pool_health_state, seed_single_and_plural_env, updated_extra_on_failure,
+    CredentialPoolHealthMixin, HEALTH_EXTRA_KEYS,
+    circuit_next_available_at,
+    cleared_health_telemetry_extra, filter_circuit_open,
+    init_pool_health_state, pool_next_available_at, seed_single_and_plural_env, updated_extra_on_failure,
 )
 from agent.credential_pool_model_cooldowns import CredentialPoolModelCooldownMixin, model_cooldown_until
 from agent.credential_pool_errors import (
@@ -1015,27 +1017,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             available, _pending = self._available_entries(model=model)
             if self._eligible(available, endpoint_url):
                 return None
-            # Mirror _available_entries: a sole credential's transient throttle cools down in seconds, and the fallback
-            # restore gate must not wait an hour for a 60s cooldown.
-            sole_credential = self._is_sole_credential()
-            candidates = [
-                until
-                for until in (
-                    _exhausted_until(entry, sole_credential=sole_credential)
-                    for entry in _serving(self._entries, endpoint_url)
-                    if entry.last_status == STATUS_EXHAUSTED
-                )
-                if until is not None
-            ]
-            candidates.extend(
-                until
-                for entry in _serving(self._entries, endpoint_url)
-                if entry.last_status != STATUS_DEAD
-                for until in (model_cooldown_until(entry, model),)
-                if until is not None
-            )
-            candidates.extend(circuit_next_available_at(_serving(self._entries, endpoint_url)))
-            return min(candidates) if candidates else None
+            return pool_next_available_at(self, _serving(self._entries, endpoint_url), model=model)
 
     def entries(self) -> list[PooledCredential]:
         with self._lock:
@@ -2168,7 +2150,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
     def _acquire_lease_under_lock(
         self, credential_id: Optional[str],
     ) -> tuple[Optional[str], list[PooledCredential]]:
-        from agent.credential_pool_health import reserve_probe_if_half_open
+        from agent.credential_pool_health import reserve_pool_admission, reserve_probe_if_half_open
         with self._lock:
             available, pending_refresh = self._available_entries(clear_expired=True, refresh=True)
             available = self._eligible(available)
@@ -2186,6 +2168,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             self._active_leases[chosen.id] = self._active_leases.get(chosen.id, 0) + 1
             self._current_id = chosen.id
             reserve_probe_if_half_open(self.__dict__.setdefault("_half_open_probes", {}), chosen)
+            reserve_pool_admission(self, chosen)
             return chosen.id, pending
 
     def release_lease(self, credential_id: str) -> None:

@@ -25,6 +25,8 @@ def build_auth_parser(subparsers, *, cmd_auth: Callable) -> None:
         "--api-keys", help="Comma-, semicolon-, or newline-separated API keys to add in batch")
     auth_add.add_argument(
         "--weight", type=int, help="Load-balancing weight for weighted/health-aware strategies (1-100, default 1)")
+    auth_add.add_argument(
+        "--quota-group", help="Shared org/account quota group name (siblings share cooldowns, leases, limits)")
     auth_add.add_argument("--portal-url", help="Nous portal base URL")
     auth_add.add_argument("--inference-url", help="Nous inference base URL")
     auth_add.add_argument("--client-id", help="OAuth client id")
@@ -100,4 +102,14 @@ def build_auth_parser(subparsers, *, cmd_auth: Callable) -> None:
         "probe", help="Check local readiness of pooled credentials (no upstream API calls)")
     auth_probe.add_argument("provider", help="Provider id")
     auth_probe.add_argument("target", nargs="?", help="Optional credential index, entry id, or exact label")
+    auth_limits = auth_subparsers.add_parser(
+        "limits", help="Configure quota group and RPM/TPM/daily budget admission limits")
+    auth_limits.add_argument("provider", help="Provider id")
+    auth_limits.add_argument("target", help="Credential index, entry id, or exact label")
+    auth_limits.add_argument("--quota-group", help="Shared org/account quota group name (blank clears)")
+    auth_limits.add_argument("--rpm", type=int, help="Max requests per minute (<=0 clears)")
+    auth_limits.add_argument("--tpm", type=int, help="Max tokens per minute (<=0 clears)")
+    auth_limits.add_argument(
+        "--daily-budget", type=float, dest="daily_budget", help="Daily UTC USD spend budget (<=0 clears)")
+    auth_limits.add_argument("--clear", action="store_true", help="Clear all configured limits and quota group")
     auth_parser.set_defaults(func=cmd_auth)

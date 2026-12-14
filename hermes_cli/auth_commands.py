@@ -23,7 +23,7 @@ from agent.credential_pool import (
 from agent.credential_pool_health import DEFAULT_CREDENTIAL_WEIGHT, entry_weight
 from agent.credential_pool_admin import CredentialNotSavedError
 from hermes_cli.auth_pool_commands import (
-    STRATEGY_DESCRIPTIONS, add_api_keys_batch, auth_health_command, auth_probe_command,
+    STRATEGY_DESCRIPTIONS, add_api_keys_batch, auth_health_command, auth_limits_command, auth_probe_command,
     auth_strategy_command, auth_weight_command, save_pool_strategy, weight_extra_for_add,
 )
 import hermes_cli.auth as auth_mod
@@ -471,7 +471,7 @@ def _add_api_key_credential(args, provider: str, pool) -> Optional[PooledCredent
         added = add_api_keys_batch(args, provider, pool, _provider_base_url(provider))
         return added[-1] if added else None
     # Validate weight before prompting/mutating auth.json so invalid --weight never persists an entry.
-    weight_extra = weight_extra_for_add(getattr(args, "weight", None))
+    weight_extra = weight_extra_for_add(getattr(args, "weight", None), getattr(args, "quota_group", None))
     # Through ``_ask``: a closed stdin or Ctrl-C/Ctrl-D at either prompt is "no answer", which
     # ends on a clean exit with nothing saved, not a traceback.
     token = ((getattr(args, "api_key", None) or "").strip()
@@ -538,7 +538,7 @@ def auth_add_command(args) -> None:
 def _add_credential(args, provider: str, pool, requested_type: str) -> Optional[PooledCredential]:
     if requested_type == AUTH_TYPE_API_KEY:
         return _add_api_key_credential(args, provider, pool)
-    weight_extra = weight_extra_for_add(getattr(args, "weight", None))
+    weight_extra = weight_extra_for_add(getattr(args, "weight", None), getattr(args, "quota_group", None))
     if provider == "nous":
         return _add_nous_oauth_credential(args, provider)
 
@@ -1107,7 +1107,8 @@ _AUTH_ACTIONS = {
     "add": auth_add_command, "list": auth_list_command, "remove": auth_remove_command,
     "reset": auth_reset_command, "priority": auth_priority_command, "refresh": auth_refresh_command, "status": auth_status_command,
     "logout": auth_logout_command, "disconnect": auth_disconnect_command, "upgrade": auth_upgrade_command,
-    "strategy": auth_strategy_command, "weight": auth_weight_command, "health": auth_health_command, "probe": auth_probe_command}
+    "strategy": auth_strategy_command, "weight": auth_weight_command, "limits": auth_limits_command,
+    "health": auth_health_command, "probe": auth_probe_command}
 
 
 def auth_command(args) -> None:
