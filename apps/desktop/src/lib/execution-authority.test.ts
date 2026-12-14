@@ -156,4 +156,23 @@ describe('execution authority fence over real owner frames', () => {
     // rejects, which is why a model pick never repainted after the first turn.
     expect(acceptExecutionEvent(authorities, 's', 'session.info', { payload: { model: 'dogress-GLM-5.3-Flash' } })).toBe(false)
   })
+
+  it('bounds authorities and retiredEpochs while preserving fencing on active sessions', () => {
+    const authorities = new Map()
+
+    for (let i = 0; i < 1000; i += 1) {
+      expect(acceptExecutionEvent(authorities, `s-${i}`, 'message.start', { authority_epoch: 1, execution_generation: 1 })).toBe(true)
+    }
+
+    expect(authorities.size).toBeLessThanOrEqual(256)
+    expect(authorities.has('s-999')).toBe(true)
+
+    for (let e = 2; e <= 105; e += 1) {
+      expect(acceptExecutionEvent(authorities, 's-999', 'message.start', { authority_epoch: e, execution_generation: 1 })).toBe(true)
+    }
+
+    const active = authorities.get('s-999') as { retiredEpochs: Set<string> }
+    expect(active.retiredEpochs.size).toBeLessThanOrEqual(32)
+    expect(acceptExecutionEvent(authorities, 's-999', 'message.complete', { authority_epoch: 104, execution_generation: 1 })).toBe(false)
+  })
 })

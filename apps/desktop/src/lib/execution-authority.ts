@@ -19,6 +19,8 @@ export interface ExecutionStampedEvent {
 }
 
 const LIFECYCLE_TYPES = ['session.info', 'message.start', 'message.complete', 'message.error']
+const MAX_EXECUTION_AUTHORITIES = 256
+const MAX_RETIRED_EPOCHS = 32
 
 /** The event's opaque epoch (string form) and generation, or null when it is unversioned. */
 function executionStamp(event?: ExecutionStampedEvent): { epoch: string; generation: number } | null {
@@ -51,6 +53,16 @@ function fencedByPrevious(previous: ExecutionAuthority, type: string, epoch: str
   // Only an owner snapshot/start can establish a new epoch, not a late finalizer.
   if (type !== 'session.info' && type !== 'message.start') {return true}
   previous.retiredEpochs.add(previous.epoch)
+
+  while (previous.retiredEpochs.size > MAX_RETIRED_EPOCHS) {
+    const oldest = previous.retiredEpochs.values().next().value
+
+    if (oldest === undefined) {
+      break
+    }
+
+    previous.retiredEpochs.delete(oldest)
+  }
 
   return false
 }
@@ -94,7 +106,18 @@ export function acceptExecutionEvent(
 
   if (previous && fencedByPrevious(previous, type, epoch, generation, payload)) {return false}
 
+  authorities.delete(key)
   authorities.set(key, { epoch, generation, terminal: terminal || Boolean(previous?.epoch === epoch && previous.generation === generation && previous.terminal), retiredEpochs: previous?.retiredEpochs ?? new Set() })
+
+  while (authorities.size > MAX_EXECUTION_AUTHORITIES) {
+    const oldest = authorities.keys().next().value
+
+    if (oldest === undefined) {
+      break
+    }
+
+    authorities.delete(oldest)
+  }
 
   return true
 }
