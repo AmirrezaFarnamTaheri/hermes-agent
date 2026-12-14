@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import uuid
 from typing import Any
 
@@ -44,17 +45,39 @@ STRATEGY_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-def apply_weight_arg(pool: Any, entry_id: str, raw_weight: Any) -> int | None:
-    """Validate and apply ``--weight`` if supplied; returns clamped int weight or None."""
+def validate_weight_arg(raw_weight: Any) -> int | None:
+    """Validate optional ``--weight`` integer in ``[1, 100]`` before mutating the store."""
     if raw_weight is None:
         return None
+    if isinstance(raw_weight, bool):
+        raise SystemExit(
+            f"Invalid weight {raw_weight!r}; expected integer {MIN_CREDENTIAL_WEIGHT}..{MAX_CREDENTIAL_WEIGHT}."
+        )
     try:
         weight = int(raw_weight)
     except (TypeError, ValueError) as exc:
-        raise SystemExit(f"Invalid weight {raw_weight!r}; expected integer {MIN_CREDENTIAL_WEIGHT}..{MAX_CREDENTIAL_WEIGHT}.") from exc
+        raise SystemExit(
+            f"Invalid weight {raw_weight!r}; expected integer {MIN_CREDENTIAL_WEIGHT}..{MAX_CREDENTIAL_WEIGHT}."
+        ) from exc
     if weight < MIN_CREDENTIAL_WEIGHT or weight > MAX_CREDENTIAL_WEIGHT:
-        raise SystemExit(f"Weight must be between {MIN_CREDENTIAL_WEIGHT} and {MAX_CREDENTIAL_WEIGHT} (got {weight}).")
-    if weight != DEFAULT_CREDENTIAL_WEIGHT:
+        raise SystemExit(
+            f"Weight must be between {MIN_CREDENTIAL_WEIGHT} and {MAX_CREDENTIAL_WEIGHT} (got {weight})."
+        )
+    return weight
+
+
+def weight_extra_for_add(raw_weight: Any) -> dict[str, Any]:
+    """Build persisted ``extra`` weight fields after upfront validation."""
+    weight = validate_weight_arg(raw_weight)
+    if weight is None or weight == DEFAULT_CREDENTIAL_WEIGHT:
+        return {}
+    return {"weight": weight, "weight_updated_at": time.time()}
+
+
+def apply_weight_arg(pool: Any, entry_id: str, raw_weight: Any) -> int | None:
+    """Validate and apply ``--weight`` if supplied; returns clamped int weight or None."""
+    weight = validate_weight_arg(raw_weight)
+    if weight is not None and weight != DEFAULT_CREDENTIAL_WEIGHT:
         pool.set_weight(entry_id, weight)
     return weight
 
@@ -65,16 +88,7 @@ def add_api_keys_batch(args: Any, provider: str, pool: Any, base_url: str) -> li
     tokens = split_multi_api_keys(raw_keys)
     if not tokens:
         raise SystemExit("No usable API keys found in --api-keys.")
-
-    raw_weight = getattr(args, "weight", None)
-    weight: int | None = None
-    if raw_weight is not None:
-        try:
-            weight = int(raw_weight)
-        except (TypeError, ValueError) as exc:
-            raise SystemExit(f"Invalid weight {raw_weight!r}; expected integer {MIN_CREDENTIAL_WEIGHT}..{MAX_CREDENTIAL_WEIGHT}.") from exc
-        if weight < MIN_CREDENTIAL_WEIGHT or weight > MAX_CREDENTIAL_WEIGHT:
-            raise SystemExit(f"Weight must be between {MIN_CREDENTIAL_WEIGHT} and {MAX_CREDENTIAL_WEIGHT} (got {weight}).")
+    weight_extra = weight_extra_for_add(getattr(args, "weight", None))
 
     existing_tokens = {e.runtime_api_key for e in pool.entries() if e.runtime_api_key}
     existing_fps = {
@@ -91,7 +105,6 @@ def add_api_keys_batch(args: Any, provider: str, pool: Any, base_url: str) -> li
             continue
         idx = len(pool.entries()) + 1
         label = f"{base_label}-{idx}"
-        extra = {"weight": weight} if weight is not None else {}
         entry = PooledCredential(
             provider=provider,
             id=uuid.uuid4().hex[:6],
@@ -101,7 +114,7 @@ def add_api_keys_batch(args: Any, provider: str, pool: Any, base_url: str) -> li
             source=SOURCE_MANUAL,
             access_token=token,
             base_url=base_url,
-            extra=extra,
+            extra=dict(weight_extra),
         )
         added_entry = pool.add_entry(entry)
         added.append(added_entry)
@@ -227,7 +240,7 @@ def auth_health_command(args: Any) -> None:
 
 
 def _probe_single_entry(pool: Any, entry: PooledCredential, index: int) -> tuple[bool, str]:
-    """Non-destructive readiness probe (never hits billable completion endpoints or leaks secrets)."""
+    """Local credential readiness check (does not contact upstream APIs or reveal secrets)."""
     if entry.last_status == STATUS_DEAD:
         return False, f"dead ({entry.last_error_reason or 're-auth required'})"
     has_secret = bool(entry.runtime_api_key or (entry.access_token or "").strip())
@@ -240,11 +253,11 @@ def _probe_single_entry(pool: Any, entry: PooledCredential, index: int) -> tuple
         reason = f"cooldown {snap.cooldown_remaining_s:.0f}s" if snap.cooldown_remaining_s > 0 else snap.circuit_state
         return False, f"benched ({reason})"
     score = f"{snap.health_score:.2f}" if snap else "1.00"
-    return True, f"ready (health={score}, circuit={snap.circuit_state if snap else 'closed'})"
+    return True, f"ready locally (health={score}, circuit={snap.circuit_state if snap else 'closed'})"
 
 
 def auth_probe_command(args: Any) -> None:
-    """``hermes auth probe <provider> [target]``: run lightweight readiness check without billing."""
+    """``hermes auth probe <provider> [target]``: run local readiness check without upstream API calls."""
     from hermes_cli.auth_commands import _typed_provider
 
     provider = _typed_provider(getattr(args, "provider", ""), listed=True)

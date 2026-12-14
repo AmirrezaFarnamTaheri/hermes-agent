@@ -97,7 +97,7 @@ def build_auth_parser(subparsers, *, cmd_auth: Callable) -> None:
     auth_health.add_argument("provider", nargs="?", help="Optional provider filter")
     auth_health.add_argument("--json", action="store_true", help="Output JSON report")
     auth_probe = auth_subparsers.add_parser(
-        "probe", help="Check readiness/validity of pooled credentials without billable requests")
+        "probe", help="Check local readiness of pooled credentials (no upstream API calls)")
     auth_probe.add_argument("provider", help="Provider id")
     auth_probe.add_argument("target", nargs="?", help="Optional credential index, entry id, or exact label")
     auth_parser.set_defaults(func=cmd_auth)

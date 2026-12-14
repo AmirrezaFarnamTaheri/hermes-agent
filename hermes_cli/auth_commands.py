@@ -9,7 +9,7 @@ import sys
 import time
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 import uuid
 
 import httpx
@@ -23,8 +23,8 @@ from agent.credential_pool import (
 from agent.credential_pool_health import DEFAULT_CREDENTIAL_WEIGHT, entry_weight
 from agent.credential_pool_admin import CredentialNotSavedError
 from hermes_cli.auth_pool_commands import (
-    STRATEGY_DESCRIPTIONS, add_api_keys_batch, apply_weight_arg, auth_health_command, auth_probe_command,
-    auth_strategy_command, auth_weight_command, save_pool_strategy,
+    STRATEGY_DESCRIPTIONS, add_api_keys_batch, auth_health_command, auth_probe_command,
+    auth_strategy_command, auth_weight_command, save_pool_strategy, weight_extra_for_add,
 )
 import hermes_cli.auth as auth_mod
 from hermes_cli.auth import PROVIDER_REGISTRY
@@ -464,15 +464,14 @@ def _unsuppress_provider_sources(provider: str) -> None:
         pass
 
 
-def _add_api_key_credential(args, provider: str, pool) -> PooledCredential:
+def _add_api_key_credential(args, provider: str, pool) -> Optional[PooledCredential]:
     if getattr(args, "api_keys", None):
+        if getattr(args, "api_key", None):
+            raise SystemExit("Pass either --api-key or --api-keys, not both.")
         added = add_api_keys_batch(args, provider, pool, _provider_base_url(provider))
-        if added:
-            return added[-1]
-        entries = pool.entries()
-        if entries:
-            return entries[-1]
-        raise SystemExit("No API keys added.")
+        return added[-1] if added else None
+    # Validate weight before prompting/mutating auth.json so invalid --weight never persists an entry.
+    weight_extra = weight_extra_for_add(getattr(args, "weight", None))
     # Through ``_ask``: a closed stdin or Ctrl-C/Ctrl-D at either prompt is "no answer", which
     # ends on a clean exit with nothing saved, not a traceback.
     token = ((getattr(args, "api_key", None) or "").strip()
@@ -488,9 +487,9 @@ def _add_api_key_credential(args, provider: str, pool) -> PooledCredential:
     label = label or default_label
     entry = PooledCredential(
         provider=provider, id=uuid.uuid4().hex[:6], label=label, auth_type=AUTH_TYPE_API_KEY,
-        priority=0, source=SOURCE_MANUAL, access_token=token, base_url=_provider_base_url(provider))
+        priority=0, source=SOURCE_MANUAL, access_token=token, base_url=_provider_base_url(provider),
+        extra=weight_extra)
     entry = pool.add_entry(entry)
-    apply_weight_arg(pool, entry.id, getattr(args, "weight", None))
     print(f'Added {provider} credential #{len(pool.entries())}: "{label}"')
     return entry
 
@@ -515,6 +514,9 @@ def auth_add_command(args) -> None:
         oauth_default = provider in _OAUTH_DEFAULT_PROVIDERS and not is_custom
         requested_type = AUTH_TYPE_OAUTH if oauth_default else AUTH_TYPE_API_KEY
 
+    if getattr(args, "api_keys", None) and requested_type != AUTH_TYPE_API_KEY:
+        raise SystemExit("--api-keys is only supported for API-key credentials (omit --type oauth).")
+
     pool = load_pool(provider)
     if not is_custom:
         _unsuppress_provider_sources(provider)
@@ -527,15 +529,16 @@ def auth_add_command(args) -> None:
         raise SystemExit(f"Login failed: {auth_mod.format_auth_error(exc)}") from exc
     except CredentialNotSavedError as exc:
         raise SystemExit(str(exc)) from exc
-    if wanted_priority is not None:
+    if wanted_priority is not None and entry is not None:
         placed_pool = load_pool(provider)
         moved = placed_pool.move_entry(entry.id, int(wanted_priority))
         _report_priority(provider, placed_pool, moved, int(wanted_priority), "Placed", "at")
 
 
-def _add_credential(args, provider: str, pool, requested_type: str) -> PooledCredential:
+def _add_credential(args, provider: str, pool, requested_type: str) -> Optional[PooledCredential]:
     if requested_type == AUTH_TYPE_API_KEY:
         return _add_api_key_credential(args, provider, pool)
+    weight_extra = weight_extra_for_add(getattr(args, "weight", None))
     if provider == "nous":
         return _add_nous_oauth_credential(args, provider)
 
@@ -553,10 +556,9 @@ def _add_credential(args, provider: str, pool, requested_type: str) -> PooledCre
     entry = PooledCredential(
         provider=provider, id=uuid.uuid4().hex[:6], label=label, auth_type=spec.auth_type, priority=0,
         source=spec.source(creds) if callable(spec.source) else spec.source,
-        access_token=token, **spec.fields(creds, provider))
+        access_token=token, extra=weight_extra, **spec.fields(creds, provider))
     existing = pool.entries()
     entry = pool.add_entry(entry)
-    apply_weight_arg(pool, entry.id, getattr(args, "weight", None))
     # The first Codex/xAI credential becomes the active provider (as the old singleton save path
     # did implicitly); subsequent adds leave the active provider as-is.
     if spec.activate_first and not existing:

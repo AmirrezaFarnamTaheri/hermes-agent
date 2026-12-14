@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Iterator, Optional, TYPE_CHECKING
+
+from agent.credential_persistence import fingerprint_secret_value
+from hermes_constants import get_hermes_home
 
 if TYPE_CHECKING:
     from agent.credential_pool import CredentialPool
@@ -25,17 +29,23 @@ CIRCUIT_HALF_OPEN = "half_open"
 CIRCUIT_FAILURE_THRESHOLD = 3
 CIRCUIT_OPEN_BASE_SECONDS = 30.0
 CIRCUIT_OPEN_MAX_SECONDS = 300.0
+HALF_OPEN_PROBE_TTL_SECONDS = 60.0
 
 EWMA_ALPHA = 0.25
+EWMA_SUCCESS_ALPHA = 0.15
 HEALTH_LATENCY_BASELINE_MS = 1500.0
+HEALTH_PERSIST_INTERVAL_SECONDS = 15.0
 
 HEALTH_EXTRA_KEYS = frozenset({
     "weight",
+    "weight_updated_at",
     "success_count",
     "error_count",
     "consecutive_failures",
     "ewma_latency_ms",
+    "ewma_success_rate",
     "last_success_at",
+    "health_updated_at",
     "circuit_state",
     "circuit_opened_at",
     "circuit_open_until",
@@ -51,7 +61,25 @@ _CIRCUIT_TRANSIENT_KEYS = (
     "failure_reason",
 )
 
+HEALTH_TELEMETRY_KEYS = (HEALTH_EXTRA_KEYS - {"weight", "weight_updated_at"}) | {"failure_reason"}
+
+_RECONCILE_HEALTH_KEYS = (
+    "circuit_state",
+    "circuit_opened_at",
+    "circuit_open_until",
+    "circuit_trips",
+    "consecutive_failures",
+    "success_count",
+    "error_count",
+    "ewma_latency_ms",
+    "ewma_success_rate",
+    "last_success_at",
+    "health_updated_at",
+)
+
 _MULTI_KEY_SPLIT_RE = re.compile(r"[,;\r\n]+")
+_SHARED_SWRR_LOCK = threading.Lock()
+_SHARED_SWRR: dict[tuple[str, str], SmoothWeightedRR] = {}
 
 
 @dataclass(frozen=True)
@@ -104,10 +132,9 @@ def _as_float(extra: dict[str, Any], key: str) -> Optional[float]:
     if val is None:
         return None
     try:
-        num = float(val)
+        return float(val)
     except (TypeError, ValueError):
         return None
-    return num
 
 
 def effective_circuit_state(entry: Any, *, now: Optional[float] = None) -> str:
@@ -125,6 +152,32 @@ def effective_circuit_state(entry: Any, *, now: Optional[float] = None) -> str:
     if raw_state == CIRCUIT_HALF_OPEN:
         return CIRCUIT_HALF_OPEN
     return CIRCUIT_CLOSED
+
+
+def has_circuit_failure_state(entry: Any, *, now: Optional[float] = None) -> bool:
+    """True when *entry* carries open/half-open circuit state or failure streaks."""
+    extra = getattr(entry, "extra", None)
+    if not isinstance(extra, dict):
+        return False
+    return (
+        effective_circuit_state(entry, now=now) != CIRCUIT_CLOSED
+        or _as_int(extra, "consecutive_failures") > 0
+        or _as_int(extra, "circuit_trips") > 0
+    )
+
+
+def circuit_next_available_at(entries: list[Any], *, now: Optional[float] = None) -> list[float]:
+    """Return future ``circuit_open_until`` timestamps for currently circuit-open entries."""
+    cur_now = time.time() if now is None else now
+    deadlines: list[float] = []
+    for entry in entries:
+        if effective_circuit_state(entry, now=cur_now) != CIRCUIT_OPEN:
+            continue
+        extra = getattr(entry, "extra", None)
+        until = _as_float(extra, "circuit_open_until") if isinstance(extra, dict) else None
+        if until is not None and until > cur_now:
+            deadlines.append(until)
+    return deadlines
 
 
 def compute_health_score(entry: Any, *, now: Optional[float] = None) -> float:
@@ -150,9 +203,10 @@ def compute_health_score(entry: Any, *, now: Optional[float] = None) -> float:
     err = _as_int(extra, "error_count")
     consec = _as_int(extra, "consecutive_failures")
     ewma_ms = _as_float(extra, "ewma_latency_ms")
+    ewma_rate = _as_float(extra, "ewma_success_rate")
 
-    # Laplace smoothing keeps brand-new entries near 1.0 until errors accumulate.
-    rate = (succ + 2.0) / (succ + err + 2.0)
+    # Prefer exponentially decayed success rate so recovered keys shed legacy errors over time.
+    rate = max(0.0, min(1.0, ewma_rate)) if ewma_rate is not None else (succ + 2.0) / (succ + err + 2.0)
     streak_factor = 0.7 ** min(consec, 6)
     latency_factor = 1.0
     if ewma_ms is not None and ewma_ms > HEALTH_LATENCY_BASELINE_MS:
@@ -167,17 +221,27 @@ def updated_extra_on_success(
     *,
     latency_ms: Optional[float] = None,
     now: Optional[float] = None,
+    started_at: Optional[float] = None,
 ) -> dict[str, Any]:
-    """Return a copy of *extra* recording a successful request and closing any open circuit."""
+    """Return a copy of *extra* recording a successful request, guarding against stale completions."""
     updated = dict(extra or {})
     cur_now = time.time() if now is None else now
     updated["success_count"] = _as_int(updated, "success_count") + 1
-    updated["consecutive_failures"] = 0
+    prev_rate = _as_float(updated, "ewma_success_rate")
+    updated["ewma_success_rate"] = round(
+        1.0 if prev_rate is None else (EWMA_SUCCESS_ALPHA + (1.0 - EWMA_SUCCESS_ALPHA) * prev_rate),
+        4,
+    )
     updated["last_success_at"] = cur_now
-    updated["circuit_state"] = CIRCUIT_CLOSED
-    updated["circuit_trips"] = 0
-    updated.pop("circuit_opened_at", None)
-    updated.pop("circuit_open_until", None)
+    updated["health_updated_at"] = cur_now
+    opened_at = _as_float(updated, "circuit_opened_at")
+    stale_against_circuit = started_at is not None and opened_at is not None and started_at < opened_at
+    if not stale_against_circuit:
+        updated["consecutive_failures"] = 0
+        updated["circuit_state"] = CIRCUIT_CLOSED
+        updated["circuit_trips"] = 0
+        updated.pop("circuit_opened_at", None)
+        updated.pop("circuit_open_until", None)
     if latency_ms is not None and latency_ms >= 0.0:
         prev = _as_float(updated, "ewma_latency_ms")
         updated["ewma_latency_ms"] = round(
@@ -199,6 +263,10 @@ def updated_extra_on_failure(
     updated["error_count"] = _as_int(updated, "error_count") + 1
     consec = _as_int(updated, "consecutive_failures") + 1
     updated["consecutive_failures"] = consec
+    prev_rate = _as_float(updated, "ewma_success_rate")
+    base_rate = 1.0 if prev_rate is None else prev_rate
+    updated["ewma_success_rate"] = round((1.0 - EWMA_SUCCESS_ALPHA) * base_rate, 4)
+    updated["health_updated_at"] = cur_now
     cur_state = str(updated.get("circuit_state") or CIRCUIT_CLOSED).strip().lower()
     open_until = _as_float(updated, "circuit_open_until")
     probing_half_open = cur_state == CIRCUIT_HALF_OPEN or (
@@ -219,41 +287,117 @@ def cleared_circuit_extra(extra: Optional[dict[str, Any]]) -> dict[str, Any]:
     return {k: v for k, v in (extra or {}).items() if k not in _CIRCUIT_TRANSIENT_KEYS}
 
 
+def cleared_health_telemetry_extra(extra: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """Strip health/circuit telemetry on token rotation while keeping weight and identity metadata."""
+    return {k: v for k, v in (extra or {}).items() if k not in HEALTH_TELEMETRY_KEYS}
+
+
+def reconcile_health_extra(entry_extra: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
+    """Merge newer cross-process weight and health telemetry from disk *row* into *entry_extra*."""
+    merged = dict(entry_extra)
+    disk_w = row.get("weight")
+    local_w_ts = _as_float(merged, "weight_updated_at") or 0.0
+    disk_w_ts = _as_float(row, "weight_updated_at") or 0.0
+    if disk_w is not None and (
+        disk_w_ts > local_w_ts or (disk_w_ts == local_w_ts == 0.0 and "weight" not in merged)
+    ):
+        merged["weight"] = disk_w
+        if "weight_updated_at" in row:
+            merged["weight_updated_at"] = row["weight_updated_at"]
+
+    cleared_ts = _as_float(row, "status_cleared_at") or 0.0
+    local_h_ts = _as_float(merged, "health_updated_at") or 0.0
+    disk_h_ts = _as_float(row, "health_updated_at") or 0.0
+    if cleared_ts > local_h_ts and cleared_ts >= disk_h_ts:
+        merged = cleared_circuit_extra(merged)
+    local_ops = _as_int(merged, "success_count") + _as_int(merged, "error_count")
+    disk_ops = _as_int(row, "success_count") + _as_int(row, "error_count")
+    take_health = disk_h_ts > local_h_ts or (disk_h_ts == local_h_ts == 0.0 and disk_ops > local_ops)
+    if take_health:
+        for key in _RECONCILE_HEALTH_KEYS:
+            if key in row:
+                merged[key] = row[key]
+            elif key in ("circuit_opened_at", "circuit_open_until"):
+                merged.pop(key, None)
+    return merged
+
+
 class SmoothWeightedRR:
-    """Nginx-style Smooth Weighted Round-Robin selector over dynamic available pools."""
+    """Thread-safe Nginx-style Smooth Weighted Round-Robin selector over dynamic pools."""
 
     def __init__(self) -> None:
         self._currents: dict[str, int] = {}
+        self._lock = threading.RLock()
 
     def peek(self, available: list[Any]) -> Any:
         """Return the entry ``advance`` would pick next without mutating state."""
-        if len(available) <= 1:
-            return available[0]
-        best = available[0]
-        best_score = self._currents.get(best.id, 0) + entry_weight(best)
-        for entry in available[1:]:
-            score = self._currents.get(entry.id, 0) + entry_weight(entry)
-            if score > best_score:
-                best = entry
-                best_score = score
-        return best
+        with self._lock:
+            if len(available) <= 1:
+                return available[0]
+            best = available[0]
+            best_score = self._currents.get(best.id, 0) + entry_weight(best)
+            for entry in available[1:]:
+                score = self._currents.get(entry.id, 0) + entry_weight(entry)
+                if score > best_score:
+                    best = entry
+                    best_score = score
+            return best
 
     def advance(self, available: list[Any], chosen_id: str) -> None:
         """Advance running SWRR weights for *available* after selecting *chosen_id*."""
-        if not available:
-            return
-        total_weight = 0
-        present_ids: set[str] = set()
-        for entry in available:
-            weight = entry_weight(entry)
-            total_weight += weight
-            present_ids.add(entry.id)
-            self._currents[entry.id] = self._currents.get(entry.id, 0) + weight
-        if chosen_id in present_ids:
-            self._currents[chosen_id] -= total_weight
-        stale = [key for key in self._currents if key not in present_ids]
-        for key in stale:
-            del self._currents[key]
+        with self._lock:
+            if not available:
+                return
+            total_weight = 0
+            present_ids: set[str] = set()
+            for entry in available:
+                weight = entry_weight(entry)
+                total_weight += weight
+                present_ids.add(entry.id)
+                self._currents[entry.id] = self._currents.get(entry.id, 0) + weight
+            if chosen_id in present_ids:
+                self._currents[chosen_id] -= total_weight
+            for key in [k for k in self._currents if k not in present_ids]:
+                del self._currents[key]
+
+
+def shared_swrr(home_key: str, provider: str) -> SmoothWeightedRR:
+    """Return process-shared SWRR state scoped by ``(hermes_home, provider)``."""
+    key = (home_key, provider)
+    with _SHARED_SWRR_LOCK:
+        inst = _SHARED_SWRR.get(key)
+        if inst is None:
+            inst = SmoothWeightedRR()
+            _SHARED_SWRR[key] = inst
+        return inst
+
+
+def reset_shared_swrr() -> None:
+    """Clear shared SWRR cursors (for isolated tests)."""
+    with _SHARED_SWRR_LOCK:
+        _SHARED_SWRR.clear()
+
+
+def _configured_circuit_fail_open(provider: str) -> bool:
+    """Read optional ``config.yaml:credential_pool_circuit_fail_open`` setting."""
+    try:
+        from hermes_cli.config import load_config
+        raw = load_config().get("credential_pool_circuit_fail_open")
+    except (ImportError, OSError, ValueError, TypeError):
+        return False
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, dict):
+        return bool(raw.get(provider, raw.get("default", False)))
+    return False
+
+
+def init_pool_health_state(pool: Any, provider: str) -> None:
+    """Initialize load-balancing, circuit fail-open, and probe reservation fields on *pool*."""
+    pool._swrr = shared_swrr(str(get_hermes_home()), provider)
+    pool._half_open_probes = {}
+    pool._last_health_persist_at = 0.0
+    pool._allow_circuit_fail_open = _configured_circuit_fail_open(provider)
 
 
 def split_multi_api_keys(raw: Optional[str]) -> list[str]:
@@ -283,6 +427,20 @@ def plural_env_var_names(env_vars: list[str]) -> list[str]:
     return names
 
 
+def _migrate_positional_env_row(seed: Any, plural_var: str, full_fp: str, target_source: str) -> None:
+    """Re-key legacy positional ``env:VAR[idx]`` rows to stable fingerprint sources on upgrade."""
+    from dataclasses import replace
+
+    if not full_fp or any(getattr(e, "source", "") == target_source for e in seed.entries):
+        return
+    legacy_prefix = f"env:{plural_var}["
+    for idx, entry in enumerate(seed.entries):
+        if entry.source.startswith(legacy_prefix) and entry.extra.get("secret_fingerprint") == full_fp:
+            seed.entries[idx] = replace(entry, source=target_source)
+            seed.changed = True
+            return
+
+
 def seed_plural_env_entries(
     seed: Any,
     env_vars: list[str],
@@ -292,15 +450,17 @@ def seed_plural_env_entries(
     payload_for: Callable[[str, str, str], dict[str, Any]],
     on_seeded: Optional[Callable[[str], None]] = None,
 ) -> None:
-    """Seed one pool entry per token found in plural ``*_API_KEYS`` env vars."""
+    """Seed one pool entry per token in ``*_API_KEYS`` env vars keyed by stable secret fingerprint."""
     for plural_var in plural_env_var_names(env_vars):
         raw = get_env(plural_var)
-        tokens = split_multi_api_keys(raw)
-        for idx, token in enumerate(tokens, start=1):
-            base_url = base_url_for(plural_var, token)
-            payload = payload_for(plural_var, token, base_url)
-            payload["label"] = f"{plural_var}#{idx}"
-            changed = seed.upsert(f"env:{plural_var}[{idx}]", payload)
+        for token in split_multi_api_keys(raw):
+            full_fp = fingerprint_secret_value(token) or ""
+            short_fp = full_fp[:12] if full_fp else str(abs(hash(token)))[:12]
+            source = f"env:{plural_var}:{short_fp}"
+            _migrate_positional_env_row(seed, plural_var, full_fp, source)
+            payload = payload_for(plural_var, token, base_url_for(plural_var, token))
+            payload["label"] = f"{plural_var}#{short_fp[:6]}"
+            changed = seed.upsert(source, payload)
             if changed and on_seeded is not None:
                 on_seeded(plural_var)
 
@@ -331,15 +491,39 @@ def seed_single_and_plural_env(
     )
 
 
-def filter_circuit_open(available: list[Any], *, now: Optional[float] = None) -> list[Any]:
-    """Exclude open-circuit entries when closed or half-open alternatives exist."""
-    if len(available) <= 1:
+def filter_circuit_open(
+    available: list[Any],
+    *,
+    now: Optional[float] = None,
+    allow_fail_open: bool = False,
+    half_open_probes: Optional[dict[str, float]] = None,
+) -> list[Any]:
+    """Exclude open circuits and already-probing half-open entries; fail open only when opted in."""
+    if not available:
         return available
     cur_now = time.time() if now is None else now
-    usable = [e for e in available if effective_circuit_state(e, now=cur_now) != CIRCUIT_OPEN]
+    if half_open_probes is not None:
+        expired = [cid for cid, ts in half_open_probes.items() if (cur_now - ts) > HALF_OPEN_PROBE_TTL_SECONDS]
+        for cid in expired:
+            half_open_probes.pop(cid, None)
+
+    usable: list[Any] = []
+    half_open_all: list[Any] = []
+    for entry in available:
+        state = effective_circuit_state(entry, now=cur_now)
+        if state == CIRCUIT_CLOSED:
+            usable.append(entry)
+        elif state == CIRCUIT_HALF_OPEN:
+            half_open_all.append(entry)
+            if half_open_probes is None or entry.id not in half_open_probes:
+                usable.append(entry)
     if usable:
         return usable
-    # Never deadlock a pool when all non-exhausted entries are circuit-open: prefer earliest reopen.
+    if not allow_fail_open:
+        return []
+    if half_open_all:
+        return half_open_all
+
     def _open_until(entry: Any) -> float:
         extra = getattr(entry, "extra", None)
         val = _as_float(extra, "circuit_open_until") if isinstance(extra, dict) else None
@@ -347,6 +531,15 @@ def filter_circuit_open(available: list[Any], *, now: Optional[float] = None) ->
 
     min_until = min(_open_until(e) for e in available)
     return [e for e in available if _open_until(e) == min_until]
+
+
+def reserve_probe_if_half_open(
+    half_open_probes: dict[str, float], entry: Any, *, now: Optional[float] = None,
+) -> None:
+    """Record an exclusive half-open recovery probe lease when selecting a half-open entry."""
+    cur_now = time.time() if now is None else now
+    if effective_circuit_state(entry, now=cur_now) == CIRCUIT_HALF_OPEN:
+        half_open_probes[entry.id] = cur_now
 
 
 def select_weighted_or_health(
@@ -435,7 +628,7 @@ def build_health_snapshots(
 
 
 class CredentialPoolHealthMixin:
-    """Health telemetry, circuit-breaker recording, runtime strategy control, and context-managed leases."""
+    """Health telemetry, circuit-breaker recording, runtime strategy control, and atomic leases."""
 
     def set_strategy(self: CredentialPool, strategy: str) -> str:
         """Validate and update the pool's active selection strategy in memory."""
@@ -449,21 +642,52 @@ class CredentialPoolHealthMixin:
             self._strategy = normalized
             return self._strategy
 
+    def set_circuit_fail_open(self: CredentialPool, enabled: bool) -> bool:
+        """Configure whether open circuits fall open when no closed/half-open credential remains."""
+        with self._lock:
+            self._allow_circuit_fail_open = bool(enabled)
+            return self._allow_circuit_fail_open
+
     def record_success(
         self: CredentialPool,
         credential_id: Optional[str] = None,
         *,
         latency_ms: Optional[float] = None,
-        persist: bool = False,
+        persist: Optional[bool] = None,
+        started_at: Optional[float] = None,
+        token_fingerprint: Optional[str] = None,
     ) -> Any:
-        """Record a successful upstream response (latency EWMA + reset consecutive failures/circuit)."""
+        """Record a successful response, closing circuits unless a newer failure superseded it."""
         with self._lock:
             target_id = credential_id or self._current_id
             entry = self._find(lambda e: e.id == target_id) if target_id else None
             if entry is None:
                 return None
-            updated_extra = updated_extra_on_success(entry.extra, latency_ms=latency_ms)
-            return self._adopt(entry, persist=persist, extra=updated_extra)
+            if token_fingerprint is not None:
+                cur_fp = entry.extra.get("secret_fingerprint") or (
+                    fingerprint_secret_value(entry.runtime_api_key) if entry.runtime_api_key else None
+                )
+                if cur_fp and cur_fp != token_fingerprint:
+                    return entry
+            prev_extra = entry.extra if isinstance(entry.extra, dict) else {}
+            prev_circuit = effective_circuit_state(entry)
+            prev_consec = _as_int(prev_extra, "consecutive_failures")
+            prev_succ = _as_int(prev_extra, "success_count")
+            updated_extra = updated_extra_on_success(prev_extra, latency_ms=latency_ms, started_at=started_at)
+            if updated_extra.get("circuit_state") == CIRCUIT_CLOSED and isinstance(
+                probes := getattr(self, "_half_open_probes", None), dict
+            ):
+                probes.pop(entry.id, None)
+            should_persist = persist
+            if should_persist is None:
+                mono_now = time.monotonic()
+                last_persist = getattr(self, "_last_health_persist_at", 0.0)
+                recovered = prev_circuit != CIRCUIT_CLOSED or prev_consec > 0 or prev_succ == 0
+                should_persist = recovered or (mono_now - last_persist) >= HEALTH_PERSIST_INTERVAL_SECONDS
+            adopted = self._adopt(entry, persist=bool(should_persist), extra=updated_extra)
+            if should_persist:
+                self._last_health_persist_at = time.monotonic()
+            return adopted
 
     def record_failure(
         self: CredentialPool,
@@ -480,6 +704,8 @@ class CredentialPoolHealthMixin:
             entry = self._find(lambda e: e.id == target_id) if target_id else None
             if entry is None:
                 return None
+            if isinstance(probes := getattr(self, "_half_open_probes", None), dict):
+                probes.pop(entry.id, None)
             updated_extra = updated_extra_on_failure(entry.extra, trip_circuit=trip_circuit)
             fields_to_set: dict[str, Any] = {"extra": updated_extra}
             if status_code is not None:
@@ -488,13 +714,43 @@ class CredentialPoolHealthMixin:
                 fields_to_set["last_error_reason"] = error_reason
             return self._adopt(entry, persist=persist, **fields_to_set)
 
+    def select_and_lease(
+        self: CredentialPool, *, model: Optional[str] = None, endpoint_url: Optional[str] = None,
+    ) -> tuple[Any, Optional[str]]:
+        """Atomically select a credential, advance its counter, and reserve an active concurrency lease."""
+        entry, pending_refresh = self._select_under_lock(model=model, endpoint_url=endpoint_url, acquire_lease=True)
+        if pending_refresh:
+            self._refresh_pending_entries(pending_refresh)
+            if entry is None:
+                entry, _ = self._select_under_lock(model=model, endpoint_url=endpoint_url, acquire_lease=True)
+        if entry is not None:
+            self._unmatched_rotation_streak = 0
+        return entry, (entry.id if entry is not None else None)
+
+    @contextmanager
+    def leased_select(
+        self: CredentialPool, *, model: Optional[str] = None, endpoint_url: Optional[str] = None,
+    ) -> Iterator[Any]:
+        """Context manager atomically selecting a credential with an active lease released on exit."""
+        entry, lease_id = self.select_and_lease(model=model, endpoint_url=endpoint_url)
+        try:
+            yield entry
+        finally:
+            if lease_id is not None:
+                self.release_lease(lease_id)
+
     def health_snapshots(self: CredentialPool, *, model: Optional[str] = None) -> list[CredentialHealthSnapshot]:
-        """Return secret-free health telemetry snapshots for all credentials in this pool."""
+        """Return secret-free health telemetry snapshots without mutating or persisting pool state."""
         with self._lock:
-            available, _ = self._available_entries(clear_expired=False, refresh=False, model=model)
+            available, _ = self._available_entries(clear_expired=False, refresh=False, model=model, read_only=True)
+            usable = filter_circuit_open(
+                available,
+                allow_fail_open=bool(getattr(self, "_allow_circuit_fail_open", False)),
+                half_open_probes=self.__dict__.setdefault("_half_open_probes", {}),
+            )
             return build_health_snapshots(
                 list(self._entries),
-                available_ids={e.id for e in available},
+                available_ids={e.id for e in usable},
                 active_leases=dict(self._active_leases),
                 sole_credential=self._is_sole_credential(),
             )

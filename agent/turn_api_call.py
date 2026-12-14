@@ -14,7 +14,9 @@ import logging
 import time
 from typing import Any, Dict, Optional
 
-from agent.error_classifier import FailoverReason
+from agent.credential_persistence import fingerprint_secret_value
+
+from agent.error_classifier import TRANSIENT_REASONS, FailoverReason, classify_api_error
 from agent.agent_runtime_helpers_placeholders import hidden_interrupt_placeholder_row
 from agent.message_metadata import append_message
 from agent.repetition_guard import REPETITION_LOOP_INTERRUPTED, is_runaway_repetition
@@ -68,6 +70,45 @@ def _should_stream(agent: Any) -> bool:
         if isinstance(getattr(agent, "client", None), Mock):
             return False
     return True
+
+
+def _cred_fingerprint_for_pool(pool: Any, cred_id: str) -> Optional[str]:
+    entries_fn = getattr(pool, "entries", None)
+    if not callable(entries_fn):
+        return None
+    for entry in entries_fn():
+        if getattr(entry, "id", None) == cred_id:
+            extra = getattr(entry, "extra", None) or {}
+            fp = extra.get("secret_fingerprint")
+            if fp:
+                return str(fp)
+            tok = getattr(entry, "runtime_api_key", None)
+            return fingerprint_secret_value(tok) if tok else None
+    return None
+
+
+def _record_provider_call_failure(pool: Any, agent: Any, cred_id: str, exc: Exception) -> None:
+    """Record transient 5xx/timeout provider failures using the canonical error classifier."""
+    record_fn = getattr(pool, "record_failure", None)
+    if not callable(record_fn):
+        return
+    classified = classify_api_error(
+        exc,
+        provider=str(getattr(agent, "provider", "") or ""),
+        model=str(getattr(agent, "model", "") or ""),
+    )
+    if classified.reason not in TRANSIENT_REASONS:
+        return
+    try:
+        record_fn(
+            cred_id,
+            status_code=classified.status_code,
+            error_reason=classified.reason.value,
+            persist=True,
+            trip_circuit=True,
+        )
+    except (RuntimeError, OSError, ValueError, TypeError) as rec_exc:
+        logger.debug("credential pool record_failure skipped: %s", rec_exc)
 
 
 def perform_api_call(
@@ -143,6 +184,8 @@ def perform_api_call(
             logger.debug("credential pool acquire_lease skipped: %s", exc)
             _leased_id = None
     _call_t0 = time.monotonic()
+    _call_wall_t0 = time.time()
+    _cred_fp = _cred_fingerprint_for_pool(_cred_pool, _cred_id) if (_cred_pool is not None and _cred_id) else None
     _call_ok = False
     try:
         response = run_llm_execution_middleware(
@@ -153,6 +196,10 @@ def perform_api_call(
             api_call_count=api_call_count, middleware_trace=list(_llm_middleware_trace),
         )
         _call_ok = response is not None
+    except Exception as _api_exc:
+        if _cred_pool is not None and _cred_id:
+            _record_provider_call_failure(_cred_pool, agent, _cred_id, _api_exc)
+        raise
     finally:
         if _leased_id is not None and _cred_pool is not None and callable(getattr(_cred_pool, "release_lease", None)):
             try:
@@ -168,7 +215,12 @@ def perform_api_call(
             )
     if _call_ok and not _redirect_crossed_response and _cred_pool is not None and _cred_id and callable(getattr(_cred_pool, "record_success", None)):
         try:
-            _cred_pool.record_success(_cred_id, latency_ms=(time.monotonic() - _call_t0) * 1000.0)
+            _cred_pool.record_success(
+                _cred_id,
+                latency_ms=(time.monotonic() - _call_t0) * 1000.0,
+                started_at=_call_wall_t0,
+                token_fingerprint=_cred_fp,
+            )
         except (RuntimeError, OSError, ValueError, TypeError) as exc:
             logger.debug("credential pool record_success skipped: %s", exc)
     if _redirect_crossed_response:

@@ -118,3 +118,80 @@ def test_auth_add_batch_strategy_weight_health_and_probe(tmp_path, monkeypatch, 
     with pytest.raises(SystemExit) as exc:
         auth_probe_command(SimpleNamespace(provider="openrouter", target="1"))
     assert exc.value.code == 1
+
+
+def test_auth_add_validates_before_save_and_protects_duplicate_batch_order(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    for key in ("OPENROUTER_API_KEY", "OPENROUTER_API_KEYS"):
+        monkeypatch.delenv(key, raising=False)
+    (tmp_path / "hermes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "hermes" / "auth.json").write_text(json.dumps({"version": 1, "providers": {}}), encoding="utf-8")
+
+    from hermes_cli.auth_commands import auth_add_command
+
+    with pytest.raises(SystemExit):
+        auth_add_command(
+            SimpleNamespace(
+                provider="openrouter",
+                auth_type="api-key",
+                api_key="sk-should-not-persist",
+                api_keys=None,
+                label="bad",
+                weight=999,
+                priority=None,
+            )
+        )
+    assert load_pool("openrouter").entries() == []
+
+    auth_add_command(
+        SimpleNamespace(
+            provider="openrouter",
+            auth_type="api-key",
+            api_key=None,
+            api_keys="sk-first, sk-second",
+            label="k",
+            weight=2,
+            priority=None,
+        )
+    )
+    before_ids = [e.id for e in load_pool("openrouter").entries()]
+
+    # Re-importing only duplicates with --priority 0 must NOT reorder the pool.
+    auth_add_command(
+        SimpleNamespace(
+            provider="openrouter",
+            auth_type="api-key",
+            api_key=None,
+            api_keys="sk-first",
+            label="k",
+            weight=2,
+            priority=0,
+        )
+    )
+    assert [e.id for e in load_pool("openrouter").entries()] == before_ids
+
+    with pytest.raises(SystemExit):
+        auth_add_command(
+            SimpleNamespace(
+                provider="openrouter",
+                auth_type="api-key",
+                api_key="sk-one",
+                api_keys="sk-two",
+                label="dup",
+                weight=None,
+                priority=None,
+            )
+        )
+
+    with pytest.raises(SystemExit):
+        auth_add_command(
+            SimpleNamespace(
+                provider="openrouter",
+                auth_type="oauth",
+                api_key=None,
+                api_keys="sk-two",
+                label="dup",
+                weight=None,
+                priority=None,
+            )
+        )

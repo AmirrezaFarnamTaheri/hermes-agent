@@ -379,6 +379,18 @@ class CredentialPoolSelectionMixin:
             self._persist(  # ty: ignore[missing-attribute]
                 removed_ids=removed_ids, preserve_disk_order=not reordered and self._store_seen is None)
 
+    def _eligible(
+        self, entries: list[PooledCredential], endpoint_url: Optional[str] = None, as_called: AsCalled = None,
+    ) -> list[PooledCredential]:
+        """Filter *entries* by endpoint before excluding open circuits and busy half-open probes."""
+        from agent.credential_pool_health import filter_circuit_open
+        scoped = _serving(entries, endpoint_url, as_called)
+        return filter_circuit_open(
+            scoped,
+            allow_fail_open=bool(getattr(self, "_allow_circuit_fail_open", False)),
+            half_open_probes=self.__dict__.setdefault("_half_open_probes", {}),
+        )
+
     def select(self, *, model: Optional[str] = None, endpoint_url: Optional[str] = None) -> Optional[PooledCredential]:
         entry, pending_refresh = self._select_under_lock(model=model, endpoint_url=endpoint_url)
         if pending_refresh:
@@ -391,37 +403,35 @@ class CredentialPoolSelectionMixin:
         return entry
 
     def _select_under_lock(
-        self, *, model: Optional[str] = None, endpoint_url: Optional[str] = None,
+        self, *, model: Optional[str] = None, endpoint_url: Optional[str] = None, acquire_lease: bool = False,
     ) -> tuple[Optional[PooledCredential], list[PooledCredential]]:
         with self._lock:
             if self._store_seen is None:
-                return self._select_unlocked(model=model, endpoint_url=endpoint_url)
+                return self._select_unlocked(model=model, endpoint_url=endpoint_url, acquire_lease=acquire_lease)
             # Refresh due tokens first (network, outside the store lock), then pick and record the pick
             # in one store transaction, so runtimes resolving at once each see the others' uses.
             self._available_entries(clear_expired=True, refresh=True, model=model)
             with self._store_synced(counters=True):
-                return self._select_unlocked(model=model, endpoint_url=endpoint_url)
+                return self._select_unlocked(model=model, endpoint_url=endpoint_url, acquire_lease=acquire_lease)
 
     def _select_unlocked(
         self, *, refresh: bool = True, count: bool = True, model: Optional[str] = None,
-        endpoint_url: Optional[str] = None,
+        endpoint_url: Optional[str] = None, acquire_lease: bool = False,
     ) -> tuple[Optional[PooledCredential], list[PooledCredential]]:
-        """Select the best available entry; returns ``(entry, pending_refresh)``.
-
-        ``count=False`` skips the ``request_count`` bump for selections that are
-        not going to serve a request (a forced-refresh target lookup).
-        """
+        """Select the best available entry; returns ``(entry, pending_refresh)``."""
         available, pending_refresh = self._available_entries(clear_expired=True, refresh=refresh, model=model)
-        available = _serving(available, endpoint_url)
+        available = self._eligible(available, endpoint_url)
         if not available:
             self._current_id = None
             self._log_no_available_entries()
             return None, pending_refresh
 
-        # The pool recovered; re-arm the throttle so a later re-exhaustion
-        # logs immediately.
+        # The pool recovered; re-arm the throttle so a later re-exhaustion logs immediately.
         self._last_no_entries_log_at = None
-        return self._record_pick(self._strategy_pick(available), available, count=count), pending_refresh
+        picked = self._record_pick(
+            self._strategy_pick(available), available, count=count, acquire_lease=acquire_lease,
+        )
+        return picked, pending_refresh
 
     def _rotate_to(
         self, exclude_ids: frozenset = frozenset(), model: Optional[str] = None,
@@ -441,7 +451,7 @@ class CredentialPoolSelectionMixin:
             # Every pass re-reads the live rows: a row removed or benched during the refresh is never returned.
             with self._lock:
                 listed, pending = self._available_entries(clear_expired=True, model=model)
-                available = [e for e in listed if e.id not in tried]
+                available = self._eligible([e for e in listed if e.id not in tried])
                 entry = self._strategy_pick(available) if available else None
                 # Nothing usable: a cooling Codex row whose expired token the quota probe needs renewed may have
                 # reopened, so renew it (outside the lock) and look again.
@@ -512,15 +522,19 @@ class CredentialPoolSelectionMixin:
             return min(available, key=lambda e: e.request_count)
         return available[0]
 
-    def _record_pick(self, entry: PooledCredential, available: list[PooledCredential], *, count: bool = True) -> PooledCredential:
+    def _record_pick(
+        self, entry: PooledCredential, available: list[PooledCredential], *,
+        count: bool = True, acquire_lease: bool = False,
+    ) -> PooledCredential:
         from agent.credential_pool import STRATEGY_ROUND_ROBIN, STRATEGY_WEIGHTED_ROUND_ROBIN
-        # Count the selection under every strategy: the counter is ``least_used``'s baseline. A pool
-        # that owns its rows saves it now, so the next runtime (a new chat, a one-shot run) starts from
-        # it; a borrowed pool keeps it in memory rather than copying the root's rows into the profile.
+        from agent.credential_pool_health import reserve_probe_if_half_open
         if count:
             entry = self._adopt(entry, persist=False, request_count=entry.request_count + 1)
         if count and self._strategy == STRATEGY_WEIGHTED_ROUND_ROBIN:  # ty: ignore[missing-attribute]
             self._swrr.advance(available, entry.id)  # ty: ignore[missing-attribute]
+        reserve_probe_if_half_open(self.__dict__.setdefault("_half_open_probes", {}), entry)
+        if acquire_lease:
+            self._active_leases[entry.id] = self._active_leases.get(entry.id, 0) + 1  # ty: ignore[missing-attribute]
         rotate = self._strategy == STRATEGY_ROUND_ROBIN and len(available) > 1
         if rotate:
             rotated = [candidate for candidate in self._entries if candidate.id != entry.id]
@@ -536,18 +550,18 @@ class CredentialPoolSelectionMixin:
     def choose(self, *, model: Optional[str] = None, endpoint_url: Optional[str] = None,
                as_called: AsCalled = None) -> Optional[PooledCredential]:
         """The entry ``select`` would pick now, without counting it, rotating the pool, refreshing a token
-        or saving anything; ``commit`` records it once its key is actually used. Under ``random`` a later
-        ``select`` may pick another entry."""
+        or saving anything; ``commit`` records it once its key is actually used."""
         with self._lock:
-            available = _serving(self._available_entries(model=model)[0], endpoint_url, as_called)
+            available = self._eligible(self._available_entries(model=model)[0], endpoint_url, as_called)
             return self._strategy_pick(available) if available else None
 
     def commit(self, credential_id: str, *, model: Optional[str] = None, endpoint_url: Optional[str] = None,
                as_called: AsCalled = None) -> Optional[PooledCredential]:
-        """Record a ``choose`` result as used: its request count and the round-robin order move the way
-        ``select`` moves them. None when the entry is no longer available."""
+        """Record a ``choose`` result as used."""
         with self._lock, self._store_synced(counters=True):
-            available = _serving(self._available_entries(clear_expired=True, model=model)[0], endpoint_url, as_called)
+            available = self._eligible(
+                self._available_entries(clear_expired=True, model=model)[0], endpoint_url, as_called,
+            )
             entry = next((e for e in available if e.id == credential_id), None)
             if entry is None:
                 return None
@@ -556,13 +570,17 @@ class CredentialPoolSelectionMixin:
 
     def peek(self, *, model: Optional[str] = None, endpoint_url: Optional[str] = None) -> Optional[PooledCredential]:
         from agent.credential_pool import credential_pool_entry_serves_endpoint
-        with self._lock:  # the current entry, else the first available; with ``model``: the current one if available
+        from agent.credential_pool_health import CIRCUIT_OPEN, effective_circuit_state
+        with self._lock:
             current = self._current_unlocked()
-            if current is not None and model is None and (
-                endpoint_url is None or credential_pool_entry_serves_endpoint(current, endpoint_url)
+            if (
+                current is not None
+                and model is None
+                and (endpoint_url is None or credential_pool_entry_serves_endpoint(current, endpoint_url))
+                and (bool(getattr(self, "_allow_circuit_fail_open", False)) or effective_circuit_state(current) != CIRCUIT_OPEN)
             ):
                 return current
-            available = _serving(self._available_entries(model=model)[0], endpoint_url)
+            available = self._eligible(self._available_entries(model=model)[0], endpoint_url)
             return next((e for e in available if current and e.id == current.id), next(iter(available), None))
 
     def reclaim(self, credential_id: str, *, model: Optional[str] = None) -> Optional[PooledCredential]:
@@ -582,8 +600,13 @@ class CredentialPoolSelectionMixin:
 
 def _health(row: dict[str, Any]) -> tuple:
     cooldowns = row.get("model_cooldowns")  # a model-only 429 changes nothing else on the row
-    return (row.get("last_status"), row.get("last_status_at"), row.get("status_cleared_at"),
-            tuple(sorted(cooldowns.items())) if isinstance(cooldowns, dict) else None)
+    return (
+        row.get("last_status"), row.get("last_status_at"), row.get("status_cleared_at"),
+        tuple(sorted(cooldowns.items())) if isinstance(cooldowns, dict) else None,
+        row.get("weight"), row.get("weight_updated_at"), row.get("health_updated_at"),
+        row.get("circuit_state"), row.get("circuit_open_until"),
+        row.get("success_count"), row.get("error_count"),
+    )
 
 
 def persisted_row(rows, entry_id: str) -> dict[str, Any]:
@@ -623,9 +646,8 @@ def with_disk_status(row: dict[str, Any], disk_entry: dict[str, Any]) -> dict[st
 
 
 def _reconciled(entry: PooledCredential, row: dict[str, Any], counters: bool, *, health: bool) -> PooledCredential:
-    """*entry* with the store *row*'s health when another process changed it (``health``) and its observation is the
-    newer one, the larger use count, and with ``counters`` its place in the order (a plain write keeps its own
-    round-robin move)."""
+    """*entry* with the store *row*'s health/weights when another process changed it and is newer."""
+    from agent.credential_pool_health import reconcile_health_extra
     from agent.credential_pool_timestamps import _parse_absolute_timestamp
     from hermes_cli.auth import _POOL_STATUS_FIELDS, _merge_disk_cooldown_state
     updates: dict[str, Any] = {}
@@ -633,12 +655,14 @@ def _reconciled(entry: PooledCredential, row: dict[str, Any], counters: bool, *,
         merged = _merge_disk_cooldown_state(entry.to_dict(), row, entry.provider)
         status = {f: merged.get(f) for f in _POOL_STATUS_FIELDS}
         status["last_status_at"] = _parse_absolute_timestamp(status["last_status_at"])
+        base_extra = dict(entry.extra)
         if (status["last_status"], status["last_status_at"]) != (entry.last_status, entry.last_status_at):
             sizing = {f: merged[f] for f in POOL_STATUS_EXTRA_FIELDS if f in merged}
-            updates = {**status, "extra": {**{k: v for k, v in entry.extra.items() if k not in POOL_STATUS_EXTRA_FIELDS},
-                                           **sizing}}
-        # Model cooldowns are health too: another pool's model-only 429 benches the model here as well, and a
-        # `hermes auth reset` run elsewhere cleared this pool's (#148937), which a later write must not put back.
+            updates = {**status}
+            base_extra = {**{k: v for k, v in base_extra.items() if k not in POOL_STATUS_EXTRA_FIELDS}, **sizing}
+        reconciled_extra = reconcile_health_extra(base_extra, row)
+        if reconciled_extra != entry.extra or "extra" in updates:
+            updates["extra"] = reconciled_extra
         cooldowns = merged.get("model_cooldowns") or None
         if cooldowns != (entry.model_cooldowns or None):
             updates["model_cooldowns"] = cooldowns
