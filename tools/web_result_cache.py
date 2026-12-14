@@ -13,11 +13,14 @@ import logging
 import re
 import threading
 import time
+import weakref
+from collections import OrderedDict
 import hermes_time
 from contextlib import suppress
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 from urllib.parse import urlparse
+from hermes_constants import hermes_home_key
 from utils import atomic_json_write
 
 logger = logging.getLogger(__name__)
@@ -26,6 +29,9 @@ logger = logging.getLogger(__name__)
 _LIMIT_BUCKETS = (10, 20, 50, 100)
 
 DEFAULT_TTL_MINUTES = 20
+_SEARCH_MAX_ENTRIES = 256
+_SEARCH_MAX_BYTES = 8 * 1024 * 1024
+_EXTRACT_MAX_BYTES = 64 * 1024 * 1024
 
 _INDEX_FILENAME = "extract-index.json"
 _INDEX_MAX_ENTRIES = 500  # oldest entries evicted past this
@@ -84,13 +90,25 @@ class SearchMemo:
     wait for (and share) the winner's response."""
 
     def __init__(self) -> None:
-        self._store: dict[tuple, tuple[float, dict]] = {}  # key -> (expires_at, response)
+        self._store: OrderedDict[tuple, tuple[float, bytes]] = OrderedDict()
+        self._bytes = 0
+        self._generation = 0
         self._store_lock = threading.Lock()
-        self._key_locks: dict[tuple, threading.Lock] = {}
+        # A caller holds a strong reference even between lookup and acquisition.
+        self._key_locks = weakref.WeakValueDictionary()
 
     @staticmethod
     def _key(provider: str, query: str, limit: int) -> tuple:
-        return (provider, normalize_query(query), bucket_limit(limit))
+        return (hermes_home_key(), provider, normalize_query(query), bucket_limit(limit))
+
+    def generation(self) -> int:
+        with self._store_lock:
+            return self._generation
+
+    def _discard(self, key: tuple) -> None:
+        hit = self._store.pop(key, None)
+        if hit is not None:
+            self._bytes -= len(hit[1])
 
     def lookup(self, provider: str, query: str, limit: int) -> Optional[dict]:
         if not cache_enabled():
@@ -99,42 +117,42 @@ class SearchMemo:
         with self._store_lock:
             hit = self._store.get(key)
             if hit is None or hermes_time.deadline_clock() >= hit[0]:
-                self._store.pop(key, None)
+                self._discard(key)
                 return None
-        logger.info("web_search cache hit: %r via %s", query, provider)
-        return _deep_copy(hit[1])
+            self._store.move_to_end(key)
+        return json.loads(hit[1])
 
-    def store(self, provider: str, query: str, limit: int, response: dict) -> None:
-        """Cache a SUCCESSFUL response for the bucketed key."""
+    def store(self, provider: str, query: str, limit: int, response: dict, *,
+              generation: Optional[int] = None) -> None:
         if not cache_enabled() or not isinstance(response, dict) or not response.get("success"):
             return
         key = self._key(provider, query, limit)
+        payload = json.dumps(response, separators=(",", ":")).encode()
+        expires = hermes_time.deadline_clock() + ttl_seconds()
         with self._store_lock:
-            now = hermes_time.deadline_clock()  # opportunistic expiry sweep bounds memory
-            for k in [k for k, (exp, _) in self._store.items() if now >= exp]:
-                del self._store[k]
-            self._store[key] = (now + ttl_seconds(), _deep_copy(response))
+            if generation is not None and generation != self._generation:
+                return
+            self._discard(key)
+            if len(payload) > _SEARCH_MAX_BYTES or len(key[2]) > 8192:
+                return
+            self._store[key] = (expires, payload)
+            self._bytes += len(payload)
+            while len(self._store) > _SEARCH_MAX_ENTRIES or self._bytes > _SEARCH_MAX_BYTES:
+                self._discard(next(iter(self._store)))
 
     def flight_lock(self, provider: str, query: str, limit: int) -> threading.Lock:
-        """Per-key lock held around lookup-miss → paid request → store."""
         key = self._key(provider, query, limit)
         with self._store_lock:
             lock = self._key_locks.get(key)
             if lock is None:
-                # Bound the lock table, but never evict a HELD lock: dropping one lets a concurrent
-                # identical request mint a fresh lock and issue a duplicate paid call. locked() is a
-                # safe snapshot under _store_lock because holders already have their reference.
-                # See #94618.
-                if len(self._key_locks) > 256:
-                    self._key_locks = {k: v for k, v in self._key_locks.items() if v.locked()}
                 lock = self._key_locks[key] = threading.Lock()
             return lock
 
     def clear(self) -> None:
-        """Drop all cached entries (tests; config changes)."""
         with self._store_lock:
             self._store.clear()
-            self._key_locks.clear()
+            self._bytes = 0
+            self._generation += 1
 
 
 search_memo = SearchMemo()
@@ -179,19 +197,32 @@ def _load_index() -> dict:
         return {}
 
 
-def _save_index(index: dict) -> None:
+def _save_index(index: dict) -> bool:
+    """Commit metadata before reclaiming evicted bodies under the writer lock."""
     if (d := _cache_dir()) is None:
-        return
-    path = d / _INDEX_FILENAME
+        return False
     try:
-        if len(index) > _INDEX_MAX_ENTRIES:
-            newest = sorted(index.items(), key=lambda kv: kv[1].get("fetched_at", 0), reverse=True)
-            index = dict(newest[:_INDEX_MAX_ENTRIES])
-        # CLI, gateway, cron, and subagents all write this index; the replace is atomic, so the worst case
-        # under concurrent writers is a lost insert, never a truncated index.
-        atomic_json_write(path, index, indent=None)
+        newest = sorted(index.items(), key=lambda kv: kv[1].get("fetched_at", 0), reverse=True)
+        kept = {}
+        used = 0
+        cutoff = time.time() - ttl_seconds()
+        for key, entry in newest:
+            size = max(0, int(entry.get("bytes", 0)))
+            if (len(kept) < _INDEX_MAX_ENTRIES and used + size <= _EXTRACT_MAX_BYTES
+                    and entry.get("fetched_at", 0) >= cutoff):
+                kept[key] = entry
+                used += size
+        atomic_json_write(d / _INDEX_FILENAME, kept, indent=None)
+        for key in index.keys() - kept.keys():
+            # Never follow the index's file field. Only derive dedicated cache names.
+            if re.fullmatch(r"[a-f0-9]{16}", key):
+                with suppress(OSError, ValueError):
+                    slug = _host_slug(index[key]["url"])
+                    (d / f"{slug}-{key}.cache.md").unlink(missing_ok=True)
+        return True
     except Exception as exc:
         logger.debug("Failed to save web extract cache index: %s", exc)
+        return False
 
 
 def _url_digest(url: str, format: Optional[str], provider: str = "") -> str:
@@ -301,7 +332,11 @@ def extract_cache_record_final_url(
     SSRF gates against the page it actually serves (a blocklist added after caching must still bite).
     Compare-and-set on *content*: when another fetch of the same key wrote its body in between (or this
     write was skipped), the entry is left alone rather than pairing that body with this final URL."""
-    with _index_lock:
+    from tools.skill_usage import skill_file_lock
+
+    if (root := _cache_dir()) is None:
+        return
+    with suppress(OSError), _index_lock, skill_file_lock(root / ".extract.lock"):
         index = _load_index()
         entry = index.get(_url_digest(url, format, provider))
         if entry is None or entry.get("content_sha256") != _content_sha(content):
@@ -324,15 +359,18 @@ def extract_cache_put(
         if len(content) > MAX_STORED_TEXT_CHARS or file_path is None:
             return False
         from utils.spill_safety import write_text_exclusive
-        write_text_exclusive(file_path, content, private=False, overwrite=True)
-        with _index_lock:
+        from tools.skill_usage import skill_file_lock
+
+        if len(content.encode("utf-8")) > _EXTRACT_MAX_BYTES:
+            return False
+        with _index_lock, skill_file_lock(file_path.parent / ".extract.lock"):
+            write_text_exclusive(file_path, content, private=False, overwrite=True)
             index = _load_index()
             index[_url_digest(url, format, provider)] = {
                 "url": url, "file": str(file_path), "title": title or "", "fetched_at": time.time(),
-                "content_sha256": _content_sha(content),
+                "content_sha256": _content_sha(content), "bytes": file_path.stat().st_size,
             }
-            _save_index(index)
-        return True
+            return _save_index(index)
     except Exception as exc:
         logger.debug("Failed to cache web extract for %s: %s", url, exc)
         return False

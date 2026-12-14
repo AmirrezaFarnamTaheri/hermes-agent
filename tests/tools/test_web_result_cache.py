@@ -336,3 +336,38 @@ def test_ttl_clamping(monkeypatch):
     assert wrc.ttl_seconds() == 1440 * 60.0   # ceiling 24h
     monkeypatch.setattr(wrc, "_web_config", lambda: {"cache_ttl_minutes": "bogus"})
     assert wrc.ttl_seconds() == 20 * 60.0     # default on garbage
+
+
+def test_pending_flight_survives_churn_and_clear():
+    memo = SearchMemo()
+    pending = memo.flight_lock("p", "q", 5)
+    for i in range(257):
+        memo.flight_lock("p", str(i), 5)
+    with pending:
+        assert memo.flight_lock("p", "q", 5) is pending
+        memo.clear()
+        assert memo.flight_lock("p", "q", 5) is pending
+
+
+def test_search_memo_bounds_and_invalidation(monkeypatch):
+    memo = SearchMemo()
+    monkeypatch.setattr(wrc, "_SEARCH_MAX_ENTRIES", 2, raising=False)
+    for q in "abc":
+        memo.store("p", q, 5, _ok_response())
+    assert memo.lookup("p", "a", 5) is None
+    generation = memo.generation()
+    memo.clear()
+    memo.store("p", "b", 5, _ok_response(), generation=generation)
+    assert memo.lookup("p", "b", 5) is None
+
+
+def test_eviction_reclaims_only_dedicated_bodies(_isolated_cache, monkeypatch):
+    monkeypatch.setattr(wrc, "_INDEX_MAX_ENTRIES", 2)
+    spill = _isolated_cache / "user.md"
+    spill.write_text("keep")
+    for key in "abc":
+        assert extract_cache_put(f"https://example.org/{key}", key)
+    assert len(list(_isolated_cache.glob("*.cache.md"))) == 2
+    assert extract_cache_get("https://example.org/a") is None
+    assert extract_cache_get("https://example.org/c")["content"] == "c"
+    assert spill.read_text() == "keep"
