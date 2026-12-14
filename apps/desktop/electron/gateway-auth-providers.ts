@@ -45,7 +45,8 @@ export function createGatewayAuthProvidersLookup(
   const maxEntries = options.maxEntries ?? GATEWAY_AUTH_PROVIDERS_CACHE_MAX
   const now = options.now ?? Date.now
   const cache = new Map<string, { providers: GatewayAuthProvider[]; expiresAt: number }>()
-  const inflight = new Map<string, Promise<GatewayAuthProvider[]>>()
+  type InflightEntry = { promise: Promise<GatewayAuthProvider[]>; invalidated: boolean }
+  const inflight = new Map<string, InflightEntry>()
 
   const gatewayAuthProviders = async function gatewayAuthProviders(
     baseUrl: string,
@@ -65,9 +66,10 @@ export function createGatewayAuthProvidersLookup(
 
     const pending = inflight.get(key)
     if (pending) {
-      return pending
+      return pending.promise
     }
 
+    const state: InflightEntry = { promise: Promise.resolve([]), invalidated: false }
     const request = (async (): Promise<GatewayAuthProvider[]> => {
       let providers: GatewayAuthProvider[] = []
       try {
@@ -78,36 +80,51 @@ export function createGatewayAuthProvidersLookup(
             .map((p: any) => ({ name: String(p.name || ''), supportsPassword: Boolean(p.supports_password) }))
             .filter((p: GatewayAuthProvider) => p.name)
         }
-        cache.delete(key)
-        cache.set(key, { providers, expiresAt: now() + ttlMs })
-        while (cache.size > maxEntries) {
-          const oldest = cache.keys().next().value
-          if (oldest === undefined) {
-            break
+        if (!state.invalidated) {
+          cache.delete(key)
+          cache.set(key, { providers, expiresAt: now() + ttlMs })
+          while (cache.size > maxEntries) {
+            const oldest = cache.keys().next().value
+            if (oldest === undefined) {
+              break
+            }
+            cache.delete(oldest)
           }
-          cache.delete(oldest)
         }
       } catch {
         // Optional metadata — an unreadable list keeps the strict guard.
       } finally {
-        inflight.delete(key)
+        if (inflight.get(key) === state) {
+          inflight.delete(key)
+        }
       }
       return providers
     })()
 
-    inflight.set(key, request)
+    state.promise = request
+    inflight.set(key, state)
     return request
   } as GatewayAuthProvidersLookup
 
   gatewayAuthProviders.clear = (baseUrl?: string) => {
     if (baseUrl === undefined) {
       cache.clear()
+      for (const entry of inflight.values()) {
+        entry.invalidated = true
+      }
+      inflight.clear()
       return
     }
     const prefix = `${baseUrl}\0`
     for (const key of Array.from(cache.keys())) {
       if (key === baseUrl || key.startsWith(prefix)) {
         cache.delete(key)
+      }
+    }
+    for (const [key, entry] of Array.from(inflight.entries())) {
+      if (key === baseUrl || key.startsWith(prefix)) {
+        entry.invalidated = true
+        inflight.delete(key)
       }
     }
   }

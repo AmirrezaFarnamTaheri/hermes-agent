@@ -71,4 +71,46 @@ describe('createGatewayAuthProvidersLookup', () => {
     await bounded('http://host-1')
     expect(seqFetch).toHaveBeenCalledTimes(4)
   })
+
+  it('fences cleared in-flight fetches so stale completions do not populate cache or clobber new requests', async () => {
+    const resolvers: Array<(val: unknown) => void> = []
+    const fetchJson = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve)
+        }),
+    )
+    const lookup = createGatewayAuthProvidersLookup(fetchJson)
+
+    const stalePromise = lookup('http://127.0.0.1:8080')
+    expect(fetchJson).toHaveBeenCalledTimes(1)
+
+    lookup.clear('http://127.0.0.1:8080')
+
+    const freshPromise = lookup('http://127.0.0.1:8080')
+    expect(fetchJson).toHaveBeenCalledTimes(2)
+
+    // Complete fresh request first, then late stale request — stale must not overwrite cache or fresh inflight state.
+    resolvers[1]({ providers: [{ name: 'fresh', supports_password: true }] })
+    await expect(freshPromise).resolves.toEqual([{ name: 'fresh', supportsPassword: true }])
+
+    resolvers[0]({ providers: [{ name: 'stale', supports_password: false }] })
+    await expect(stalePromise).resolves.toEqual([{ name: 'stale', supportsPassword: false }])
+
+    await expect(lookup('http://127.0.0.1:8080')).resolves.toEqual([{ name: 'fresh', supportsPassword: true }])
+    expect(fetchJson).toHaveBeenCalledTimes(2)
+
+    // Full clear() also fences in-flight requests from writing late results into the cache.
+    const pendingBeforeFullClear = lookup('http://127.0.0.1:9090')
+    expect(fetchJson).toHaveBeenCalledTimes(3)
+    lookup.clear()
+    resolvers[2]({ providers: [{ name: 'invalidated-by-full-clear', supports_password: false }] })
+    await expect(pendingBeforeFullClear).resolves.toEqual([
+      { name: 'invalidated-by-full-clear', supportsPassword: false },
+    ])
+    const p4 = lookup('http://127.0.0.1:9090')
+    expect(fetchJson).toHaveBeenCalledTimes(4)
+    resolvers[3]({ providers: [] })
+    await p4
+  })
 })

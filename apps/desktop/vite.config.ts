@@ -140,21 +140,54 @@ const emojibaseAssets = () => ({
 const KATEX_LEGACY_ASSET_RE = /^assets\/KaTeX_.*\.(?:woff|ttf)$/
 const KATEX_LEGACY_URL_RE = /,url\([^)]*KaTeX_[^)]*\.(?:woff|ttf)\)\s*format\(["'](?:woff|truetype)["']\)/g
 
-const katexWoff2Only = () => ({
-  name: 'hermes:katex-woff2-only',
-  enforce: 'post' as const,
-  generateBundle(_options: unknown, bundle: Record<string, { type: string; source?: string | Uint8Array }>) {
-    for (const [fileName, entry] of Object.entries(bundle)) {
-      if (KATEX_LEGACY_ASSET_RE.test(fileName)) {
-        delete bundle[fileName]
-        continue
+const katexWoff2Only = () => [
+  {
+    name: 'hermes:katex-woff2-only-pre',
+    enforce: 'pre' as const,
+    transform(code: string, id: string) {
+      const cleanId = id.split('?')[0]
+      if (!cleanId.endsWith('.css') || !code.includes('KaTeX_')) {
+        return null
       }
-      if (fileName.endsWith('.css') && entry.type === 'asset' && typeof entry.source === 'string') {
-        entry.source = entry.source.replace(KATEX_LEGACY_URL_RE, '')
+      const next = code.replace(KATEX_LEGACY_URL_RE, '')
+      return next === code ? null : { code: next, map: null }
+    }
+  },
+  {
+    name: 'hermes:katex-woff2-only',
+    enforce: 'post' as const,
+    generateBundle(
+      _options: unknown,
+      bundle: Record<string, { type: string; source?: string | Uint8Array; viteMetadata?: { importedAssets?: Set<string> } }>,
+    ) {
+      for (const [fileName, entry] of Object.entries(bundle)) {
+        if (KATEX_LEGACY_ASSET_RE.test(fileName)) {
+          delete bundle[fileName]
+          continue
+        }
+        if (entry.type === 'chunk' && entry.viteMetadata?.importedAssets) {
+          for (const asset of entry.viteMetadata.importedAssets) {
+            if (KATEX_LEGACY_ASSET_RE.test(asset)) {
+              entry.viteMetadata.importedAssets.delete(asset)
+            }
+          }
+        }
+        if (fileName.endsWith('.css') && entry.type === 'asset' && typeof entry.source === 'string') {
+          entry.source = entry.source.replace(KATEX_LEGACY_URL_RE, '')
+        }
+        if (fileName === 'renderer-manifest.json' && entry.type === 'asset' && typeof entry.source === 'string') {
+          const manifest = JSON.parse(entry.source) as Record<string, { assets?: string[] }>
+          for (const record of Object.values(manifest)) {
+            if (Array.isArray(record.assets)) {
+              record.assets = record.assets.filter(ref => !KATEX_LEGACY_ASSET_RE.test(ref))
+            }
+          }
+          entry.source = JSON.stringify(manifest, null, 2)
+        }
       }
     }
   }
-})
+]
 
 export default defineConfig(({ command }) => ({
   base: './',
