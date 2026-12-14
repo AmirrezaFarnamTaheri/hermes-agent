@@ -52,6 +52,8 @@ def _is_discord_token(candidate: str) -> bool:
 
 
 def _redact_discord_tokens(text: str, mask_fn) -> str:
+    if "mfa." not in text and "M" not in text and "N" not in text and "O" not in text:
+        return text
     parts, pos = [], 0
     for m in _DISCORD_TOKEN_RE.finditer(text):
         mfa = m.group(1) is not None
