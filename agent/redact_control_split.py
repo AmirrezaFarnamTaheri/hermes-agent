@@ -39,12 +39,12 @@ def _validated_strip_shadow(mod):
     return fn if callable(fn) else None
 
 
-def _load_rust_strip_shadow():
-    """Load compiled ``redact_control_split_rs.strip_shadow`` when present, else None."""
+def _load_rust_module():
+    """Load compiled ``redact_control_split_rs`` module when present, else None."""
     try:
-        fn = _validated_strip_shadow(importlib.import_module("redact_control_split_rs"))
-        if fn is not None:
-            return fn
+        mod = importlib.import_module("redact_control_split_rs")
+        if _validated_strip_shadow(mod) is not None:
+            return mod
     except (ImportError, OSError):
         pass
     pkg_dir = os.path.join(
@@ -65,10 +65,51 @@ def _load_rust_strip_shadow():
     except (ImportError, OSError):
         sys.modules.pop("redact_control_split_rs", None)
         return None
-    return _validated_strip_shadow(mod)
+    return mod if _validated_strip_shadow(mod) is not None else None
 
 
-_RUST_STRIP_SHADOW = _load_rust_strip_shadow()
+_RUST_MOD = _load_rust_module()
+_RUST_STRIP_SHADOW = _validated_strip_shadow(_RUST_MOD) if _RUST_MOD is not None else None
+_RUST_PREFIX_MATCHER_CLS = getattr(_RUST_MOD, "PrefixMatcher", None) if _RUST_MOD is not None else None
+_RUST_ASCII_MATCHER_CLS = getattr(_RUST_MOD, "AsciiKeywordMatcher", None) if _RUST_MOD is not None else None
+
+
+def make_prefix_matcher(prefixes):
+    """Build a compiled Rust ``PrefixMatcher`` when available, else None."""
+    cls = _RUST_PREFIX_MATCHER_CLS
+    if cls is None:
+        return None
+    try:
+        return cls(list(prefixes))
+    except (TypeError, ValueError, RuntimeError):
+        return None
+
+
+def make_ascii_keyword_matcher(keywords):
+    """Build a compiled Rust ``AsciiKeywordMatcher`` when available, else None."""
+    cls = _RUST_ASCII_MATCHER_CLS
+    if cls is None:
+        return None
+    try:
+        return cls(list(keywords))
+    except (TypeError, ValueError, RuntimeError):
+        return None
+
+
+def match_prefix_substring(text: str, matcher, prefixes: tuple[str, ...]) -> bool:
+    """Fast substring gate delegating to Rust ``PrefixMatcher`` when available, else Python."""
+    if matcher is not None:
+        try:
+            return matcher.matches(text)
+        except UnicodeEncodeError:
+            pass
+    return any(p in text for p in prefixes)
+
+
+def build_prefix_screen(patterns, extract_literal_prefix):
+    """Return ``(substrings_tuple, compiled_rust_matcher)`` for redaction prefix pre-screening."""
+    substrings = tuple(extract_literal_prefix(p) for p in patterns)
+    return substrings, make_prefix_matcher(substrings)
 
 
 def _py_strip_shadow(text: str) -> tuple[str, bytearray, list[int]]:
@@ -108,7 +149,8 @@ _strip_shadow = strip_shadow
 
 
 def mask_control_split_tokens(text: str, mask_fn, prefix_re: re.Pattern,
-                              sub_re: re.Pattern | None = None, skip=None) -> str:
+                              sub_re: re.Pattern | None = None, skip=None,
+                              has_inner_prefix=None) -> str:
     """Mask ``prefix_re`` tokens split by control chars or CSI sequences.
 
     The original span is replaced only when its live chars are all token-body chars and it does
@@ -125,11 +167,12 @@ def mask_control_split_tokens(text: str, mask_fn, prefix_re: re.Pattern,
         return text
     spans = []
     for pattern, skip_fn in ((prefix_re, None), (sub_re, skip)) if sub_re is not None else ((prefix_re, None),):
-        spans.extend(_candidate_spans(text, shadow, noise, orig_idx, pattern, prefix_re, skip_fn))
+        spans.extend(_candidate_spans(text, shadow, noise, orig_idx, pattern, prefix_re, skip_fn, has_inner_prefix))
     if not spans:
         return text
     if sub_re is not None:
-        spans.extend((m.start(1), m.end(1), True) for m in _iter_with_swallowed(sub_re, text)
+        spans.extend((m.start(1), m.end(1), True)
+                     for m in _iter_with_swallowed(sub_re, text, has_inner_prefix)
                      if skip is None or not skip(m, m.group(1)))
     out, pos = [], 0
     for start, end, plain in _union(spans):
@@ -143,9 +186,9 @@ def mask_control_split_tokens(text: str, mask_fn, prefix_re: re.Pattern,
     return "".join(out)
 
 
-def _candidate_spans(text, shadow, noise, orig_idx, pattern, prefix_re, skip):
+def _candidate_spans(text, shadow, noise, orig_idx, pattern, prefix_re, skip, has_inner_prefix=None):
     """``(start, end, False)`` spans of ``text`` to mask for each ``pattern`` match on ``shadow``."""
-    for m in _iter_with_swallowed(pattern, shadow):
+    for m in _iter_with_swallowed(pattern, shadow, has_inner_prefix):
         body, body_start = m.group(1), m.start(1)
         start = orig_idx[body_start]
         end = orig_idx[m.end(1) - 1] + 1
@@ -172,14 +215,17 @@ def _candidate_spans(text, shadow, noise, orig_idx, pattern, prefix_re, skip):
             yield start, end, False
 
 
-def _iter_with_swallowed(pattern: re.Pattern, text: str):
+def _iter_with_swallowed(pattern: re.Pattern, text: str, has_inner_prefix=None):
     """``pattern.finditer(text)`` plus each match that starts inside a yielded one and runs past
     its end."""
     for m in pattern.finditer(text):
         yield m
         pos = m.start(1) + 1
-        while (inner := pattern.search(text, pos)) is not None and inner.start(1) < m.end(1):
-            if inner.end(1) > m.end(1):
+        end = m.end(1)
+        if has_inner_prefix is not None and not has_inner_prefix(text[pos:end]):
+            continue
+        while (inner := pattern.search(text, pos)) is not None and inner.start(1) < end:
+            if inner.end(1) > end:
                 yield inner
                 break
             pos = inner.end(1)
@@ -196,11 +242,15 @@ def _union(spans) -> list:
     return merged
 
 
-def mask_prefix_matches(text: str, mask_fn, sub_re: re.Pattern, skip) -> str:
+def mask_prefix_matches(text: str, mask_fn, sub_re: re.Pattern, skip, has_inner_prefix=None) -> str:
     """Mask every ``sub_re`` match (and swallowed one, see ``_iter_with_swallowed``) that ``skip``
     keeps out; overlapping matches are masked as one span."""
     out, pos = [], 0
-    for start, end, _ in _union((m.start(1), m.end(1), True) for m in _iter_with_swallowed(sub_re, text) if not skip(m)):
+    for start, end, _ in _union(
+        (m.start(1), m.end(1), True)
+        for m in _iter_with_swallowed(sub_re, text, has_inner_prefix)
+        if not skip(m)
+    ):
         out += [text[pos:start], mask_fn(text[start:end])]
         pos = end
     out.append(text[pos:])

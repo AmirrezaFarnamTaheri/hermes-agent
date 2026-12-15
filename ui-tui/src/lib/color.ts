@@ -14,7 +14,6 @@ import {
   mix,
   parseColor,
   relativeLuminance,
-  type Rgb,
   toHex
 } from '@hermes/shared/color'
 
@@ -85,42 +84,6 @@ export function grayOf(color: string): string {
 
 /** Pull a color toward its own gray by `s` in [0,1] (1 = fully gray). */
 export const desaturate = (color: string, s: number) => mix(color, grayOf(color), s)
-
-const hueChannel = (p: number, q: number, t: number): number => {
-  const tt = t < 0 ? t + 1 : t > 1 ? t - 1 : t
-
-  if (tt < 1 / 6) {
-    return p + (q - p) * 6 * tt
-  }
-
-  if (tt < 1 / 2) {
-    return q
-  }
-
-  if (tt < 2 / 3) {
-    return p + (q - p) * (2 / 3 - tt) * 6
-  }
-
-  return p
-}
-
-/** HSL → RGB, inputs in [0,1]. */
-export function fromHsl(h: number, s: number, l: number): Rgb {
-  if (s === 0) {
-    const v = Math.round(l * 255)
-
-    return [v, v, v]
-  }
-
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s
-  const p = 2 * l - q
-
-  return [
-    Math.round(hueChannel(p, q, h + 1 / 3) * 255),
-    Math.round(hueChannel(p, q, h) * 255),
-    Math.round(hueChannel(p, q, h - 1 / 3) * 255)
-  ]
-}
 
 /**
  * Chainable form for multi-step derivations, e.g.

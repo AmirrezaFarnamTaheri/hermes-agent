@@ -19,6 +19,46 @@ fn error(message: String) -> PyErr {
     }
 }
 
+/// Case-sensitive multi-prefix byte scanner for fast redaction pre-gating.
+#[pyclass]
+struct PrefixMatcher {
+    inner: port::ByteDispatchMatcher,
+}
+
+#[pymethods]
+impl PrefixMatcher {
+    #[new]
+    fn new(prefixes: Vec<String>) -> Self {
+        Self {
+            inner: port::ByteDispatchMatcher::new(prefixes, false),
+        }
+    }
+
+    fn matches(&self, text: &str) -> bool {
+        self.inner.matches(text)
+    }
+}
+
+/// ASCII case-insensitive keyword scanner for zero-allocation redaction pre-gating.
+#[pyclass]
+struct AsciiKeywordMatcher {
+    inner: port::ByteDispatchMatcher,
+}
+
+#[pymethods]
+impl AsciiKeywordMatcher {
+    #[new]
+    fn new(keywords: Vec<String>) -> Self {
+        Self {
+            inner: port::ByteDispatchMatcher::new(keywords, true),
+        }
+    }
+
+    fn matches(&self, text: &str) -> bool {
+        self.inner.matches(text)
+    }
+}
+
 /// `strip_shadow`.
 #[pyfunction]
 #[pyo3(name = "strip_shadow", signature = (text))]
@@ -31,5 +71,7 @@ fn strip_shadow(py: Python<'_>, text: String) -> PyResult<(String, Py<PyBytes>, 
 #[pyo3(name = "_native")]
 fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(strip_shadow, m)?)?;
+    m.add_class::<PrefixMatcher>()?;
+    m.add_class::<AsciiKeywordMatcher>()?;
     Ok(())
 }
