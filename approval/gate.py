@@ -689,7 +689,7 @@ def save_reconciled_allowlist(patterns: set) -> set | None:
     entries by editing ``command_allowlist`` in config.yaml.
     """
     try:
-        from hermes_cli.config import is_managed, load_config, save_config
+        from hermes_cli.config import is_managed, load_config, save_config  # health: allow PLC0415 -- defer CLI configuration until a permanent grant is saved
         from hermes_cli.config_read_errors import FailedConfigRead  # health: allow PLC0415 -- lazy import keeps approval layer decoupled from CLI startup
         if is_managed():
             return None
@@ -709,7 +709,7 @@ def save_reconciled_allowlist(patterns: set) -> set | None:
             governing.update(merged)
         return merged
     except Exception as e:
-        logger.warning("Could not save allowlist: %s", e)
+        logger.warning("Could not save allowlist: %s", e, exc_info=True)
         return None
 
 
