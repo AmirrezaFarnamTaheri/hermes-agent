@@ -217,10 +217,19 @@ def test_strip_helper_is_a_noop_without_credentials(tmp_path):
     assert strip_cloned_single_use_oauth_grants(tmp_path) == {"pool": [], "providers": [], "files": []}
 
 
+def _symlink_store(target, alias):
+    try:
+        alias.symlink_to(target)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows requires symlink privileges for this fixture")
+        raise
+
+
 @pytest.mark.parametrize(
     "link",
     [
-        lambda target, alias: alias.symlink_to(target),
+        _symlink_store,
         lambda target, alias: os.link(target, alias),
     ],
     ids=["symlink", "hardlink"],
@@ -249,7 +258,7 @@ def test_strip_helper_fails_closed_when_root_store_cannot_be_resolved(fleet, mon
     _seed_codex_grant(root)
     before = (root / "auth.json").read_text()
     shared = _shared_profile(
-        fleet, "shared", link=lambda target, alias: alias.symlink_to(target))
+        fleet, "shared", link=_symlink_store)
     monkeypatch.setattr(
         hermes_constants, "get_default_hermes_root",
         lambda: (_ for _ in ()).throw(OSError("root unavailable")))
@@ -464,10 +473,10 @@ def test_auth_add_never_reports_added_for_a_row_the_store_did_not_keep(fleet, mo
     """"Added" is printed only for a credential the store holds afterwards."""
     from argparse import Namespace
 
-    from agent import credential_pool
+    from agent.credential_pool import pool
     from hermes_cli.auth_commands import auth_add_command
 
-    monkeypatch.setattr(credential_pool, "write_credential_pool", lambda *a, **kw: [])
+    monkeypatch.setattr(pool, "write_credential_pool", lambda *a, **kw: [])
     with pytest.raises(SystemExit, match="not saved"):
         auth_add_command(Namespace(
             provider="openrouter", auth_type="api-key", api_key="sk-or-v1-new", label="new", priority=None,
@@ -869,7 +878,7 @@ def test_heal_skips_profile_auth_json_symlinked_to_the_root_store(fleet):
     _seed_codex_grant(root)
     before = (root / "auth.json").read_text()
 
-    shared = _shared_profile(fleet, "shared", link=lambda target, alias: alias.symlink_to(target))
+    shared = _shared_profile(fleet, "shared", link=_symlink_store)
     fleet["use"](shared)
 
     assert heal_forked_single_use_oauth_grants("openai-codex") is None
@@ -912,7 +921,7 @@ def test_heal_leaves_an_aliased_anthropic_singleton_alone(fleet):
     kid = _profile(fleet, "kid")
     kid.mkdir(parents=True, exist_ok=True)
     (kid / "auth.json").write_text(json.dumps({"providers": {}, "credential_pool": {}}))
-    (kid / ".anthropic_oauth.json").symlink_to(root / ".anthropic_oauth.json")
+    _symlink_store(root / ".anthropic_oauth.json", kid / ".anthropic_oauth.json")
     before = (root / ".anthropic_oauth.json").read_text()
 
     fleet["use"](kid)

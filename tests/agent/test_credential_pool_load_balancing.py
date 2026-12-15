@@ -176,7 +176,6 @@ def test_atomic_select_and_lease_avoids_concurrent_collision():
 def test_circuit_breaker_open_half_open_single_probe_and_strict_enforcement(monkeypatch):
     now = 1_700_000_000.0
     monkeypatch.setattr("agent.credential_pool_health.time.time", lambda: now)
-    monkeypatch.setattr("agent.credential_pool.time.time", lambda: now)
 
     pool = CredentialPool(
         "openrouter",
@@ -219,7 +218,6 @@ def test_circuit_breaker_open_half_open_single_probe_and_strict_enforcement(monk
 def test_circuit_breaker_blocks_sole_open_unless_fail_open_enabled(monkeypatch):
     now = 1_700_000_000.0
     monkeypatch.setattr("agent.credential_pool_health.time.time", lambda: now)
-    monkeypatch.setattr("agent.credential_pool.time.time", lambda: now)
 
     pool = CredentialPool("openrouter", [_api_entry("solo", "only-key", priority=0)])
     for _ in range(3):
