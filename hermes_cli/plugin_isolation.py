@@ -128,6 +128,8 @@ def host_launcher(config: Optional[Mapping[str, Any]] = None, *, home: Any = Non
         from hermes_cli.managed_scope import apply_managed_overlay
         managed = contextvars.Context().run(apply_managed_overlay, {})  # no scope bound
         host = _plugins_config(managed).get("host")
+        if host is not None and not isinstance(host, Mapping):
+            raise ValueError("Managed plugins.host must be a mapping")
         if (isinstance(host, Mapping) and "launcher" in host) or run_elsewhere_refusal(home) is not None:
             return _launcher_in(managed)
     return _launcher_in(config)
@@ -135,6 +137,8 @@ def host_launcher(config: Optional[Mapping[str, Any]] = None, *, home: Any = Non
 
 def _launcher_in(config: Optional[Mapping[str, Any]]) -> list[str]:
     host = _plugins_config(config).get("host")
+    if host is not None and not isinstance(host, Mapping):
+        raise ValueError("plugins.host must be a mapping")
     launcher = host.get("launcher") if isinstance(host, Mapping) else None
     if launcher is None or launcher == [] or launcher == "":
         return []
