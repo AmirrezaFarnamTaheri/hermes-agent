@@ -88,12 +88,16 @@ it('samples an uninstrumented production renderer with a private runtime', async
   launch.spawns.length = 0
   vi.stubEnv('HERMES_DESKTOP_DEV_SERVER', 'http://localhost:5173')
   vi.stubEnv('HERMES_RUNTIME_DIR', 'personal-runtime')
+  vi.stubEnv('HERMES_DESKTOP_SKIP_PROTOCOL_REGISTRATION', '0')
+  vi.stubEnv('HERMES_DISABLE_LAZY_INSTALLS', '0')
   const instance = await startIsolatedInstance({ prod: true, passive: true, seedConfig: false })
   try {
     const [{ env }] = launch.spawns
     expect(env.HERMES_RUNTIME_DIR).toBe(join(env.HERMES_HOME, 'runtime'))
     expect(env.HERMES_DESKTOP_DEV_SERVER).toBeUndefined()
     expect(env.HERMES_DESKTOP_ISOLATED_BACKEND).toBe('1')
+    expect(env.HERMES_DESKTOP_SKIP_PROTOCOL_REGISTRATION).toBe('1')
+    expect(env.HERMES_DISABLE_LAZY_INSTALLS).toBe('1')
     expect(instance.connected).toBeNull()
     expect(launch.evaluations.join(' ')).not.toContain('__PERF_DRIVE__')
   } finally {

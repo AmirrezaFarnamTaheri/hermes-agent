@@ -140,7 +140,9 @@ The install count sums regular file lengths, skips symbolic links and counts har
 names separately. It excludes per-user data outside the root. For macOS use the .app directory.
 
 The optional spawn needs the Electron runtime, an available display and a free debug port
-9222. It uses the built renderer without copying profile settings and allows 15 seconds
+9222. The harness disables OS protocol registration and lazy plugin installs for spawned
+instances. This suppresses the default plugin catalog fetch. It does not sandbox network
+traffic. The resource probe uses the built renderer without copying profile settings and allows 15 seconds
 to settle. A normal release omits the connection probe. A sample is marked unverified
 unless the composer and gateway connection are present at both endpoints. Build with
 `VITE_PERF_PROBE=1` for connection evidence. Leave

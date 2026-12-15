@@ -380,6 +380,9 @@ export async function startIsolatedInstance({
     const env = {
       ...process.env,
       HERMES_HOME: home,
+      // A separate user-data directory alone does not isolate OS URL handlers or catalog preflight.
+      HERMES_DESKTOP_SKIP_PROTOCOL_REGISTRATION: '1',
+      HERMES_DISABLE_LAZY_INSTALLS: '1',
       ...(passive ? { HERMES_RUNTIME_DIR: join(home, 'runtime'), HERMES_DESKTOP_ISOLATED_BACKEND: '1' } : {}),
       // The app's dev-CDP resolver (electron/dev-cdp.ts) appends its own
       // remote-debugging-port switch AFTER argv, so on a non-default --port the
