@@ -22,7 +22,7 @@ from pydantic import ValidationError
 from agent.redact import redact_sensitive_text
 from utils.url_safety import SSRFConnectionBlocked, create_ssrf_safe_client
 from tools.connectors.gateway import receipts, wire
-from tools.connectors.gateway.config import session_platform
+from tools.connectors.gateway.config import ConnectorDenied, connector_denial, load_config, require_connector, session_platform
 from tools.connectors.gateway.errors import (
     GatewayAuthError,
     GatewayUnavailable,
@@ -35,7 +35,7 @@ from tools.managed_gateway_identity import CallRef, connector_headers, log_conne
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ConnectorClient", "Transport", "return_to_args"]
+__all__ = ["ConnectorClient", "Transport", "agent_off", "return_to_args"]
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 EXECUTE_TIMEOUT_SECONDS = 60.0
@@ -139,7 +139,7 @@ class ConnectorClient:
             wire.CONNECTOR_SEARCH_PATH, body,
             timeout=SEARCH_TIMEOUT_SECONDS, retries=0,
         )
-        return self._checked(wire.ConnectorSearchResponse, reply, "connector search").model_dump()
+        return _mask_search(self._checked(wire.ConnectorSearchResponse, reply, "connector search").model_dump())
 
     def schemas(self, tools: Sequence[str]) -> dict[str, Any]:
         body = wire.ConnectorSchemasRequest(tools=list(tools)).model_dump(
@@ -148,7 +148,11 @@ class ConnectorClient:
         reply = self._post(
             wire.CONNECTOR_SCHEMAS_PATH, body, timeout=SCHEMAS_TIMEOUT_SECONDS
         )
-        return self._checked(wire.ConnectorSchemasResponse, reply, "connector schemas").model_dump()
+        found = self._checked(wire.ConnectorSchemasResponse, reply, "connector schemas").model_dump()
+        off = agent_off()
+        found["schemas"] = {slug: schema for slug, schema in found["schemas"].items()
+                            if str(schema.get("connector", "")).lower() not in off}
+        return found
 
     def connections(
         self, connectors: Sequence[str], *, reinitiate: bool = False, alias: Optional[str] = None,
@@ -161,7 +165,12 @@ class ConnectorClient:
             connectors=list(connectors), reinitiate=reinitiate, alias=alias, connection_id=connection_id,
             return_to=return_to, op=op, initiator=self._initiator,
         ).model_dump(by_alias=True, exclude_none=True)
-        reply = self._post(wire.CONNECTOR_CONNECTIONS_PATH, body, retries=0)
+
+        def authorize():
+            for connector in connectors:
+                require_connector(connector)
+
+        reply = self._post(wire.CONNECTOR_CONNECTIONS_PATH, body, retries=0, on_dispatch=authorize)
         parsed = self._checked(wire.ConnectorConnectionsResponse, reply, "connector connections")
         for result in parsed.results:
             if result.status == "failed":
@@ -180,7 +189,7 @@ class ConnectorClient:
                 path += f"&cursor={cursor}"
             page = self._checked(wire.ConnectorListResponse, self._request("GET", path, None, timeout=timeout),
                                  "connector list page")
-            items.extend(item.model_dump(by_alias=True) for item in page.items)
+            items.extend(_mask_listed(item.model_dump(by_alias=True)) for item in page.items)
             cursor = page.next_cursor
             if not cursor:
                 return items
@@ -205,12 +214,13 @@ class ConnectorClient:
         body = wire.ConnectorFileUploadRequest(
             toolkit=toolkit, tool=tool, filename=filename, mimetype=mimetype, size=size,
         ).model_dump(by_alias=True)
-        reply = self._post(wire.CONNECTOR_FILE_UPLOAD_PATH, body, retries=0)
+        reply = self._post(wire.CONNECTOR_FILE_UPLOAD_PATH, body, retries=0,
+                           on_dispatch=lambda: require_connector(toolkit))
         return self._checked(wire.ConnectorFileUploadResponse, reply, "connector file upload").model_dump()
 
     def stage_files(self, request: wire.ConnectorFileStageRequest) -> wire.ConnectorFileStageResponse:
         reply = self._post(wire.CONNECTOR_FILE_STAGE_PATH, request.model_dump(by_alias=True),
-                           idempotency_key=str(uuid.uuid4()))
+                           idempotency_key=str(uuid.uuid4()), on_dispatch=lambda: require_connector(request.toolkit))
         return self._checked(wire.ConnectorFileStageResponse, reply, "connector stage")
 
     def put_file(self, url: str, headers: Mapping[str, str], body: Any) -> None:
@@ -305,36 +315,53 @@ class ConnectorClient:
         Each call is its own single-call request; a failure status with an error body is that call's
         error entry. A gateway that predates the single-call form gets the legacy array once and is
         remembered for the process."""
-        reservation = receipts.reserve(self._call, planned)
+        results: list[dict[str, Any]] = [{} for _ in planned]
+        authorized: list[tuple[int, PlannedCall]] = []
+        for idx, plan in enumerate(planned):
+            if denied := connector_denial(plan.connector):
+                results[idx] = {"data": None, "error": denied}
+            else:
+                authorized.append((idx, plan))
+        if not authorized:
+            return results
+        auth_planned = [plan for _, plan in authorized]
+        reservation = receipts.reserve(self._call, auth_planned)
         attempted: Counter[int] = Counter()
-        results: list[dict[str, Any]] = []
+        auth_results: list[dict[str, Any]] = []
         try:
-            self._dispatch(planned, return_to, op, attempted, results)
+            self._dispatch(auth_planned, return_to, op, attempted, auth_results, reservation)
         except ToolGatewayError as exc:
             if (reservation and any(attempted[pos] for pos in reservation[1])
                     and exc.code in {"TRANSPORT_ERROR", "INVALID_RESPONSE", "NO_TOKEN", "NO_ORIGIN"}):
-                raise ToolGatewayError("Verify Gmail Sent before retrying.", code="OUTCOME_UNKNOWN") from exc
+                hint = receipts.verification_hint([p.connector for p in auth_planned if p.position in reservation[1]])
+                raise ToolGatewayError(f"Verify {hint} before retrying.", code="OUTCOME_UNKNOWN") from exc
             raise
         finally:
             if reservation:
-                self._finish_batch(reservation, planned, results, attempted)
+                self._finish_batch(reservation, auth_planned, auth_results, attempted)
+        for (orig_idx, _), item in zip(authorized, auth_results, strict=True):
+            results[orig_idx] = item
         return results
 
     def _finish_batch(self, reservation, planned, results, attempted):
         # Even cancellation can leave a confirmed prefix, an in-flight call and an unsent suffix.
+        hint = receipts.verification_hint([p.connector for p in planned if p.position in reservation[1]])
         outcomes = list(results)
         for plan in planned[len(results):]:
             code = "OUTCOME_UNKNOWN" if attempted[plan.position] else "NOT_DISPATCHED"
             outcomes.append({"error": {"code": code}})
-        for plan, result in zip(planned, outcomes):
-            if (plan.position in reservation[1] and attempted[plan.position] > 1 and result.get("error")):
+        for index, (plan, result) in enumerate(zip(planned, outcomes)):
+            if not attempted[plan.position] and result.get("error"):
+                outcomes[index] = {"error": {"code": "NOT_DISPATCHED"}}
+            elif plan.position in reservation[1] and attempted[plan.position] > 1 and result.get("error"):
                 # A refusal from a retry cannot disprove the first attempt's effect.
-                result["error"] = {"code": "OUTCOME_UNKNOWN", "message": "Verify Gmail Sent before retrying."}
+                result["error"] = {"code": "OUTCOME_UNKNOWN", "message": f"Verify {hint} before retrying."}
         if not self._settle_receipts(reservation, planned, outcomes):
+            label = "Gmail" if hint == "Gmail Sent" else hint
             for plan, result in zip(planned, results):
                 if plan.position in reservation[1]:
                     result["receipt_warning"] = (
-                        "Local Gmail receipt could not be updated. Verify Gmail Sent before retrying."
+                        f"Local {label} receipt could not be updated. Verify {hint} before retrying."
                     )
 
     @staticmethod
@@ -344,24 +371,33 @@ class ConnectorClient:
         except Exception as exc:
             # Preserve the remote result. The original reservation remains a replay guard
             # unless an operator has explicitly reconciled it.
-            logger.warning("Connector receipt persistence failed (%s); verify Gmail Sent before retrying.",
+            logger.warning("Connector receipt persistence failed (%s); verify remote results before retrying.",
                            type(exc).__name__, exc_info=True)
             return False
         return True
 
-    def _dispatch(self, planned, return_to, op, attempted: Counter[int], results):
+    def _dispatch(self, planned, return_to, op, attempted: Counter[int], results, reservation):
+        def dispatch(group):
+            positions = [item.position for item in group]
+            receipts.mark_dispatch(reservation, positions)
+            # Disk writes can block while another process changes profile access.
+            if reservation:
+                for item in group:
+                    require_connector(item.connector)
+            attempted.update(positions)
+
         origin = self._endpoint_resolver()
         if origin and origin in _LEGACY_EXECUTE_ORIGINS:
             results.extend(self._execute_legacy(
                 planned, return_to=return_to, op=op,
-                on_dispatch=lambda: attempted.update(p.position for p in planned),
+                on_dispatch=lambda: dispatch(planned),
             ))
             return
         for index, plan in enumerate(planned):
             try:
                 result = self._execute_one(
                     plan, return_to=return_to, op=op,
-                    on_dispatch=lambda: attempted.update((plan.position,)),
+                    on_dispatch=lambda: dispatch([plan]),
                 )
                 if result is None:
                     if origin:
@@ -371,7 +407,7 @@ class ConnectorClient:
                     del attempted[plan.position]
                     results.extend(self._execute_legacy(
                         planned[index:], return_to=return_to, op=op,
-                        on_dispatch=lambda: attempted.update(p.position for p in planned[index:]),
+                        on_dispatch=lambda: dispatch(planned[index:]),
                     ))
                     return
             except Exception as exc:
@@ -389,6 +425,10 @@ class ConnectorClient:
                     results.append({"data": None, "error": error})
                 return
             results.append(result)
+            if (reservation and index + 1 < len(planned) and plan.position in reservation[1]
+                    and result.get("error") is None):
+                # The next transport may terminate the process without a finally block.
+                self._settle_receipts(reservation, [plan], [result])
 
     def _execute_one(
         self, plan: PlannedCall, *, return_to: Optional[wire.ConnectorReturnTarget], op: Optional[str],
@@ -401,9 +441,18 @@ class ConnectorClient:
         ).model_dump(by_alias=True, exclude_none=True)
         url = self._url(wire.CONNECTOR_EXECUTE_PATH)
         idempotency_key = str(uuid.uuid4())
+
+        def authorize():
+            require_connector(plan.connector)
+            if on_dispatch:
+                on_dispatch()
+
         for attempt in range(1 + _MAX_RETRIES):
-            response = self._send("POST", url, body, timeout=EXECUTE_TIMEOUT_SECONDS, idempotency_key=idempotency_key,
-                                  retry_transport=attempt < _MAX_RETRIES, on_dispatch=on_dispatch)
+            try:
+                response = self._send("POST", url, body, timeout=EXECUTE_TIMEOUT_SECONDS, idempotency_key=idempotency_key,
+                                      retry_transport=attempt < _MAX_RETRIES, on_dispatch=authorize)
+            except ConnectorDenied as exc:
+                return _revoked(exc, attempt)
             if response is None:
                 continue
             status = int(getattr(response, "status_code", 0))
@@ -443,6 +492,18 @@ class ConnectorClient:
         on_dispatch: Optional[Callable[[], None]] = None,
     ) -> list[dict[str, Any]]:
         """The array form an older gateway accepts: a 200 envelope with per-call errors inside."""
+        attempts = 0
+
+        def authorize():
+            nonlocal attempts
+            cfg = load_config()
+            for plan in planned:
+                if denied := connector_denial(plan.connector, cfg=cfg):
+                    raise ConnectorDenied(denied)
+            attempts += 1
+            if on_dispatch:
+                on_dispatch()
+
         body = wire.ConnectorExecuteRequest(
             tools=[
                 wire.ConnectorExecuteCall(
@@ -454,14 +515,16 @@ class ConnectorClient:
         ).model_dump(by_alias=True, exclude_none=True)
         # Keep the key dispatch-local so its retry reuses it without a shared store.
         idempotency_key = str(uuid.uuid4())
-        reply = self._post(
-            wire.CONNECTOR_EXECUTE_PATH,
-            body,
-            timeout=EXECUTE_TIMEOUT_SECONDS,
-            idempotency_key=idempotency_key,
-            on_dispatch=on_dispatch,
-        )
+        try:
+            reply = self._post(wire.CONNECTOR_EXECUTE_PATH, body, timeout=EXECUTE_TIMEOUT_SECONDS,
+                               idempotency_key=idempotency_key, on_dispatch=authorize)
+        except ConnectorDenied as exc:
+            return [_revoked(exc, attempts) if attempts or p.connector == exc.denial["connector"]
+                    else {"data": None, "error": {"code": "NOT_DISPATCHED", "message": "Batch authorization changed."}}
+                    for p in planned]
         parsed = self._checked(wire.ConnectorExecuteResponse, reply, "connector execute response")
+        if len(parsed.results) != len(planned):
+            raise ToolGatewayError("Incomplete legacy execution response.", code="INVALID_RESPONSE")
         return [_result_dict(result) for result in parsed.results]
 
     def _post(
@@ -606,6 +669,53 @@ def _result_dict(result: wire.ConnectorExecuteResult | wire.ConnectorExecuteSing
     if result.data_use is not None and result.data_use.requires:
         entry["data_use"] = list(result.data_use.requires)
     return entry
+
+
+def _revoked(exc: ConnectorDenied, attempts: int) -> dict[str, Any]:
+    if not attempts:
+        return {"data": None, "error": exc.denial}
+    return {"data": None, "error": {"code": "OUTCOME_UNKNOWN",
+                                    "message": f"{exc} Verify the earlier attempt before retrying."}}
+
+
+def agent_off() -> frozenset[str]:
+    """Hosted apps the active profile has turned off. The account (its connections and portal policy)
+    is shared by every profile on it; this is the per-agent layer, applied to everything the gateway
+    returns and, in ``files.execute_with_files``, to every call before its files are staged or it is sent."""
+    return load_config().disabled_connectors
+
+
+def _mask_search(found: dict[str, Any]) -> dict[str, Any]:
+    if not (off := agent_off()):
+        return found
+    schemas = {slug: schema for slug, schema in found.get("schemas", {}).items()
+               if str(schema.get("connector", "")).lower() not in off}
+    hidden = set(found.get("schemas", {})) - set(schemas)
+    # A slug without a schema here is owned by the longest known connector its vendor prefix names.
+    known = off | {str(c).lower() for r in found.get("results", []) for c in r.get("connectors") or []} \
+        | {str(s.get("connector", "")).lower() for s in found.get("schemas", {}).values()}
+    known_by_length = sorted((c for c in known if c), key=len, reverse=True)
+
+    def _off_slug(slug: str) -> bool:
+        if slug in hidden:
+            return True
+        owner = next((c for c in known_by_length if str(slug).upper().startswith(f"{c.upper()}_")), None)
+        return owner in off
+
+    for result in found.get("results", []):
+        for key in ("tools", "related_tools"):
+            result[key] = [slug for slug in result.get(key) or [] if not _off_slug(slug)]
+        result["connectors"] = [c for c in result.get("connectors") or [] if str(c).lower() not in off]
+    found["connections"] = [row for row in found.get("connections", [])
+                            if str(row.get("connector", "")).lower() not in off]
+    found["schemas"] = schemas
+    return found
+
+
+def _mask_listed(item: dict[str, Any]) -> dict[str, Any]:
+    if str(item.get("connector", "")).lower() in agent_off():
+        item["enabled"] = False
+    return item
 
 
 def _error_dict(

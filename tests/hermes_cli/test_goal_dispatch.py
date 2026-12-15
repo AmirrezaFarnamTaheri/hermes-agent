@@ -188,3 +188,23 @@ def test_double_dash_sets_control_word_goal_and_announces_the_replace():
     assert 'replaced' not in _dispatch(fresh, 'fresh objective').output
     _dispatch(fresh, '--dry-run the migration')
     assert goals.load_goal(mgr.session_id).goal == '--dry-run the migration'
+
+
+@pytest.mark.parametrize("surface", ["cli", "gateway", "tui"])
+def test_goal_limits_and_interruption_are_durable(surface, monkeypatch):
+    from hermes_cli.goals.accounting import meter_turn
+
+    mgr = goals.GoalManager("meter-" + surface)
+    execute = _surface(surface, mgr, monkeypatch)
+    execute("--max-cost 0.5 --max-seconds 600 --max-failures 2 verify the change")
+    mgr.refresh()
+    assert mgr.state.goal == "verify the change"
+    assert mgr.state.max_elapsed_seconds == 600
+    assert mgr.state.max_repeated_failures == 2
+    agent = SimpleNamespace(session_estimated_cost_usd=1.0)
+    with pytest.raises(KeyboardInterrupt), meter_turn(agent, mgr.session_id):
+        agent.session_estimated_cost_usd += 0.5
+        raise KeyboardInterrupt
+    mgr.refresh()
+    assert mgr.state.status == "paused"
+    assert mgr.state.spent_cost_usd == 0.5

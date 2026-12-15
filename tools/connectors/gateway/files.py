@@ -13,6 +13,7 @@ from typing import Any, Callable
 from tools.user_device.transfer import device_transfers_available
 from tools.user_device.transfer import device_transfer
 from tools.connectors.gateway.client import return_to_args
+from tools.connectors.gateway.config import ConnectorDenied, connector_denial, require_connector
 from agent.outbound_files import OutboundFileError, UploadScan
 from tools.connectors.gateway import wire
 from tools.connectors.gateway.downloads import Destination, save_outputs
@@ -137,13 +138,14 @@ def _upload(client, request, source, device):
         staged = stage(client, request)
         if staged.uploads:
             if source.local:
-                upload_files(client, source.local, staged.uploads)
+                upload_files(client, source.local, staged.uploads, toolkit=request.toolkit)
             else:
+                require_connector(request.toolkit)
                 device({"operation": "upload", "path": source.field.value, "mode": source.field.mode,
                         "uploads": [item.model_dump(by_alias=True) for item in staged.uploads]})
         return staged.model_dump(by_alias=True)["descriptor"]
     except ToolGatewayError as exc:
-        if exc.code in wire.FILE_ERROR_FAMILIES or exc.code == "TOOL_NOT_ALLOWED":
+        if isinstance(exc, ConnectorDenied) or exc.code in wire.FILE_ERROR_FAMILIES or exc.code == "TOOL_NOT_ALLOWED":
             raise
         raise ToolGatewayError("Could not stage the file. Retry the call.", code="FILE_UPLOAD_FAILED") from exc
 
@@ -196,6 +198,8 @@ def prepare(client, plan: PlannedCall, task: str, stack: ExitStack) -> PreparedC
     sources = [_source(f, task, device) for f in fields if f.kind == "upload"]
     requests = [_request(plan, source) for source in sources]
     for source, request in zip(sources, requests, strict=True):
+        if denied := connector_denial(plan.connector):
+            raise ToolGatewayError(denied["message"], code=denied["code"])
         _parent(args, source.field)[source.field.path[-1]] = _upload(client, request, source, device)
     return PreparedCall(replace(plan, arguments=args), target, device, tuple(p for s in sources for p in s.skipped))
 
@@ -225,14 +229,25 @@ def execute_with_files(client, planned: list[PlannedCall], task_id: str | None) 
     runnable = []
     with ExitStack() as stack:
         for slot, plan in enumerate(planned):
+            if denied := connector_denial(plan.connector):
+                results[slot] = {"data": None, "error": denied}  # refused before any file is staged or the call is sent
+                continue
             try:
                 runnable.append((slot, prepare(client, plan, task, stack)))
             except _FAILURES as exc:
                 results[slot] = _failure(exc, "FILE_UPLOAD_FAILED")
         if not runnable:
             return results
-        remote = client.execute([call.plan for _, call in runnable], **return_to_args())
-        for (slot, call), result in zip(runnable, remote or ()):
+        authorized = []
+        for slot, call in runnable:
+            if denied := connector_denial(call.plan.connector):
+                results[slot] = {"data": None, "error": denied}
+            else:
+                authorized.append((slot, call))
+        if not authorized:
+            return results
+        remote = client.execute([call.plan for _, call in authorized], **return_to_args())
+        for (slot, call), result in zip(authorized, remote or ()):
             try:
                 saved = save_outputs(client, result, call.target, call.device, task)
                 if call.skipped and isinstance(saved.get("data"), dict):

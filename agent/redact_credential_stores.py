@@ -8,6 +8,8 @@ classified as secret-bearing (``_is_secret_file_arg``). Also home to the rendere
 
 import re
 
+from agent.redact_control_split import make_ascii_keyword_matcher
+
 _SECRET_CFG_NAMES = r"(?:api[ _.\-]?key|token|secret|passwd|password|credential|auth)"
 # Rendered line-number prefix: ``5|line`` (read_file), ``6:line`` (grep -n), ``7-line`` (grep -A/-B/-C
 # context lines) and ``     8\tline`` (cat -n / nl: right-aligned number + TAB). Callers put the ONLY
@@ -15,18 +17,29 @@ _SECRET_CFG_NAMES = r"(?:api[ _.\-]?key|token|secret|passwd|password|credential|
 # the anchored passes quadratic on long indented lines (2s per 5k spaces).
 _LINE_NUMBER_GUTTER = r"(?:[0-9]+(?:[|:\-]|\t)[ \t]*)?"
 
+_ASSIGNMENT_KEYWORDS = ("cookie", "key", "token", "secret", "pass", "pw", "credential", "auth")
+_COLON_ASSIGNMENT_KEYWORDS = (*_ASSIGNMENT_KEYWORDS, "bearer")
+_RUST_ASSIGNMENT_MATCHER = make_ascii_keyword_matcher(_ASSIGNMENT_KEYWORDS)
+_RUST_COLON_ASSIGNMENT_MATCHER = make_ascii_keyword_matcher(_COLON_ASSIGNMENT_KEYWORDS)
 
-def may_have_assignment_key(text: str) -> bool:
-    """Necessary substrings for the equals-only passes in agent.redact._redact_assignments: every
-    cookie, ENV (``_SECRET_ENV_NAMES``, lowercase and glued names) and config (``_SECRET_CFG_NAMES``)
-    key holds one. A new keyword in those grammars belongs here too; test_redact_assignment_gate
-    derives their literal words and fails if one is missing. Unicode keeps the full regex path
-    because re.IGNORECASE folding is not ASCII lowercasing.
-    """
+
+def _has_ascii_keyword(text: str, matcher, keywords: tuple[str, ...]) -> bool:
     if not text.isascii():
         return True
+    if matcher is not None:
+        return matcher.matches(text)
     low = text.lower()
-    return any(word in low for word in ("cookie", "key", "token", "secret", "pass", "pw", "credential", "auth"))
+    return any(word in low for word in keywords)
+
+
+def may_have_assignment_key(text: str) -> bool:
+    """Necessary substrings for the equals-only passes in agent.redact._redact_assignments."""
+    return _has_ascii_keyword(text, _RUST_ASSIGNMENT_MATCHER, _ASSIGNMENT_KEYWORDS)
+
+
+def may_have_colon_assignment_key(text: str) -> bool:
+    """Necessary substrings for the colon-only JSON/YAML/repr passes in _redact_assignments."""
+    return _has_ascii_keyword(text, _RUST_COLON_ASSIGNMENT_MATCHER, _COLON_ASSIGNMENT_KEYWORDS)
 
 # AWS ``credential_process`` (``~/.aws/config`` / ``~/.aws/credentials``) holds the helper command that
 # fetches the credential, not the secret. Only the key of such a line below an INI ``[section]`` header is

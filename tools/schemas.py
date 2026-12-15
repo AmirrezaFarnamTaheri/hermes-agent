@@ -16,6 +16,7 @@ import threading
 import time
 from typing import Any, Optional
 
+from hermes_cli.nous_account import schema_account_probes
 from tools import context as tool_context, schema_sanitizer
 from tools.registry import (
     CHECK_FN_CACHE_BYPASS, check_fn_cache_epoch, check_fn_cache_scope, check_fn_verdict_window, discover_builtin_tools,
@@ -343,7 +344,7 @@ def _compute_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disa
     # Selection is per schema, not per process/profile. Kanban's local checks
     # are uncached; the outer definitions cache already keys on this selection.
     from tools.kanban_toolset_context import scoped_kanban_toolset_selection
-    with scoped_kanban_toolset_selection(enabled_toolsets):
+    with scoped_kanban_toolset_selection(enabled_toolsets), schema_account_probes():
         filtered_tools = _apply_dynamic_schemas(registry.get_definitions(tools_to_include, quiet=quiet_mode))
     global _last_resolved_tool_names
     _last_resolved_tool_names = [t["function"]["name"] for t in filtered_tools]

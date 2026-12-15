@@ -1,0 +1,138 @@
+name: Fork CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust-native:
+    name: Rust native (${{ matrix.os }})
+    if: github.repository != 'NousResearch/hermes-agent'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+      - run: rustup component add clippy rustfmt
+      - uses: ./.github/actions/setup-pm
+        with:
+          toolchain: python
+      - name: Check formatting, lint, and tests
+        shell: bash
+        run: |
+          PYO3_PYTHON="$HERMES_PYTHON" cargo fmt --manifest-path rust/Cargo.toml --check
+          PYO3_PYTHON="$HERMES_PYTHON" cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+          PYO3_PYTHON="$HERMES_PYTHON" cargo test --manifest-path rust/Cargo.toml
+
+  python-core:
+    name: Python core & security (${{ matrix.os }})
+    if: github.repository != 'NousResearch/hermes-agent'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+      - uses: ./.github/actions/setup-pm
+        with:
+          toolchain: python
+          test-environment: 'true'
+          extras: '[]'
+      - name: Require compiled Python accelerators on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          PYO3_PYTHON="$HERMES_PYTHON" cargo build --locked --manifest-path rust/Cargo.toml
+          for package in redact_control_split_rs text_utils_rs; do
+            cp "rust/target/debug/lib$package.so" "rust/${package//_/-}/python/$package/_native.so"
+          done
+          "$HERMES_PYTHON" - <<'PY'
+          from agent import redact_control_split as redact, repetition_guard as guard
+          assert redact._RUST_STRIP_SHADOW is not None
+          assert redact._RUST_PREFIX_MATCHER_CLS is not None
+          assert redact._RUST_ASCII_MATCHER_CLS is not None
+          assert guard._NATIVE_IS_REPETITION_DOMINATED is not None
+          PY
+      - name: Check runtime parity, lazy imports and bounded token estimates
+        shell: bash
+        run: |
+          unset HERMES_HOME HERMES_RUNTIME_DIR
+          bash scripts/run_tests.sh tests/agent/test_agent_runtime_optimizations.py \
+            tests/agent/test_token_memo_exact_key.py tests/agent/test_token_memo_lru_budget.py \
+            tests/agent/test_redact_control_split_native.py
+      - name: Run interruption and regression suites
+        shell: bash
+        run: |
+          unset HERMES_HOME HERMES_RUNTIME_DIR
+          bash scripts/run_tests.sh \
+            tests/utils/test_text_native_fallback.py \
+            tests/agent/test_credential_pool_load_balancing.py \
+            tests/agent/test_credential_pool_admission.py \
+            tests/contracts/authority/test_subagent_ledger_contract.py \
+            tests/persistence_sqlite/authority/test_coordination_delegations.py \
+            tests/tools/test_connector_agent_scope.py \
+            tests/tools/test_connector_auth_fail_closed.py \
+            tests/tools/test_connector_files.py \
+            tests/tools/test_skill_versions.py \
+            tests/tools/test_delegate_auto_resume_parent_wins.py \
+            tests/tools/test_delegate_auto_resume_silent.py \
+            tests/tools/test_connectors_execute_status.py \
+            tests/evals/test_evo_paired.py \
+            tests/hermes_cli/test_project_memory.py \
+            tests/hermes_cli/test_plugin_host_launcher.py \
+            tests/hermes_cli/test_goal_autonomous_budget.py \
+            tests/hermes_cli/test_goal_dispatch.py \
+            tests/tools/test_tool_backend_helpers.py \
+            tests/hermes_cli/test_nous_account.py \
+            tests/gateway/test_plugin_idle_task_housekeeping.py \
+            tests/persistence_sqlite/conversation_store/test_append_messages_batch.py \
+            tests/tools/test_write_approval.py \
+            tests/hermes_cli/test_goals.py \
+            tests/hermes_cli/test_goal_gates.py \
+            tests/approval/test_allowlist_legacy_config.py \
+            tests/approval/test_permanent_allowlist_live_reload.py \
+            tests/approval/test_expiring_grants.py \
+            tests/tools/test_delegate_control_actions.py \
+            -q
+
+  desktop-unit:
+    name: Desktop unit & bundle checks
+    if: github.repository != 'NousResearch/hermes-agent'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+      - uses: ./.github/actions/setup-pm
+        with:
+          toolchain: node
+      - name: Install workspace dependencies
+        shell: bash
+        run: pnpm --filter hermes... install --frozen-lockfile --ignore-scripts
+      - name: Run targeted Vitest suites
+        shell: bash
+        run: |
+          pnpm --dir apps/desktop exec vitest run \
+            src/app/capabilities/connectors/redesign/connections-redesign.test.tsx \
+            electron/gateway-auth-providers.test.ts \
+            src/lib/execution-authority.test.ts \
+            scripts/emoji-assets.test.mjs \
+            scripts/renderer-footprint.test.mjs \
+            src/app/chat/composer/hooks/use-emoji-completions.test.ts
+      - name: Build desktop
+        run: pnpm --dir apps/desktop run build
+      - name: Measure static assets and full desktop output
+        run: node apps/desktop/scripts/renderer-footprint.mjs apps/desktop/dist

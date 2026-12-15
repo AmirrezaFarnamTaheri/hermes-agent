@@ -135,16 +135,78 @@ def sanitize_tool_schemas(tools: list[dict]) -> list[dict]:
     return [_sanitize_single_tool(tool) for tool in tools] if tools else tools
 
 
+_IMMUTABLE_SCHEMA_TYPES = (str, int, float, bool, type(None))
+
+
+def _clone_plain(value: Any) -> Any:
+    """Fast clone for JSON-schema plain dicts/lists/primitives; falls back to copy.deepcopy."""
+    t = type(value)
+    if t in _IMMUTABLE_SCHEMA_TYPES:
+        return value
+    if t is dict:
+        return {k: _clone_plain(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_plain(v) for v in value]
+    return copy.deepcopy(value)
+
+
+def _collapse_nullable_dict_inplace(stripped: dict) -> dict:
+    """Iteratively collapse single-non-null anyOf/oneOf on a freshly cloned dict."""
+    changed = True
+    while changed:
+        changed = False
+        for key in _UNION_KEYS:
+            variants = stripped.get(key)
+            if not isinstance(variants, list):
+                continue
+            non_null = [item for item in variants if not _is_null_branch(item)]
+            if len(non_null) == 1 and len(non_null) != len(variants):
+                replacement = dict(non_null[0]) if isinstance(non_null[0], dict) else {}
+                replacement.setdefault("nullable", True)
+                _carry_union_meta(stripped, replacement, skip_default_on_ref=True)
+                stripped.clear()
+                stripped.update(replacement)
+                changed = True
+                break
+    return stripped
+
+
+def _finalize_sanitized_schema_inplace(node: Any) -> Any:
+    """In-place nullable union collapse (keep_nullable_hint=True) + $ref sibling strip on an isolated tree."""
+    t = type(node)
+    if t is list or isinstance(node, list):
+        for i, item in enumerate(node):
+            if isinstance(item, (dict, list)):
+                node[i] = _finalize_sanitized_schema_inplace(item)
+        return node
+    if not (t is dict or isinstance(node, dict)):
+        return node
+    for k, v in node.items():
+        if isinstance(v, (dict, list)):
+            node[k] = _finalize_sanitized_schema_inplace(v)
+    node = _collapse_nullable_dict_inplace(node)
+    # Collapse can expose a nested non-null branch whose own children still need finalizing;
+    # recursion already handled non-null branch dicts before replacement, so just drop forbidden $ref siblings.
+    if "$ref" in node:
+        for key in _REF_FORBIDDEN_SIBLINGS:
+            node.pop(key, None)
+    return node
+
+
 def _sanitize_single_tool(tool: dict) -> dict:
-    out = copy.deepcopy(tool)
-    fn = out.get("function") if isinstance(out, dict) else None
+    if not isinstance(tool, dict):
+        return _clone_plain(tool)
+    fn = tool.get("function")
     if not isinstance(fn, dict):
-        return out
+        return _clone_plain(tool)
+    out = {k: _clone_plain(v) for k, v in tool.items() if k != "function"}
+    new_fn = {k: _clone_plain(v) for k, v in fn.items() if k != "parameters"}
+    out["function"] = new_fn
     params = fn.get("parameters")
-    if not isinstance(params, dict):  # missing / non-dict → minimal valid shape
-        fn["parameters"] = _empty_object()
+    if not isinstance(params, dict):  # missing / non-dict -> minimal valid shape
+        new_fn["parameters"] = _empty_object()
         return out
-    name = fn.get("name", "<tool>")
+    name = new_fn.get("name", "<tool>")
     top = _sanitize_node(params, path=name)
     top = top if isinstance(top, dict) else {}  # guarantee an object with properties on top
     top["type"] = "object"
@@ -152,11 +214,13 @@ def _sanitize_single_tool(tool: dict) -> dict:
         top["properties"] = {}
     if not isinstance(top.get("required"), list):
         top["required"] = []
-    # The recursive pass only handles array-form ``type: [X, "null"]``; collapse anyOf unions
-    # here, keeping ``nullable: true`` so ``tools.arg_coercion._schema_allows_null`` still coerces.
-    top = strip_nullable_unions(top, keep_nullable_hint=True)
+    # _sanitize_node already allocated fresh dict/list containers; finalize and strip combinators in-place.
+    top = _finalize_sanitized_schema_inplace(top)
     top = _strip_top_level_combinators(top, path=name)
-    fn["parameters"] = _strip_ref_siblings(top)
+    if "$ref" in top:
+        for key in _REF_FORBIDDEN_SIBLINGS:
+            top.pop(key, None)
+    new_fn["parameters"] = top
     return out
 
 
@@ -345,7 +409,7 @@ def _sanitize_node(node: Any, path: str) -> Any:
                 for k, v in value.items()}
         elif key == "dependencies" and isinstance(value, dict):
             out[key] = {k: _sanitize_node(v, f"{path}.{key}.{k}") if isinstance(v, dict)
-                        else copy.deepcopy(v) for k, v in value.items()}
+                        else _clone_plain(v) for k, v in value.items()}
         elif key in {"items", "additionalProperties"}:
             # Bool ``additionalProperties`` is valid; bool ``items`` is non-standard but preserved.
             out[key] = value if isinstance(value, bool) else _sanitize_node(value, f"{path}.{key}")
@@ -355,12 +419,12 @@ def _sanitize_node(node: Any, path: str) -> Any:
             if key == "required" and prop_renames and isinstance(value, list):
                 out[key] = [prop_renames.get(r, r) if isinstance(r, str) else r for r in value]
             else:
-                out[key] = copy.deepcopy(value) if isinstance(value, (list, dict)) else value
+                out[key] = _clone_plain(value) if isinstance(value, (list, dict)) else value
         elif key in _SCHEMA_CHILD_KEYS:
             out[key] = _sanitize_node(value, f"{path}.{key}")
         else:
             # Defaults, consts and extension metadata are literal data, not schemas.
-            out[key] = copy.deepcopy(value)
+            out[key] = _clone_plain(value)
     if isinstance(props_in, dict):
         lifted = [prop_renames.get(k, k) for k, v in props_in.items()
                   if isinstance(v, dict) and v.get("required") is True]

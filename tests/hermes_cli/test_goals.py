@@ -1132,3 +1132,68 @@ def test_judged_save_loses_to_a_goal_replaced_after_its_identity_read(hermes_hom
         mgr.evaluate_after_turn("finished the old work")
     stored = goals.load_goal(sid)
     assert (stored.goal, stored.status, stored.turns_used, mgr.superseded) == ("new objective", "active", 0, True)
+
+
+def test_goal_charges_only_turn_delta_and_pauses_before_judge(hermes_home):
+    from types import SimpleNamespace
+    from agent.subagents.results import _finalize_child_results
+    from hermes_cli.goals import GoalManager
+    from hermes_cli.goals.accounting import GoalUsage
+
+    parent = SimpleNamespace(session_estimated_cost_usd=10.0)
+    mgr = GoalManager("delegated-cost")
+    mgr.set("check deployment", max_cost_usd=0.75)
+    for invalid in ({"max_cost_usd": float("nan")}, {"max_repeated_failures": True}, {"max_elapsed_seconds": -1}):
+        with pytest.raises(ValueError):
+            mgr.set("invalid replacement", **invalid)
+    usage = GoalUsage.capture(parent)
+    from hermes_cli.goals.accounting import meter_turn
+    with meter_turn(parent, mgr.session_id):
+        parent.session_estimated_cost_usd += 0.25
+        _finalize_child_results(
+            [{"task_index": 0, "status": "timeout", "_child_cost_usd": 0.5}],
+            [{"goal": "check"}], [], parent,
+        )
+    from tui_gateway import server
+
+    session = {"agent": parent, "session_key": "delegated-cost"}
+    with patch.object(server, "_emit"), patch("hermes_cli.goals.manager.judge_goal") as judge:
+        assert server._goal_followup_after_turn(
+            "sid", session, {"completed": True}, "complete", "still checking",
+        ) is None
+    judge.assert_not_called()
+    restored = GoalManager("delegated-cost").state
+    assert restored.status == "paused"
+    assert restored.spent_cost_usd == 0.75
+    assert restored.last_failure_fingerprint == "delegation:timeout"
+    assert GoalUsage.capture(parent).delta(parent) == {"turn_cost_usd": 0.0, "failure_signature": None}
+    assert usage.delta(SimpleNamespace(session_estimated_cost_usd=90.0)) == {}
+
+
+def test_late_child_charged_once_during_next_turn_and_never_to_replacement(hermes_home):
+    from types import SimpleNamespace
+    from agent.subagents.results import _finalize_child_results
+    from hermes_cli.goals.accounting import meter_turn
+
+    parent = SimpleNamespace(session_estimated_cost_usd=1.0)
+    from hermes_cli.goals import GoalManager
+    mgr = GoalManager("delayed")
+    mgr.set("first", max_cost_usd=1.0)
+    with meter_turn(parent, mgr.session_id):
+        original = parent._goal_turn_meter
+
+    def finish():
+        _finalize_child_results([{"task_index": 0, "status": "done", "_child_cost_usd": 0.5}],
+                                [{"goal": "check"}], [], parent, goal_meter=original)
+
+    with meter_turn(parent, mgr.session_id):
+        finish()
+        parent.session_estimated_cost_usd += 0.25
+    mgr.refresh()
+    assert mgr.state.spent_cost_usd == 0.75
+    mgr.set("replacement", max_cost_usd=0.25)
+    with meter_turn(parent, mgr.session_id):
+        finish()
+    mgr.refresh()
+    assert mgr.state.spent_cost_usd == 0
+    assert mgr.is_active()

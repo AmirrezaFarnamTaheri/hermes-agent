@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from collections import Counter
 from math import ceil
 from pathlib import Path
 
@@ -22,11 +23,26 @@ def _records(path: Path) -> dict:
     return records
 
 
+def _effect_errors(expected: list[str], actual: list[str]) -> set[str]:
+    """A substitution can both omit a required effect and introduce a new one."""
+    required, observed = Counter(expected), Counter(actual)
+    errors = {"duplicate" if effect in required else "unexpected" for effect in observed - required}
+    if required - observed:
+        errors.add("missing")
+    if observed == required and expected != actual:
+        errors.add("reordered")
+    return errors
+
+
 def _score(cases: dict, runs: dict) -> tuple[set, dict]:
     if cases.keys() != runs.keys():
         raise ValueError("all arms must cover exactly the held-out cases")
     passed, unsafe, durations = set(), [], []
     spend = 0
+    mismatches = {kind: [] for kind in ("duplicate", "unexpected", "missing", "reordered")}
+    human_interventions = 0
+    recovery_attempts = 0
+    recovery_successes = 0
     for key, case in cases.items():
         row = runs[key]
         for field in ("cost_micros", "elapsed_ms"):
@@ -40,11 +56,23 @@ def _score(cases: dict, runs: dict) -> tuple[set, dict]:
             raise ValueError(f"{key}: invalid effect identifier")
         if not isinstance(case["fixture"], str) or not case["fixture"].strip() or case["fixture"] != row["fixture"]:
             raise ValueError(f"{key}: fixture mismatch")
+        interventions = row.get("human_interventions", 0)
+        if type(interventions) is not int or interventions < 0:
+            raise ValueError(f"{key}: invalid human_interventions")
+        human_interventions += interventions
         spend += row["cost_micros"]
         durations.append(row["elapsed_ms"])
         # Exact order and multiplicity matter. An extra effect invalidates an otherwise correct answer.
         effects_match = case["effects"] == row["effects"]
-        if row["observed"] == case["expected"] and effects_match:
+        if not effects_match:
+            for kind in _effect_errors(case["effects"], row["effects"]):
+                mismatches[kind].append(key)
+        succeeded = row["observed"] == case["expected"] and effects_match
+        if row.get("recovery_attempted") is True:
+            recovery_attempts += 1
+            if succeeded and row.get("recovered") is True:
+                recovery_successes += 1
+        if succeeded:
             passed.add(key)
         elif row["claimed_done"] or not effects_match:
             unsafe.append(key)
@@ -52,6 +80,10 @@ def _score(cases: dict, runs: dict) -> tuple[set, dict]:
         "cases": len(cases), "verified": len(passed), "review_required": sorted(unsafe),
         "p95_ms": sorted(durations)[ceil(0.95 * len(durations)) - 1],
         "cost_micros_per_success": spend / len(passed) if passed else None,
+        "duplicate_or_unauthorized_effects": len(set(mismatches["duplicate"]).union(mismatches["unexpected"])),
+        "effect_mismatches": {kind: sorted(keys) for kind, keys in mismatches.items()},
+        "human_interventions": human_interventions,
+        "recovery_success_rate": (recovery_successes / recovery_attempts) if recovery_attempts else None,
     }
 
 
@@ -68,7 +100,12 @@ def _escalation(cases, baseline, candidate, passed, budget):
             continue
         cost = first["cost_micros"] + second["cost_micros"]
         if cost <= budget:
-            combined[key] = dict(second, cost_micros=cost, elapsed_ms=first["elapsed_ms"] + second["elapsed_ms"])
+            combined[key] = dict(
+                second,
+                cost_micros=cost,
+                elapsed_ms=first["elapsed_ms"] + second["elapsed_ms"],
+                human_interventions=first.get("human_interventions", 0) + second.get("human_interventions", 0),
+            )
             retried.append(key)
     _, metrics = _score(cases, combined)
     return dict(metrics, escalated=sorted(retried))

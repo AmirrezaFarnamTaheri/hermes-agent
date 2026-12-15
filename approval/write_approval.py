@@ -142,6 +142,17 @@ def valid_trial_counts(verified, total) -> bool:
     return type(total) is int and type(verified) is int and 0 <= verified <= total and total > 0
 
 
+def trial_passed(record: dict) -> bool:
+    """Only complete evidence bound to this proposal and an identified oracle permits approval."""
+    trial = record.get("trial")
+    return (isinstance(trial, dict)
+            and valid_trial_counts(trial.get("verified"), trial.get("cases"))
+            and trial["verified"] == trial["cases"]
+            and trial.get("digest") == skill_candidate_digest(record)
+            and isinstance(trial.get("oracle_digest"), str)
+            and re.fullmatch(r"[a-f0-9]{64}", trial["oracle_digest"]) is not None)
+
+
 def record_skill_trial(pending_id: str, digest: str, verified: int, total: int, *,
                        oracle_digest: str = "") -> None:
     if not valid_trial_counts(verified, total):

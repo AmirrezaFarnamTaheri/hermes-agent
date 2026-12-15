@@ -1,11 +1,15 @@
-"""Profile-local replay guard for managed Gmail sends with stable dispatch identities."""
+"""Profile-local replay guard and 5-state classification for guarded external connector mutations."""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import re
 import time
+import uuid
+from collections import Counter
 from pathlib import Path
+from typing import Any, Mapping, Optional, Sequence
 
 from hermes_constants import get_hermes_home
 from tools.connectors.gateway.errors import ToolGatewayError
@@ -13,6 +17,67 @@ from tools.skill_usage import skill_file_lock
 from utils import atomic_json_write
 
 _LIMIT = 1024
+
+_GUARDED_MUTATIONS: dict[str, frozenset[str]] = {
+    "gmail": frozenset({"GMAIL_SEND_EMAIL", "SEND_EMAIL"}),
+    "slack": frozenset({"SLACK_POST_MESSAGE", "POST_MESSAGE", "SEND_MESSAGE"}),
+    "discord": frozenset({"DISCORD_SEND_MESSAGE", "SEND_MESSAGE", "POST_MESSAGE"}),
+    "github": frozenset({
+        "GITHUB_CREATE_ISSUE", "CREATE_ISSUE",
+        "GITHUB_CREATE_PULL_REQUEST", "CREATE_PULL_REQUEST",
+        "GITHUB_CREATE_ISSUE_COMMENT", "CREATE_ISSUE_COMMENT",
+        "GITHUB_MERGE_PULL_REQUEST", "MERGE_PULL_REQUEST",
+    }),
+    "linear": frozenset({
+        "LINEAR_CREATE_ISSUE", "CREATE_ISSUE",
+        "LINEAR_CREATE_COMMENT", "CREATE_COMMENT",
+        "LINEAR_DELETE_ISSUE", "DELETE_ISSUE",
+    }),
+    "calendar": frozenset({
+        "CALENDAR_CREATE_EVENT", "CREATE_EVENT",
+        "CALENDAR_DELETE_EVENT", "DELETE_EVENT",
+    }),
+}
+
+_CONNECTOR_LABELS: dict[str, str] = {
+    "gmail": "Gmail",
+    "slack": "Slack",
+    "discord": "Discord",
+    "github": "GitHub",
+    "linear": "Linear",
+    "calendar": "Calendar",
+}
+
+_NON_DISPATCH_ERROR_CODES = frozenset({"TOOL_NOT_FOUND", "NOT_DISPATCHED", "CONNECTION_REQUIRED", "TOOL_NOT_ALLOWED"})
+
+
+def is_guarded_mutation(connector: str, tool: str) -> bool:
+    """Return True when *(connector, tool)* performs an external mutation guarded by replay receipts."""
+    slug = (connector or "").strip().lower()
+    action = (tool or "").strip().upper()
+    if action in _GUARDED_MUTATIONS.get(slug, ()):
+        return True
+    # Unknown actions have no trustworthy read-only declaration. Guard them
+    # unless the operation name matches a conventional read verb.
+    verb = action.removeprefix(slug.upper() + "_").split("_", 1)[0]
+    return verb not in {"GET", "LIST", "SEARCH", "FIND", "FETCH", "READ", "DESCRIBE", "LOOKUP"}
+
+
+def preview(planned):
+    """Describe effects without evaluating file inputs or starting transport."""
+    return [{"position": p.position, "connector": p.connector, "tool": p.tool,
+             "guarded": is_guarded_mutation(p.connector, p.tool)} for p in planned]
+
+
+def connector_label(connector: str) -> str:
+    """Return a clean display label for a connector receipt target."""
+    norm = (connector or "").strip().lower()
+    return _CONNECTOR_LABELS.get(norm, norm.capitalize() or "Connector")
+
+
+def _normalize_connector(connector: str) -> str:
+    norm = re.sub(r"[^a-z0-9_-]+", "_", (connector or "gmail").strip().lower()).strip("_")
+    return norm or "gmail"
 
 
 def _digest(value):
@@ -29,71 +94,263 @@ def _read(path: Path) -> dict:
     return records
 
 
-def _path():
-    return get_hermes_home() / "connector-receipts" / "gmail.json"
+def _path(connector: str = "gmail") -> Path:
+    return get_hermes_home() / "connector-receipts" / f"{_normalize_connector(connector)}.json"
+
+
+class _Reservation(tuple):
+    """3-tuple ``(primary_path, all_ids, started)`` preserving legacy unpacking plus per-connector metadata."""
+
+    token: str
+    paths_by_connector: dict[str, Path]
+    by_connector: dict[str, dict[int, str]]
+
+    def __new__(
+        cls,
+        primary_path: Path,
+        all_ids: dict[int, str],
+        started: float,
+        *,
+        token: str,
+        paths_by_connector: dict[str, Path],
+        by_connector: dict[str, dict[int, str]],
+    ) -> _Reservation:
+        inst = super().__new__(cls, (primary_path, all_ids, started))
+        inst.token = token
+        inst.paths_by_connector = paths_by_connector
+        inst.by_connector = by_connector
+        return inst
+
+
+def verification_hint(connectors: Sequence[str] | set[str]) -> str:
+    """Return operator verification advice appropriate to reserved guarded connectors."""
+    norms = {_normalize_connector(c) for c in connectors if c}
+    if not norms or norms == {"gmail"}:
+        return "Gmail Sent"
+    return ", ".join(connector_label(c) for c in sorted(norms))
 
 
 def reserve(call, planned):
-    """Reserve before sending. Never discard unknown effects to admit new work."""
+    """Reserve guarded external mutations per connector before dispatch."""
     if not call or not call.turn_id or not call.tool_call_id:
         return None
-    ids = {p.position: _digest([call.turn_id, call.tool_call_id, p.position])
-           for p in planned if p.connector.lower() == "gmail" and p.tool.upper() in {"GMAIL_SEND_EMAIL", "SEND_EMAIL"}}
-    if not ids:
+    by_connector: dict[str, dict[int, str]] = {}
+    fingerprints: dict[str, str] = {}
+    for p in planned:
+        if not is_guarded_mutation(p.connector, p.tool):
+            continue
+        conn = _normalize_connector(p.connector)
+        key = _digest([call.turn_id, call.tool_call_id, p.position])
+        by_connector.setdefault(conn, {})[p.position] = key
+        fingerprints[key] = _digest([p.tool, p.arguments])
+    if not by_connector:
         return None
-    path = _path()
-    fingerprints = {ids[p.position]: _digest([p.tool, p.arguments]) for p in planned if p.position in ids}
+    all_ids = {pos: key for cmap in by_connector.values() for pos, key in cmap.items()}
+    now = time.time()
+    paths_by_connector: dict[str, Path] = {}
+    token = uuid.uuid4().hex
+    batch = _digest([call.turn_id, call.tool_call_id])
+    written: list[tuple[Path, list[str]]] = []
+    try:
+        for conn, cmap in by_connector.items():
+            path = _path(conn)
+            paths_by_connector[conn] = path
+            label = "Gmail" if conn == "gmail" else connector_label(conn)
+            target = "Gmail Sent" if conn == "gmail" else label
+            with skill_file_lock(path.with_suffix(".lock")):
+                records = _read(path)
+                for key in cmap.values():
+                    if key in records:
+                        if len(planned) > 1 or records[key]["fingerprint"] != fingerprints[key]:
+                            raise ToolGatewayError(
+                                f"Prior send recorded. Batch blocked. Verify each operation in {label}.",
+                                code="OUTCOME_UNKNOWN",
+                            )
+                        if records[key]["state"] == "confirmed":
+                            raise ToolGatewayError(
+                                f"This {label} mutation already succeeded. Do not send again."
+                                if conn != "gmail"
+                                else "This Gmail send already succeeded. Do not send again.",
+                                code="ALREADY_SENT",
+                            )
+                        raise ToolGatewayError(f"Check {target} before taking further action.", code="OUTCOME_UNKNOWN")
+                records = {k: v for k, v in records.items() if v["state"] != "confirmed" or now - v["at"] < 7 * 86400}
+                if len(records) + len(cmap) > _LIMIT:
+                    raise ToolGatewayError(f"Review outstanding {label} receipts before sending.", code="RECEIPT_LIMIT")
+                for position, key in cmap.items():
+                    records[key] = {"at": now, "state": "unknown", "phase": "reserved", "token": token,
+                                    "batch": batch, "position": position, "fingerprint": fingerprints[key]}
+                atomic_json_write(path, records, mode=0o600, fsync_dir=True)
+                written.append((path, list(cmap.values())))
+    except Exception:
+        # Roll back newly written unknown reservations only if an earlier connector in the same reserve() failed validation.
+        for prev_path, added_keys in written:
+            with skill_file_lock(prev_path.with_suffix(".lock")):
+                cur = _read(prev_path)
+                for key in added_keys:
+                    if cur.get(key, {}).get("token") == token:
+                        cur.pop(key, None)
+                atomic_json_write(prev_path, cur, mode=0o600, fsync_dir=True)
+        raise
+    primary_path = paths_by_connector.get("gmail") or next(iter(paths_by_connector.values()))
+    return _Reservation(
+        primary_path,
+        all_ids,
+        now,
+        token=token,
+        paths_by_connector=paths_by_connector,
+        by_connector=by_connector,
+    )
+
+
+def mark_dispatch(reservation, positions):
+    """Fence stale writers before transport. Unknown legacy records are never reclaimable."""
+    if not reservation:
+        return
+    for conn, cmap in reservation.by_connector.items():
+        keys = [cmap[pos] for pos in positions if pos in cmap]
+        if not keys:
+            continue
+        path = reservation.paths_by_connector[conn]
+        with skill_file_lock(path.with_suffix(".lock")):
+            records = _read(path)
+            changed = False
+            for key in keys:
+                row = records.get(key, {})
+                if row.get("token") != reservation.token or row.get("state") != "unknown":
+                    raise ToolGatewayError("Reservation changed before dispatch.", code="OUTCOME_UNKNOWN")
+                if row.get("phase") == "reserved":
+                    row.update(phase="dispatching", dispatched_at=time.time())
+                    changed = True
+            if changed:
+                atomic_json_write(path, records, mode=0o600, fsync_dir=True)
+
+
+def release_unstarted(connector: str) -> int:
+    """Release only pre-transport records. Delayed writers must still match their token."""
+    path = _path(connector)
     with skill_file_lock(path.with_suffix(".lock")):
         records = _read(path)
-        for key in ids.values():
-            if key in records:
-                if len(planned) > 1 or records[key]["fingerprint"] != fingerprints[key]:
-                    raise ToolGatewayError("Prior send recorded. Batch blocked. Verify each operation in Gmail.",
-                                           code="OUTCOME_UNKNOWN")
-                if records[key]["state"] == "confirmed":
-                    raise ToolGatewayError("This Gmail send already succeeded. Do not send again.", code="ALREADY_SENT")
-                raise ToolGatewayError("Check Gmail Sent before taking further action.", code="OUTCOME_UNKNOWN")
-        now = time.time()
-        records = {k: v for k, v in records.items()
-                   if v["state"] != "confirmed" or now - v["at"] < 7 * 86400}
-        if len(records) + len(ids) > _LIMIT:
-            raise ToolGatewayError("Review outstanding Gmail receipts before sending.", code="RECEIPT_LIMIT")
-        for key in ids.values():
-            records[key] = {"at": now, "state": "unknown", "fingerprint": fingerprints[key]}
-        atomic_json_write(path, records, mode=0o600, fsync_dir=True)
-    return path, ids, now
+        cutoff = time.time() - 120
+        stale = [key for key, row in records.items() if row.get("state") == "unknown"
+                 and row.get("phase") == "reserved" and row.get("token") and row["at"] <= cutoff]
+        if stale:
+            for key in stale:
+                del records[key]
+            atomic_json_write(path, records, mode=0o600, fsync_dir=True)
+        return len(stale)
+
+
+def pending(connector: str) -> list[dict]:
+    """Return only operator-safe identity, timing and phase fields."""
+    return [dict(id=key, connector=connector, at=row["at"], phase=row.get("phase", "unknown"),
+                 batch=row.get("batch"), position=row.get("position"))
+            for key, row in _read(_path(connector)).items() if row["state"] == "unknown"]
 
 
 def settle(reservation, planned, results):
     if not reservation:
         return
-    path, ids, started = reservation
-    with skill_file_lock(path.with_suffix(".lock")):
-        records = _read(path)
-        for plan, result in zip(planned, results):
-            key = ids.get(plan.position)
-            if not key:
-                continue
-            if records.get(key, {}).get("at") != started:
-                raise ToolGatewayError("Receipt changed during dispatch. Verify Gmail Sent.", code="OUTCOME_UNKNOWN")
-            error = result.get("error")
-            if error is None:
-                records[key].update(at=time.time(), state="confirmed")
-            elif error.get("code") in {"TOOL_NOT_FOUND", "NOT_DISPATCHED", "CONNECTION_REQUIRED", "TOOL_NOT_ALLOWED"}:
-                records.pop(key, None)
-        atomic_json_write(path, records, mode=0o600, fsync_dir=True)
+    if hasattr(reservation, "paths_by_connector") and hasattr(reservation, "by_connector"):
+        _primary, _all_ids, started = reservation
+        paths_by_connector = reservation.paths_by_connector
+        by_connector = reservation.by_connector
+    else:
+        path, ids, started = reservation
+        first_conn = next((_normalize_connector(p.connector) for p in planned if p.position in ids), "gmail")
+        paths_by_connector = {first_conn: path}
+        by_connector = {first_conn: ids}
+    plan_by_pos = {p.position: (p, r) for p, r in zip(planned, results)}
+    for conn, cmap in by_connector.items():
+        if not plan_by_pos.keys() & cmap.keys():
+            continue
+        path = paths_by_connector[conn]
+        hint = "Gmail Sent" if conn == "gmail" else connector_label(conn)
+        with skill_file_lock(path.with_suffix(".lock")):
+            records = _read(path)
+            changed = False
+            for pos, key in cmap.items():
+                pair = plan_by_pos.get(pos)
+                if pair is None:
+                    continue
+                _plan, result = pair
+                row = records.get(key, {})
+                if (row.get("state") == "confirmed" and row.get("token") == getattr(reservation, "token", None)
+                        and result.get("error") is None):
+                    continue
+                if row.get("at") != started or row.get("token") != getattr(reservation, "token", None):
+                    raise ToolGatewayError(f"Receipt changed during dispatch. Verify {hint}.", code="OUTCOME_UNKNOWN")
+                error = result.get("error")
+                if error is None:
+                    records[key].update(at=time.time(), state="confirmed", phase="confirmed")
+                    changed = True
+                elif error.get("code") in _NON_DISPATCH_ERROR_CODES:
+                    records.pop(key, None)
+                    changed = True
+            if changed:
+                atomic_json_write(path, records, mode=0o600, fsync_dir=True)
 
 
-def reconcile(key: str, outcome: str):
-    """Only an operator who checked the mailbox should clear an interrupted send."""
-    path = _path()
+def classify_batch_outcomes(
+    planned: Sequence[Any],
+    results: Sequence[Mapping[str, Any]],
+    attempted: Optional[Counter[int]] = None,
+) -> dict[str, Any]:
+    """Classify each operation and overall batch into 5 canonical states."""
+    calls: list[dict[str, Any]] = []
+    states: set[str] = set()
+    for index, plan in enumerate(planned):
+        pos = getattr(plan, "position", index)
+        connector = _normalize_connector(getattr(plan, "connector", ""))
+        tool = str(getattr(plan, "tool", ""))
+        result = results[index] if index < len(results) else None
+        if not isinstance(result, Mapping) or not ({"data", "error"} & result.keys()):
+            missing = "NOT_DISPATCHED" if attempted is not None and not attempted[pos] else "OUTCOME_UNKNOWN"
+            result = {"error": {"code": missing}}
+        error = result.get("error")
+        if error is None and "data" in result:
+            state = "confirmed"
+            code = None
+        else:
+            code = str(error.get("code") or "PROVIDER_ERROR") if isinstance(error, Mapping) else "INVALID_RESPONSE"
+            if attempted and attempted[pos] > 1:
+                state = "unknown"
+            elif code in _NON_DISPATCH_ERROR_CODES:
+                state = "undispatched" if code == "NOT_DISPATCHED" else "failed"
+            elif code == "OUTCOME_UNKNOWN" or code in {"TRANSPORT_ERROR", "INVALID_RESPONSE"}:
+                state = "unknown"
+            elif code == "PARTIAL_SUCCESS":
+                state = "partial"
+            else:
+                state = "failed"
+        states.add(state)
+        calls.append({"position": pos, "connector": connector, "tool": tool, "state": state, "code": code})
+    if not calls:
+        summary = "undispatched"
+    elif states == {"confirmed"}:
+        summary = "confirmed"
+    elif states == {"undispatched"}:
+        summary = "undispatched"
+    elif "partial" in states or ("confirmed" in states and len(states) > 1):
+        summary = "partial"
+    elif "unknown" in states:
+        summary = "unknown"
+    else:
+        summary = "failed"
+    return {"summary": summary, "calls": calls}
+
+
+def reconcile(key: str, outcome: str, *, connector: str = "gmail"):
+    """Only an operator who verified the target system should clear an unknown receipt."""
+    path = _path(connector)
+    label = "Gmail" if _normalize_connector(connector) == "gmail" else connector_label(connector)
     with skill_file_lock(path.with_suffix(".lock")):
         records = _read(path)
         row = records.get(key)
-        if not row or row["state"] != "unknown" or time.time() - row["at"] < 120:
-            raise ValueError("Receipt missing, settled or too recent. Stop the sender and verify Gmail first.")
+        if not row or row["state"] != "unknown" or time.time() - row.get("dispatched_at", row["at"]) < 120:
+            raise ValueError(f"Receipt missing, settled or too recent. Stop the sender and verify {label} first.")
         if outcome == "sent":
-            row.update(at=time.time(), state="confirmed")
+            row.update(at=time.time(), state="confirmed", phase="confirmed")
         elif outcome == "not-sent":
             del records[key]
         else:
@@ -102,12 +359,30 @@ def reconcile(key: str, outcome: str):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Stop the sender and check Gmail Sent before resolving.")
-    parser.add_argument("--resolve", nargs=2, metavar=("ID", "sent|not-sent"))
+    parser = argparse.ArgumentParser(description="Stop the sender and check the target before resolving.")
+    parser.add_argument("--connector", default="gmail")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--resolve", nargs=2, metavar=("ID", "sent|not-sent"))
+    actions.add_argument("--release-unstarted", action="store_true")
+    actions.add_argument("--all", action="store_true", help="List unresolved items for every connector")
+    actions.add_argument("--preview", metavar="FILE", type=Path, help="Local JSON array of connector calls")
     options = parser.parse_args()
     if options.resolve:
-        reconcile(*options.resolve)
+        reconcile(*options.resolve, connector=options.connector)
+    elif options.release_unstarted:
+        print(json.dumps({"released": release_unstarted(options.connector)}))
+    elif options.preview:
+        from tools.connectors.gateway.merge import partition_calls
+
+        calls = json.loads(options.preview.read_text(encoding="utf-8-sig"))
+        if not isinstance(calls, list) or not calls:
+            parser.error("Expected an array of connector calls.")
+        parts = partition_calls(calls)
+        if parts.errors or parts.local:
+            parser.error("Expected only hosted connector calls.")
+        print(json.dumps(preview(parts.remote)))
     else:
-        for receipt, record in _read(_path()).items():
-            if record["state"] == "unknown":
-                print(receipt, time.ctime(record["at"]))
+        connectors = sorted(path.stem for path in _path().parent.glob("*.json")) if options.all else [options.connector]
+        for name in connectors:
+            for item in pending(name):
+                print(json.dumps(item))

@@ -16,6 +16,7 @@ import time
 from contextlib import suppress
 from functools import cached_property
 from pathlib import Path
+from hermes_cli.goals.accounting import meter_turn
 from rich import box as rich_box
 from rich.panel import Panel
 from typing import Optional
@@ -561,7 +562,9 @@ class CLIChatTurnMixin:
         try:
             from agent.notification_presentation import notification_turn
             muted = getattr(turn, "mute_notification_reply", False)
-            with notification_turn(self.agent, muted=muted, session_id=self.session_id):
+            with meter_turn(getattr(self, "agent", None), getattr(self, "session_id", None),
+                            manager=getattr(self, "_goal_manager", None)), notification_turn(
+                    self.agent, muted=muted, session_id=self.session_id):
                 turn.result = self.agent.run_conversation(
                     user_message=agent_message,
                     conversation_history=self.conversation_history[:-1],

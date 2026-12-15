@@ -58,6 +58,7 @@ class _Batch:
     # The delegation.auto_resume scheduler's continue: refused instead of run inline when it cannot detach (its
     # caller is not a turn, so a joined result would never reach the parent).
     detached_only: bool = False
+    goal_meter: Any = None
 
     def owner_kwargs(self) -> dict[str, Any]:
         """Steer/stop authority of the originating session, passed to every child run."""
@@ -116,13 +117,14 @@ def _report_child_done(parent_agent, spinner_ref, entry, tag, task_labels, n_tas
         with _quiet("Spinner update_text failed: %s"):
             spinner_ref.update_text(f"🔀 {'[' + tag + '] ' if tag else ''}{remaining} task{'s' if remaining != 1 else ''} remaining")
 
-def _record_finished_child(batch: _Batch, entry: Any, honor_parent_interrupt: bool) -> None:
+def _record_finished_child(batch: _Batch, entry: Any, honor_parent_interrupt: bool) -> Optional[str]:
     """Detached (background) unit: durably record a child on the unit's own row the moment it finishes, so an owner
     death before the unit's join — or anywhere before its durable completion write, the whole remaining window for a
     one-child unit — loses only children still running, never finished work (#116000). Best-effort by construction:
     ``record_unit_child`` never raises into the join."""
     if not honor_parent_interrupt and batch.unit_id and isinstance(entry, dict):
-        record_unit_child(batch.unit_id, entry)
+        return record_unit_child(batch.unit_id, entry)
+    return None
 
 
 def _waiting_on_resume(entry: dict[str, Any]) -> bool:
@@ -197,10 +199,10 @@ def _run_children_parallel(batch: _Batch, results: list, *, honor_parent_interru
                 entry = _entry_of(future, futures[future])
                 results.append(entry)
                 # Detached unit: a crash before the join must not lose children that already finished.
-                _record_finished_child(batch, entry, honor_parent_interrupt)
+                delivery = _record_finished_child(batch, entry, honor_parent_interrupt)
                 _report_child_done(parent_agent, spinner_ref, entry, _tag, task_labels, n_tasks, n_here - len(results))
                 if (not honor_parent_interrupt and batch.unit_id and entry.get("status") in SUBAGENT_FAILURE_STATUSES
-                        and len(results) < n_here and not _waiting_on_resume(entry)):
+                        and delivery != "dropped" and len(results) < n_here and not _waiting_on_resume(entry)):
                     # Detached unit, a sibling is still running: tell the parent NOW, not when the last one finishes.
                     # Non-durable and separate from the unit's final result (which is still delivered once). A child
                     # promised an automatic resume is not failed: it reports once, later (auto_resume).
@@ -239,7 +241,8 @@ def _execute_and_aggregate(batch: _Batch, *, honor_parent_interrupt: bool = True
         sid = getattr(children_by_index.get(entry.get("task_index")), "_subagent_id", None)
         if isinstance(sid, str) and sid:
             entry["subagent_id"] = sid
-    _finalize_child_results(results, batch.task_list, batch.children, batch.parent_agent)
+    _finalize_child_results(results, batch.task_list, batch.children, batch.parent_agent,
+                            goal_meter=batch.goal_meter)
     total_duration = round(time.monotonic() - batch.overall_start, 2)
     for entry in results:
         _idx = entry.get("task_index", -1)
@@ -495,7 +498,8 @@ def _dispatch_background(batch: _Batch) -> str:
         parent_session_id=getattr(parent_agent, "session_id", None), max_async_children=_get_max_async_children(),
     )
 
-    units = [replace(unit, refused=[]) for unit in _units_of(batch)]
+    meter = getattr(parent_agent, "__dict__", {}).get("_goal_turn_meter")
+    units = [replace(unit, refused=[], goal_meter=meter) for unit in _units_of(batch)]
     dispatched: list[tuple[_Batch, str]] = []
     inline_results: list[dict] = []
     slot_key: Optional[str] = None

@@ -107,6 +107,13 @@ fn strip_tool_metadata_text(text: String) -> PyResult<String> {
     strip_tool_metadata_text_inner(text).map_err(error)
 }
 
+/// `is_repetition_dominated`.
+#[pyfunction]
+#[pyo3(name = "is_repetition_dominated", signature = (text))]
+fn is_repetition_dominated(text: &str) -> bool {
+    port::is_repetition_dominated(text)
+}
+
 #[pymodule]
 #[pyo3(name = "_native")]
 fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -114,5 +121,6 @@ fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sanitize_display_text, m)?)?;
     m.add_function(wrap_pyfunction!(strip_unicode_tags, m)?)?;
     m.add_function(wrap_pyfunction!(strip_tool_metadata_text, m)?)?;
+    m.add_function(wrap_pyfunction!(is_repetition_dominated, m)?)?;
     Ok(())
 }

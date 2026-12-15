@@ -791,3 +791,33 @@ def test_control_rechecks_identity_after_lineage_lookup(monkeypatch, action):
         assert not getattr(replacement, "_delegate_stop_requested", False)
     finally:
         _unregister_subagent(sid)
+
+
+def test_list_task_snapshots_reports_live_and_finished_controls():
+    from agent.subagents.registry import _mark_subagent_resumable, list_task_snapshots
+
+    parent = _StubParent()
+    parent.session_id = "owner-1"
+    live_child = _StubChild(parent, accept_steer=True)
+    finished_child = _StubChild(parent, accept_steer=False)
+    finished_child.session_id = "sess-done"
+    finished_child._delegate_resume = {"route": {"model": "m"}}
+
+    _register("snap-live", live_child, owner_agent_session_id="owner-1", delegation_id="dlg-1")
+    _register("snap-done", finished_child, owner_agent_session_id="owner-1", delegation_id="dlg-2")
+    _register("snap-other", _StubChild(_StubParent()), owner_agent_session_id="owner-2")
+    retained = _unregister_subagent("snap-done", agent=finished_child)
+    _mark_subagent_resumable("snap-done", retained)
+    try:
+        owned = {row["subagent_id"]: row for row in list_task_snapshots(parent)}
+        assert set(owned) == {"snap-live", "snap-done"}
+        assert owned["snap-live"]["live"] is True
+        assert owned["snap-live"]["available_actions"] == ["stop", "steer"]
+        assert owned["snap-done"]["live"] is False
+        assert owned["snap-done"]["can_resume"] is True
+        assert owned["snap-done"]["available_actions"] == ["continue"]
+        listing = json.loads(_handle_control_action("list", None, None, parent))
+        assert [row["subagent_id"] for row in listing["resumable"]] == ["snap-done"]
+    finally:
+        _unregister_subagent("snap-live")
+        _unregister_subagent("snap-other")

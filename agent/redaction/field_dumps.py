@@ -10,8 +10,11 @@ dump runs as ``python dump.py``, whose output takes the ``code_file`` path.
 
 import re
 
+from agent.redact_control_split import make_ascii_keyword_matcher
 from agent.redact_credential_stores import _LINE_NUMBER_GUTTER
 from agent.redact_db_url import _DSN_PW_PLACEHOLDER_RE
+
+_RUST_FIELD_GATE = make_ascii_keyword_matcher(("field",))
 
 _YAML_CFG_NAMES = (
     r"(?:api[ _.\-]?key|token|secret|passwd|password|credential"
@@ -35,7 +38,15 @@ def redact_labelled_fields(text: str, mask, key_has_secret_keyword, has_password
     The key/value policy helpers are agent.redact's own, passed in by its caller so this module
     never imports the facade back.
     """
-    if ":" not in text or not _LABELLED_FIELD_RE.search(text):
+    if ":" not in text:
+        return text
+    if text.isascii():
+        if _RUST_FIELD_GATE is not None:
+            if not _RUST_FIELD_GATE.matches(text):
+                return text
+        elif "field" not in text.lower():
+            return text
+    if not _LABELLED_FIELD_RE.search(text):
         return text
 
     def _sub(m: "re.Match[str]") -> str:

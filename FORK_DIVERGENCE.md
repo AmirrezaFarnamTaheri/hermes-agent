@@ -1,0 +1,55 @@
+# Hermes fork integration
+
+The local integration combines fork main `d0121b63be` with the 15 commits through upstream `f5d5b38ca3`. The branch includes changes from #10 (`daba036c88`), #11 (`aff096cbd8`) and #12 (`b89ba1ff29`).
+
+## Ownership and retirement criteria
+
+| Area | Upstream contract | Fork behavior to retain until upstream has equivalent coverage |
+| --- | --- | --- |
+| Connector policy | Profile app switches, gateway entitlement and idempotency | Refuse broken policies and check authorization after credential refresh, before storage transfer and on retries. Preserve absent-profile defaults. |
+| External effects | Single-call requests and legacy arrays | Keep per-profile receipts for mutations and unclassified actions and stable call identities. Preserve confirmed results, block ambiguous writes, release unsent calls. |
+| Memory | Profile and project recall | Retain bounded history and provenance. Undo must never revive an old sharing grant. |
+| Goals | Parent already aggregates delegated usage | Settle parent deltas on turn exit and account for late child results separately. Keep caps opt-in and preserve them across compression. |
+| Skills | Existing approval and mutation locks | Snapshot approved edits, validate replacement trees, restore after interrupted publication. Require operator review of evaluation regressions. |
+| Monitoring | Active registry, session lineage, waiting entries and durable resume | Project owned live and resumable children in the existing list action. Recheck ownership when executing controls. |
+| Extensions | Existing plugin host and lifecycle | Keep lightweight imports and subprocess failure tests. Avoid a second extension registry. |
+| Runtime and desktop | Python fallback, optional PyO3, source desktop build | Keep differential tests, bounded memo batches, deferred imports, native load checks and renderer footprint checks. |
+
+## Interruption matrix
+
+| Failure | Expected evidence | Reproduction under `bash scripts/run_tests.sh` |
+| --- | --- | --- |
+| Broken or revoked profile during preparation, refresh or retry | Zero additional requests after denial. A previous attempt remains uncertain. | `tests/tools/test_connector_auth_fail_closed.py`, `tests/tools/test_connector_files.py` |
+| Interrupted batch or failed receipt persistence | Confirmed prefix, unknown in-flight item, unsent suffix. A replay cannot duplicate a guarded write. | `tests/tools/test_connectors_execute_status.py` |
+| Interrupted directory rename or approved edit | Fully restored tree and usable baseline | `tests/tools/test_skill_versions.py` |
+| Parent resumes or cancels during child recovery | Parent wins, no duplicate continuation or cross-session control | `tests/tools/test_delegate_auto_resume_parent_wins.py`, `tests/tools/test_delegate_auto_resume_silent.py`, `tests/tools/test_delegate_control_actions.py` |
+
+## Recovery and limits
+
+Run `python -m tools.connectors.gateway.receipts --preview FILE` on a JSON array of hosted calls with `name` and `arguments`. This local classification leaves payloads out of the output. Conventional read verbs are exempt. Unknown actions default to guarded.
+
+Stop the sender before reconciling. Run `python -m tools.connectors.gateway.receipts --all` in the affected profile. Use `--connector slack --release-unstarted` for reservations at least two minutes old that never reached dispatch. A delayed worker loses its reservation. For uncertain attempts, check the destination using the same account. Only after confirming the outcome, use `--connector slack --resolve ID sent` or `--connector slack --resolve ID not-sent` once the record is at least two minutes old. Leave inconclusive records unresolved. A new turn or tool-call ID can bypass replay protection.
+
+Skill rollback journals the directory exchange. The next approved mutation or explicit rollback can recover the previous tree or verify the published copy. Preserve the recovery directory if verification fails. Snapshots retain at most ten versions by default and support UTF-8 packages up to 2 MiB without links. File modes and empty directories are outside the snapshot format.
+
+Use `/goal --max-cost 0.5 --max-seconds 600 --max-failures 2 check deployment` to opt into pause thresholds. CLI, gateway and TUI settle estimated costs on turn exit. Detached settlement needs a surviving process and matching profile. An in-flight request can exceed a threshold. An upload already handed to a remote process cannot be recalled.
+
+Use `/approvals grants`, `/approvals expire SECONDS PATTERN` and `/approvals revoke PATTERN` for session grants. Use `/memory project why KEY` to inspect provenance. Equivalent spellings such as `DB.host` and `db_host` share a revision history.
+
+## Local measurements
+
+The Windows source build produced 4,804,823 bytes of static renderer dependencies and 31,598,229 bytes across the output tree, measured with `node apps/desktop/scripts/renderer-footprint.mjs apps/desktop/dist`. These numbers exclude an Electron installer. The six targeted desktop suites ran 71 tests. A repeatable release comparison needs the same platform, lockfile, branding and build mode.
+
+The warm token estimator on nested messages peaked at 26,976, 29,184 and 29,184 traced bytes for histories of 100, 2,000 and 10,000 messages in the local probe. The deterministic check limits fingerprint batches to 64. Retained cache bytes, process RSS and inputs with unusually large individual messages require separate measurements.
+
+The restart case exits a subprocess from inside a fake transport before cleanup can run. A second client reads the same profile and rejects the same operation without transport entry. This covers local persistence and leaves actual provider outcomes unverified.
+
+## Next integration check
+
+Compare `git diff --name-only f5d5b38ca3..upstream/main` with the files in the local patch before each sync. Check the actual merge result with the fork workflow. Retire fork code when upstream passes the same behavioral cases. Keep native import checks separate from fallback parity. Record token timing and traced allocation with `python -m evals.agent_runtime_benchmark`. Timing and total process memory depend on the machine.
+
+A local SQLite probe measured medians of 41.75 ms for 20 individual inserts and 3.32 ms for one batch over five samples with readback. The turn writer already batches messages. Three schema probes previously loaded an absent credential pool six times. The shared absence cache now limits this to one load per profile per traversal.
+
+## Open verification and development
+
+The fault tests use controlled transports. Live provider reconciliation, the complete multi-session objective, cross-platform installation size and idle resource comparisons remain unverified. Extension migration tooling, predictive allocation, automatic skill promotion and distributed scheduling remain outside this integration. The existing plugin host, session lineage and persistence services remain authoritative.

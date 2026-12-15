@@ -55,3 +55,31 @@ def test_differential_fuzz_strip_shadow_and_incomplete_native():
         assert rs_shadow == py_shadow
         assert bytes(rs_noise) == bytes(py_noise)
         assert rs_idx == py_idx
+
+
+def test_prefix_and_ascii_matchers_and_swallowed_inner_prefix():
+    import agent.redact as r
+
+    assert r._has_known_prefix_substring("Bearer sk-abc") is True
+    assert r._has_known_prefix_substring("\udce2sk-abc") is True
+    assert r._has_known_prefix_substring("clean log line") is False
+
+    pm = rcs.make_prefix_matcher(["sk-", "ghp_"])
+    if rcs._RUST_PREFIX_MATCHER_CLS is None:
+        assert pm is None
+    else:
+        assert pm is not None
+        assert pm.matches("Bearer sk-abc") is True
+        assert pm.matches("Bearer SK-abc") is False
+        assert pm.matches("clean log line") is False
+
+        am = rcs.make_ascii_keyword_matcher(["cookie", "authorization"])
+        assert am is not None
+        assert am.matches("X-Header Authorization: x") is True
+        assert am.matches("normal text") is False
+
+    # Swallowed match inside a glued identifier still triggers when has_inner_prefix is passed.
+    glued = "1//0something-sk-ant-api03-abcdefghijklmnop1234567890"
+    masked = redact_sensitive_text(glued, force=True)
+    assert "abcdefghijklmnop" not in masked
+    assert rcs.make_prefix_matcher(["a"]) is not None or rcs._RUST_PREFIX_MATCHER_CLS is None

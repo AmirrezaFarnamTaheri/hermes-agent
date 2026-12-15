@@ -15,6 +15,7 @@ from agent.memory_provider import ctx_bound
 from agent.outbound_files import UploadFile, UploadScan, scan_outbound_directory, scan_outbound_file
 from tools.connectors.gateway import wire
 from tools.connectors.gateway.client import ConnectorClient
+from tools.connectors.gateway.config import require_connector
 from tools.connectors.gateway.errors import GatewayUnavailable, ToolGatewayError
 from tools.connectors.gateway.file_paths import check_tree_paths
 
@@ -73,10 +74,12 @@ def stage(client: ConnectorClient, request: wire.ConnectorFileStageRequest) -> w
     return response
 
 
-def _put(client: ConnectorClient, source: UploadFile, upload: wire.StageUpload) -> None:
+def _put(client: ConnectorClient, source: UploadFile, upload: wire.StageUpload, toolkit: str | None) -> None:
     for attempt in range(4):
         try:
             with source.open() as stream:
+                if toolkit is not None:
+                    require_connector(toolkit)
                 client.put_file(upload.upload_url, upload.headers, stream if source.size else b"")
             return
         except ToolGatewayError as exc:
@@ -86,7 +89,8 @@ def _put(client: ConnectorClient, source: UploadFile, upload: wire.StageUpload) 
             time.sleep(0.25 * 2 ** attempt)
 
 
-def upload_files(client: ConnectorClient, source: UploadScan, uploads: list[wire.StageUpload]) -> None:
+def upload_files(client: ConnectorClient, source: UploadScan, uploads: list[wire.StageUpload],
+                 *, toolkit: str | None = None) -> None:
     by_path = {entry.path: entry for entry in source.files}
     for upload in uploads:
         require_storage(upload.upload_url)
@@ -99,7 +103,7 @@ def upload_files(client: ConnectorClient, source: UploadScan, uploads: list[wire
             if key.lower() == "content-length" and value != str(item.size):
                 raise ToolGatewayError("Upload length does not match.", code="FILE_CHECKSUM_MISMATCH")
     with ThreadPoolExecutor(max_workers=8, thread_name_prefix="connector-upload") as pool:
-        pending = [pool.submit(ctx_bound(_put), client, by_path[u.path], u) for u in uploads]
+        pending = [pool.submit(ctx_bound(_put), client, by_path[u.path], u, toolkit) for u in uploads]
         try:
             for future in pending:
                 future.result()

@@ -9,11 +9,18 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from hermes_cli import config as profile_config
+from hermes_cli.config_store import ConfigStore
+from hermes_cli.config_read_errors import FailedConfigRead
+from tools.connectors.gateway.errors import ToolGatewayError
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "MAX_CALLS_PER_DISPATCH",
     "ConnectorConfig",
+    "connector_allowed",
+    "connector_denial",
     "connectors_available",
     "ensure_guest_identity",
     "guest_identity_pending",
@@ -30,41 +37,123 @@ _FALSE_STRINGS = frozenset({"false", "0", "no", "off", ""})
 class ConnectorConfig:
 
     enabled: bool = True
+    # Hosted apps this profile (agent) may not see or call, though the account has them connected.
+    disabled_connectors: frozenset[str] = frozenset()
+    config_unreadable: bool = False
 
     @classmethod
     def from_raw(cls, raw: Any) -> ConnectorConfig:
-        """Malformed configuration falls back to the enabled default."""
+        """Absent settings use defaults. An invalid policy never grants access."""
+        if raw is None:
+            return cls()
         if isinstance(raw, bool):
             return cls(enabled=raw)
         if isinstance(raw, dict):
-            return cls(enabled=_coerce_bool(raw.get("enabled"), True))
-        return cls()
+            enabled = str(raw.get("enabled", True)).strip().lower()
+            off = raw.get("disabled_connectors", [])
+            if isinstance(off, str):
+                off = off.split(",")
+            if (enabled in _FALSE_STRINGS | {"true", "1", "yes", "on"}
+                    and isinstance(off, list) and all(isinstance(item, str) for item in off)):
+                return cls(enabled=enabled not in _FALSE_STRINGS,
+                           disabled_connectors=frozenset(item.strip().lower() for item in off if item.strip()))
+        return cls(enabled=False, config_unreadable=True)
 
 
-def _coerce_bool(value: Any, fallback: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return fallback
-    if isinstance(value, (int, float)):
-        return bool(value)
-    if isinstance(value, str):
-        return value.strip().lower() not in _FALSE_STRINGS
-    return fallback
+class ConnectorDenied(ToolGatewayError):
+    def __init__(self, denial: dict[str, str]):
+        super().__init__(denial["message"], code=denial["code"])
+        self.denial = denial
+
+
+def require_connector(connector: str) -> None:
+    if denied := connector_denial(connector):
+        raise ConnectorDenied(denied)
+
+
+def connector_denial(connector: Any, *, cfg: Optional[ConnectorConfig] = None) -> Optional[dict[str, str]]:
+    """Return an error payload dict when *connector* is not authorized to run, else ``None``."""
+    resolved = cfg if cfg is not None else load_config()
+    name = str(connector or "").strip()
+    slug = name.lower()
+    if resolved.config_unreadable:
+        return {
+            "code": "CONNECTOR_CONFIG_UNREADABLE",
+            "connector": name,
+            "message": f"Profile configuration could not be read; refusing {name or 'connector'} execution.",
+            "hint": "Fix or restore the active profile's config.yaml before retrying.",
+        }
+    if not resolved.enabled:
+        return {
+            "code": "CONNECTORS_DISABLED",
+            "connector": name,
+            "message": "Hosted connectors are disabled for this profile.",
+            "hint": "Enable tools.connectors in the active profile's config.yaml if this integration should run.",
+        }
+    if slug in resolved.disabled_connectors:
+        return {
+            "code": "CONNECTOR_OFF_FOR_AGENT",
+            "connector": name,
+            "message": f"The {name} app is turned off for this agent, so it cannot be used here.",
+            "hint": "Do not retry under any other name. Only the user can turn it on for this agent, "
+                    "in its Connections settings.",
+        }
+    return None
+
+
+def connector_allowed(connector: Any) -> bool:
+    """Whether the active profile may use this hosted app. Fails closed when configuration is unreadable."""
+    return connector_denial(connector) is None
+
+
+def set_connector_allowed(connector: str, allowed: bool) -> None:
+    """Turn one hosted app on or off for the active profile only. The read and the write share the
+    config mutation lock, and on a local file the write is checked against the version read, retried
+    on a conflict, so two switches at once (in this process or the CLI beside it) keep both entries.
+    A bare ``tools.connectors: false`` is kept as ``enabled: false``, never widened to the enabled default."""
+    from hermes_cli.config_backend import (  # health: allow PLC0415 -- config backend stays off this module's import path
+        CONFIG_MUTATION_LOCK, ConfigVersionConflictError, supports_file_tooling)
+
+    slug = connector.strip().lower()
+    store = ConfigStore.active()
+    for _attempt in range(5):
+        with CONFIG_MUTATION_LOCK:
+            cas = supports_file_tooling()
+            version = store.cas_version() if cas else None
+            tools = store.read_unbuffered().get("tools")
+            raw = tools.get("connectors") if isinstance(tools, dict) else None
+            config = ConnectorConfig.from_raw(raw)
+            off = set(config.disabled_connectors)
+            off.discard(slug) if allowed else off.add(slug)
+            change = ({"tools.connectors.disabled_connectors": sorted(off)} if isinstance(raw, dict)
+                      else {"tools.connectors": {"enabled": config.enabled, "disabled_connectors": sorted(off)}})
+            try:
+                if cas:
+                    store.patch_keys(set_keys=change, expected_version=version)
+                else:
+                    store.patch_keys(set_keys=change)
+                return
+            except ConfigVersionConflictError:
+                continue
+    raise ConfigVersionConflictError()
 
 
 def load_config() -> ConnectorConfig:
     try:
-        from hermes_cli.config import load_config_readonly as _load
-
-        cfg = _load() or {}
-        tools_cfg = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else {}
-        if not isinstance(tools_cfg, dict):
-            tools_cfg = {}
-        return ConnectorConfig.from_raw(tools_cfg.get("connectors"))
-    except Exception as e:
-        logger.debug("Failed to load connector config: %s", e)
-        return ConnectorConfig.from_raw(None)
+        # Merging defaults replaces an explicit null section with enabled settings.
+        raw = profile_config.read_raw_config_readonly()
+        tools_raw = raw.get("tools", {})
+        if (isinstance(raw, FailedConfigRead) or not isinstance(tools_raw, dict)
+                or tools_raw.get("connectors", True) is None):
+            return ConnectorConfig(enabled=False, config_unreadable=True)
+        cfg = profile_config.load_config_readonly()
+        if isinstance(cfg, dict) and not isinstance(cfg, FailedConfigRead):
+            tools = cfg.get("tools", {})
+            if isinstance(tools, dict) and tools.get("connectors", True) is not None:
+                return ConnectorConfig.from_raw(tools.get("connectors"))
+    except Exception as exc:  # health: allow BLE001 -- backend exceptions must deny access without logging raw profile text
+        logger.warning("Cannot read connector policy (%s)", type(exc).__name__)
+    return ConnectorConfig(enabled=False, config_unreadable=True)
 
 
 def managed_tools_rolled_out() -> bool:

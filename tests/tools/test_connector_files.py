@@ -117,6 +117,23 @@ def _pdf(path: Path, body=b"%PDF-1.4 local") -> Path:
     return path
 
 
+def test_revocation_after_presign_prevents_storage_put(tmp_path):
+    from tools.connectors.gateway.config import set_connector_allowed
+
+    class RevokingGateway(Gateway):
+        def request(self, method, url, **kwargs):
+            response = super().request(method, url, **kwargs)
+            if url.endswith("/files/upload"):
+                set_connector_allowed("gmail", False)
+            return response
+
+    gateway, storage = RevokingGateway(), Storage()
+    entry = _execute(gateway, storage, {"attachment": str(_pdf(tmp_path / "q3.pdf"))})
+    assert not storage.requests
+    assert "execute" not in gateway.routes()
+    assert "CONNECTOR_OFF_FOR_AGENT" in json.dumps(entry)
+
+
 def test_describe_shows_paths_and_records_both_attachment_shapes():
     class Client:
         def schemas(self, slugs):

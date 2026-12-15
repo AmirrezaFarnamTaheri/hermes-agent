@@ -325,3 +325,10 @@ If you find a judge verdict unconvincing, the reason text in the `↻ Continuing
 ## Attribution
 
 `/goal` is Hermes' take on the **Ralph loop** pattern. The user-facing design — keep a goal alive across turns, don't stop until it's achieved, with create/pause/resume/clear controls — was popularised and shipped in [Codex CLI 0.128.0](https://github.com/openai/codex) by Eric Traut on OpenAI's Codex team. Our implementation is independent (central `CommandDef` registry, session-store `state_meta` persistence, auxiliary-client judge, adapter-FIFO continuation on the gateway side) but the idea is theirs. Credit where credit's due.
+
+
+## Optional resource limits
+
+Run `/goal --max-cost 2.50 --max-seconds 900 --max-failures 3 verify the release` to pause after reaching any of the three limits. Options precede the objective and can be used separately. Use `/goal status` to inspect usage.
+
+The estimated dollar amount includes child costs rolled into the parent during the turn. Elapsed time runs from goal creation. The failure count tracks consecutive turns reporting the same delegation failure class. An intervening successful turn clears the streak. Hermes checks usage at turn boundaries, including when an exception unwinds the turn. A turn can exceed the threshold. Work still running in the background and abrupt process termination can leave costs unrecorded. Resuming a goal preserves its cumulative usage.

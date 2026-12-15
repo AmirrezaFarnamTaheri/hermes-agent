@@ -15,8 +15,10 @@ from dataclasses import dataclass
 import hashlib
 import importlib
 import logging
+import math
 import os
 import threading
+import time
 from typing import Any, Iterable, Optional
 
 import hermes_yaml as yaml
@@ -55,6 +57,7 @@ _YOLO_MODE_FROZEN: bool = is_truthy_value(os.getenv("HERMES_YOLO_MODE", ""))
 
 _lock = threading.RLock()  # re-entrant: a card settle checks and resolves under one hold
 _session_approved: dict[str | tuple[str, str], set] = {}
+_session_grant_expiries: dict[str | tuple[str, str], dict[str, float]] = {}
 _session_yolo: set[tuple[str, str]] = set()
 # Session keys whose launch YOLO (`hermes chat --yolo` session policy) was already seeded by
 # ``approval.yolo.apply_launch_yolo``: once per boundary, so a later `/yolo` off sticks.
@@ -319,10 +322,92 @@ def get_pending_gateway_approval(session_key: str) -> dict | None:
         return dict(queue[0].data)
 
 
-def approve_session(session_key: str, pattern_key: str):
-    """Approve a pattern for this session and the profile executing it."""
+def _prune_expired_grants_locked(grant_key: str | tuple[str, str], now: Optional[float] = None) -> int:
+    """Drop expired TTL grants for *grant_key*. Callers hold ``_lock``."""
+    expiries = _session_grant_expiries.get(grant_key)
+    if not expiries:
+        return 0
+    cur = time.monotonic() if now is None else now
+    expired = [pattern for pattern, deadline in expiries.items() if cur >= deadline]
+    if not expired:
+        return 0
+    session = _session_approved.get(grant_key)
+    for pattern in expired:
+        expiries.pop(pattern, None)
+        if session is not None:
+            session.discard(pattern)
+    if not expiries:
+        _session_grant_expiries.pop(grant_key, None)
+    return len(expired)
+
+
+def revoke_expired_session_grants(session_key: Optional[str] = None) -> int:
+    """Prune expired TTL session grants for *session_key* (or all sessions when None)."""
+    now = time.monotonic()
+    removed = 0
     with _lock:
-        _session_approved.setdefault(_session_grant_key(session_key), set()).add(pattern_key)
+        if session_key is None:
+            keys = list(_session_grant_expiries)
+        else:
+            keys = [
+                k for k in list(_session_grant_expiries)
+                if k == session_key or (isinstance(k, tuple) and k[0] == session_key)
+            ]
+        for key in keys:
+            removed += _prune_expired_grants_locked(key, now=now)
+    return removed
+
+
+def session_grants(session_key: str) -> dict[str, int | None]:
+    """Inspect temporary approvals only within the active profile and conversation."""
+    key = _session_grant_key(session_key)
+    with _lock:
+        now = time.monotonic()
+        _prune_expired_grants_locked(key, now)
+        deadlines = _session_grant_expiries.get(key, {})
+        return {pattern: math.ceil(deadlines[pattern] - now) if pattern in deadlines else None
+                for pattern in sorted(_session_approved.get(key, ()))}
+
+
+def restrict_session_grant(session_key: str, pattern: str, seconds: int | None = None) -> bool:
+    """Revoke or shorten one existing grant. This operation cannot add or extend authority."""
+    if seconds is not None and (type(seconds) is not int or not 1 <= seconds <= 86400):
+        raise ValueError("Use a lifetime between 1 and 86400 seconds.")
+    key = _session_grant_key(session_key)
+    with _lock:
+        now = time.monotonic()
+        _prune_expired_grants_locked(key, now)
+        grants = _session_approved.get(key)
+        if not grants or pattern not in grants:
+            return False
+        if seconds is None:
+            grants.remove(pattern)
+            _session_grant_expiries.get(key, {}).pop(pattern, None)
+        else:
+            deadlines = _session_grant_expiries.setdefault(key, {})
+            deadlines[pattern] = min(deadlines.get(pattern, math.inf), now + seconds)
+        return True
+
+
+def approve_session(session_key: str, pattern_key: str, *, ttl_seconds: Optional[float] = None):
+    """Approve a pattern for this session and the profile executing it, optionally with a finite TTL."""
+    deadline: Optional[float] = None
+    if ttl_seconds is not None:
+        if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, (int, float)):
+            raise ValueError("ttl_seconds must be a finite positive number")
+        ttl_val = float(ttl_seconds)
+        if not math.isfinite(ttl_val) or ttl_val <= 0.0:
+            raise ValueError("ttl_seconds must be a finite positive number")
+        deadline = time.monotonic() + ttl_val
+    grant_key = _session_grant_key(session_key)
+    with _lock:
+        _session_approved.setdefault(grant_key, set()).add(pattern_key)
+        if deadline is not None:
+            _session_grant_expiries.setdefault(grant_key, {})[pattern_key] = deadline
+        elif grant_key in _session_grant_expiries:
+            _session_grant_expiries[grant_key].pop(pattern_key, None)
+            if not _session_grant_expiries[grant_key]:
+                _session_grant_expiries.pop(grant_key, None)
 
 
 def _release_permission_mode_dependents(session_key: str) -> None:
@@ -365,6 +450,10 @@ def clear_session(session_key: str) -> None:
         for key in list(_session_approved):
             if key == session_key or (isinstance(key, tuple) and key[0] == session_key):
                 _session_approved.pop(key, None)
+                _session_grant_expiries.pop(key, None)
+        for key in list(_session_grant_expiries):
+            if key == session_key or (isinstance(key, tuple) and key[0] == session_key):
+                _session_grant_expiries.pop(key, None)
         for grants in (_session_yolo, _launch_yolo_applied):
             grants.difference_update([key for key in grants if key[0] == session_key])
         from approval.notify_lease import revoke_session_locked
@@ -461,7 +550,9 @@ def _approval_scope(session_key: str, pattern_key: str) -> str | None:
     aliases = _approval_key_aliases(pattern_key)
     with _lock:
         permanent = _permanent_set()
-        session = _session_approved.get(_session_grant_key(session_key), set())
+        grant_key = _session_grant_key(session_key)
+        _prune_expired_grants_locked(grant_key)
+        session = _session_approved.get(grant_key, set())
         if any(alias in permanent for alias in aliases):
             return "permanent"
         if any(alias in session for alias in aliases):
@@ -520,7 +611,12 @@ def _persist_choice(session_key: str, choice: str, keys: list[str]) -> None:
 def _read_permanent_allowlist() -> set:
     """``command_allowlist`` of the active profile's config as a set (empty on malformed input)."""
     from hermes_cli.config import load_config_readonly
-    return _parse_allowlist(load_config_readonly().get("command_allowlist"))
+    from hermes_cli.config_read_errors import FailedConfigRead  # health: allow PLC0415 -- lazy import keeps approval layer decoupled from CLI startup
+
+    config = load_config_readonly()
+    if isinstance(config, FailedConfigRead):
+        raise RuntimeError("Configuration could not be read cleanly")
+    return _parse_allowlist(config.get("command_allowlist"))
 
 
 def _parse_allowlist(raw, *, saving=False) -> set:
@@ -571,7 +667,7 @@ def load_permanent_allowlist() -> set:
         return set()
 
 
-def save_permanent_allowlist(patterns: set):
+def save_permanent_allowlist(patterns: set) -> bool:
     """Save permanently allowed command patterns to config, reconciling with the file.
 
     ``command_allowlist`` is a file an operator edits by hand; removing an entry
@@ -589,7 +685,10 @@ def save_permanent_allowlist(patterns: set):
     """
     try:
         from hermes_cli.config import load_config, save_config
+        from hermes_cli.config_read_errors import FailedConfigRead  # health: allow PLC0415 -- lazy import keeps approval layer decoupled from CLI startup
         config = load_config()
+        if isinstance(config, FailedConfigRead):
+            raise ValueError("Cannot safely merge permanent allowlist when config could not be read")
         on_disk = _parse_allowlist(config.get("command_allowlist"), saving=True)
         with _lock:
             key = _baseline_key()
@@ -601,8 +700,10 @@ def save_permanent_allowlist(patterns: set):
             governing = _permanent_set()
             governing.clear()
             governing.update(merged)
+        return True
     except Exception as e:
         logger.warning("Could not save allowlist: %s", e)
+        return False
 
 
 # --- Bypass check (yolo / mode=off) ---------------------------------------------------------------------------------

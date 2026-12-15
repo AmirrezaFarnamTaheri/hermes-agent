@@ -36,10 +36,21 @@ text must be shortened (or another entry removed) to fit.
 ## Project notes in the local CLI
 
 Use `/memory project set runtime new Python 3.14` inside a Git worktree.
-Use `/memory project list` to see revision IDs. To replace a value, substitute
+Use `/memory project list` to see revision IDs. Use `/memory project why runtime`
+to inspect the source, confidence, sharing status and prior revision without
+displaying historical values. Case and the separators `.`, `-` and `_` are
+equivalent when looking up a key. Existing ambiguous names require exact spelling. To replace a value, substitute
 the current revision for `new`. A stale revision is refused. Use
-`/memory project undo runtime REV` to restore the previous value once, or
-`/memory project forget runtime REV` to delete both values.
+`/memory project undo runtime REV` to restore the previous value and its
+source and confidence. Up to five earlier versions are available. Each undo
+returns a new revision. Use `/memory project forget runtime REV` to delete
+the note and its history.
+
+To record where a fact came from, put optional labels before the text, as in
+`/memory project set runtime new --source=docs --confidence=high Python 3.14`.
+Confidence can be `high`, `medium` or `low`. The labels appear in the local
+listing. Use `/memory project prune` to clear expired sharing grants while
+keeping the notes private.
 
 Notes are private to the profile and worktree by default. To include a fact
 in future CLI requests to the model, use `/memory project share runtime REV`.

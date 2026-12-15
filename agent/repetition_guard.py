@@ -9,8 +9,15 @@ conservative: only LONG verbatim repeats (60+ chars) covering a majority of the 
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import math
+import os
+import sys
 from collections import Counter
+
+_NATIVE_BLOCK_LEN = 40
+_NATIVE_BLOCK_STEP = 20
 
 # Below this length the check doesn't run: short truncations trivially
 # contain repeated tokens and are legitimately continued.
@@ -47,7 +54,45 @@ STOP_PATH_MIN_CHARS = 16_000
 
 # A live stream is judged on at most this much of its latest text, so one check stays bounded
 # however long the reply grows.
+# Each check trims the held text to the tail, and checks are at most one tail window apart,
+# so the watch never holds more than two tail windows plus the latest delta.
 _STREAM_TAIL_CHARS = 4 * STOP_PATH_MIN_CHARS
+
+
+def _load_native_repetition_guard():
+    """Load optional Rust `is_repetition_dominated` from text_utils_rs, or None on Python-only checkouts."""
+    try:
+        mod = importlib.import_module("text_utils_rs")
+        fn = getattr(mod, "is_repetition_dominated", None)
+        if callable(fn):
+            return fn
+    except (ImportError, OSError):
+        pass
+    for base in sys.path:
+        root_dir = base or os.curdir
+        init_py = os.path.join(root_dir, "rust", "text-utils-rs", "python", "text_utils_rs", "__init__.py")
+        if not os.path.isfile(init_py):
+            continue
+        spec = importlib.util.spec_from_file_location(
+            "text_utils_rs",
+            init_py,
+            submodule_search_locations=[os.path.dirname(init_py)],
+        )
+        if spec is None or spec.loader is None:
+            continue
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["text_utils_rs"] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except (ImportError, OSError):
+            sys.modules.pop("text_utils_rs", None)
+            return None
+        fn = getattr(mod, "is_repetition_dominated", None)
+        return fn if callable(fn) else None
+    return None
+
+
+_NATIVE_IS_REPETITION_DOMINATED = _load_native_repetition_guard()
 
 
 def is_repetition_dominated(text: str) -> bool:
@@ -60,6 +105,11 @@ def is_repetition_dominated(text: str) -> bool:
     n = len(text)
     if n < MIN_FRAGMENT_LENGTH:
         return False
+    if _NATIVE_IS_REPETITION_DOMINATED is not None:
+        try:
+            return bool(_NATIVE_IS_REPETITION_DOMINATED(text))
+        except UnicodeEncodeError:
+            pass  # Paired Rust &str cannot represent lone surrogates; fall back to pure Python.
 
     # Fast path: one normalized line duplicated enough to cover half the fragment (the common echo shape).
     if _line_repetition_dominated(text, n):
@@ -74,6 +124,13 @@ def _window_count_dominated(text: str, n: int) -> bool:
     """True when one 60-char window recurs often enough to cover half of ``text``."""
     window = _REPEAT_WINDOW
     needed = max(_MIN_REPEAT_COUNT, math.ceil(n * _DOMINANCE_RATIO / window))
+    if needed > 40 and n >= _NATIVE_BLOCK_LEN:
+        # Exact Pigeonhole prefilter: any 60-char window occurring `needed` times places at
+        # least ceil(needed / 20) aligned occurrences at step 20 inside [0, n - 40].
+        min_block_hits = math.ceil(needed / _NATIVE_BLOCK_STEP)
+        block_counts = Counter(text[j : j + _NATIVE_BLOCK_LEN] for j in range(0, n - _NATIVE_BLOCK_LEN + 1, _NATIVE_BLOCK_STEP))
+        if max(block_counts.values(), default=0) < min_block_hits:
+            return False
     counts: dict[str, int] = {}
     for i in range(n - window + 1):
         key = text[i : i + window]

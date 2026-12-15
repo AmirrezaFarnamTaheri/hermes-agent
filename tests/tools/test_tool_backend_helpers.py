@@ -270,3 +270,29 @@ class TestResolveOpenaiAudioApiKeyIsProfileScoped:
         monkeypatch.delenv("VOICE_TOOLS_OPENAI_KEY", raising=False)
         monkeypatch.setenv("OPENAI_API_KEY", "sk-plain")
         assert resolve_openai_audio_api_key() == "sk-plain"
+
+
+def test_schema_walk_reuses_only_missing_account_probes(monkeypatch, tmp_path):
+    import hermes_scope
+    from tools import schemas
+    from tools.registry import ToolRegistry, invalidate_check_fn_cache
+
+    calls = []
+    def load(provider):
+        calls.append(provider)
+
+    monkeypatch.setattr("hermes_cli.auth.get_provider_auth_state", lambda provider: {})
+    monkeypatch.setattr("agent.credential_pool.load_pool", load)
+    registry = ToolRegistry()
+    for name in ("alpha", "beta", "gamma"):
+        registry.register(name=name, toolset="probe", handler=lambda **kw: "", schema={"name": name},
+                          check_fn=lambda: managed_nous_tools_enabled())
+    monkeypatch.setattr(schemas, "registry", registry)
+    monkeypatch.setattr(schemas, "_select_tool_names", lambda *args: {"alpha", "beta", "gamma"})
+    with hermes_scope.push_state(home=str(tmp_path)):
+        for expected in (1, 2):
+            invalidate_check_fn_cache()
+            schemas._compute_tool_definitions(quiet_mode=True, skip_tool_search_assembly=True)
+            assert calls == ["nous"] * expected
+        assert not managed_nous_tools_enabled()
+        assert calls == ["nous"] * 3

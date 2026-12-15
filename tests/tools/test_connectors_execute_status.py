@@ -4,6 +4,10 @@ shape stays what the array envelope produced, and an older gateway still works t
 
 import json
 import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -540,3 +544,224 @@ def test_interrupted_suffix_preserves_confirmed_prefix(tmp_path, monkeypatch):
         receipts._digest(["turn", "batch", 0]): "confirmed",
         receipts._digest(["turn", "batch", 1]): "unknown",
     }
+
+
+def test_slack_and_github_mutations_use_connector_scoped_replay_receipts(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    mixed_calls = [
+        {"name": "connectors__slack__LIST_CHANNELS", "arguments": {}},
+        {"name": "connectors__slack__POST_MESSAGE", "arguments": {"channel": "C1", "text": "hi"}},
+        {"name": "connectors__github__CREATE_ISSUE", "arguments": {"repo": "o/r", "title": "bug"}},
+    ]
+    plans = planned(mixed_calls)
+    transport = FakeTransport(
+        FakeResponse(200, {"result": {"connector": "slack", "tool": "LIST_CHANNELS", "data": {"ok": True}}}),
+        FakeResponse(200, {"result": {"connector": "slack", "tool": "POST_MESSAGE", "data": {"ts": "1.2"}}}),
+        FakeResponse(200, {"result": {"connector": "github", "tool": "CREATE_ISSUE", "data": {"number": 7}}}),
+    )
+    client = make_client(transport)
+    client._call = CallRef(turn_id="t-multi", tool_call_id="c-multi")
+    results = client.execute(plans)
+    assert all(r["error"] is None for r in results)
+
+    # Read-only Slack LIST_CHANNELS has no receipt; guarded mutations are confirmed in connector files.
+    slack_recs = receipts._read(receipts._path("slack"))
+    gh_recs = receipts._read(receipts._path("github"))
+    assert len(slack_recs) == 1 and next(iter(slack_recs.values()))["state"] == "confirmed"
+    assert len(gh_recs) == 1 and next(iter(gh_recs.values()))["state"] == "confirmed"
+
+    with pytest.raises(ToolGatewayError) as replay_err:
+        client.execute(plans)
+    assert replay_err.value.code == "OUTCOME_UNKNOWN"
+    assert "Slack" in str(replay_err.value)
+
+
+def test_connector_reconcile_and_five_state_batch_classification(tmp_path, monkeypatch):
+    from collections import Counter
+    from tools.connectors.gateway import receipts
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setattr(receipts.time, "time", lambda: 100.0)
+    slack_call = [{"name": "connectors__slack__SEND_MESSAGE", "arguments": {"channel": "C9", "text": "ping"}}]
+    client = make_client(FakeTransport(ConnectionError("drop")))
+    client._call = CallRef(turn_id="t-s", tool_call_id="c-s")
+    with pytest.raises(ToolGatewayError) as err:
+        client.execute(planned(slack_call))
+    assert err.value.code == "OUTCOME_UNKNOWN"
+    assert "Slack" in str(err.value)
+
+    digest = receipts._digest(["t-s", "c-s", 0])
+    monkeypatch.setattr(receipts.time, "time", lambda: 250.0)
+    receipts.reconcile(digest, "not-sent", connector="slack")
+    assert receipts._read(receipts._path("slack")) == {}
+
+    batch_plans = planned(slack_call * 4)
+    results = [
+        {"data": {"ts": "1"}, "error": None},
+        {"error": {"code": "PROVIDER_ERROR"}},
+        {"error": {"code": "OUTCOME_UNKNOWN"}},
+        {"error": {"code": "NOT_DISPATCHED"}},
+    ]
+    report = receipts.classify_batch_outcomes(batch_plans, results, Counter({0: 1, 1: 1, 2: 1}))
+    assert report["summary"] == "partial"
+    assert [c["state"] for c in report["calls"]] == ["confirmed", "failed", "unknown", "undispatched"]
+
+
+def test_non_gmail_disk_write_failure_preserves_result_and_surfaces_connector_warning(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    slack_call = [{"name": "connectors__slack__POST_MESSAGE", "arguments": {"channel": "C1", "text": "hello"}}]
+    client = make_client(FakeTransport(
+        FakeResponse(200, {"result": {"connector": "slack", "tool": "POST_MESSAGE", "data": {"ts": "9.1"}}})
+    ))
+    client._call = CallRef(turn_id="t-w", tool_call_id="c-w")
+    monkeypatch.setattr(receipts, "settle", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    out = client.execute(planned(slack_call))
+    assert out[0]["data"] == {"ts": "9.1"}
+    assert "Slack receipt" in out[0]["receipt_warning"]
+    assert receipts._read(receipts._path("slack"))[receipts._digest(["t-w", "c-w", 0])]["state"] == "unknown"
+
+
+def test_interrupted_batch_distinguishes_unreported_attempt_from_unsent_suffix():
+    from collections import Counter
+    from tools.connectors.gateway.receipts import classify_batch_outcomes
+
+    report = classify_batch_outcomes(planned(CALL * 3), [{"error": {"code": "TOOL_NOT_ALLOWED"}}],
+                                     Counter({0: 2, 1: 1}))
+    assert [row["state"] for row in report["calls"]] == ["unknown", "unknown", "undispatched"]
+    assert report["summary"] == "unknown"
+
+
+def test_process_exit_inside_transport_blocks_replay_after_restart(tmp_path, monkeypatch):
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    # Bypass Python cleanup so only the pre-dispatch disk reservation survives.
+    child = """
+import os
+from tools.connectors.gateway.client import ConnectorClient
+from tools.connectors.gateway.merge import partition_calls
+from tools.managed_gateway_identity import CallRef
+
+class Interrupted:
+    calls = 0
+
+    def request(self, *args, **kwargs):
+        self.calls += 1
+        if self.calls == 2:
+            os._exit(73)
+        return self
+
+    status_code = 200
+    headers = {}
+
+    def json(self):
+        return {"result": {"connector": "gmail", "tool": "SEND_EMAIL", "data": {"id": "m1"}}}
+
+client = ConnectorClient(transport=Interrupted(), endpoint_resolver=lambda: "https://tool-gateway.test",
+                         header_provider=lambda url: {"Authorization": "Bearer test"},
+                         call=CallRef(turn_id="restart", tool_call_id="write"))
+client.execute(partition_calls([{"name": "connectors__gmail__SEND_EMAIL", "arguments": {"to": "x"}}] * 3).remote)
+"""
+    stopped = subprocess.run([sys.executable, "-c", child], cwd=Path(__file__).resolve().parents[2],
+                             env=os.environ.copy(), timeout=60, check=False)
+    assert stopped.returncode == 73
+    from tools.connectors.gateway import receipts
+
+    rows = receipts._read(receipts._path())
+    assert {row["position"]: row["phase"] for row in rows.values()} == {
+        0: "confirmed", 1: "dispatching", 2: "reserved",
+    }
+    transport = FakeTransport()
+    client = make_client(transport)
+    client._call = CallRef(turn_id="restart", tool_call_id="write")
+    with pytest.raises(ToolGatewayError) as err:
+        client.execute(planned(CALL * 3))
+    assert err.value.code == "OUTCOME_UNKNOWN"
+    assert not transport.requests
+
+
+def test_stale_reservation_recovery_fences_original_writer_and_preserves_attempts(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    ref = CallRef(turn_id="turn", tool_call_id="batch")
+    plans = planned(CALL * 2)
+    original = receipts.reserve(ref, plans)
+    receipts.mark_dispatch(original, [0])
+    clock = original[2] + 121
+    monkeypatch.setattr(receipts.time, "time", lambda: clock)
+    assert receipts.release_unstarted("gmail") == 1
+    assert receipts.pending("gmail")[0]["position"] == 0
+    with pytest.raises(ToolGatewayError):
+        receipts.reserve(ref, plans[:1])
+    replacement = receipts.reserve(ref, plans[1:])
+    with pytest.raises(ToolGatewayError):
+        receipts.mark_dispatch(original, [1])
+    receipts.mark_dispatch(replacement, [1])
+    rows = receipts.pending("gmail")
+    assert len(rows) == 2 and rows[0]["batch"] == rows[1]["batch"]
+    assert all(row["phase"] == "dispatching" for row in rows)
+    assert "fingerprint" not in str(rows)
+
+
+def test_preview_is_local_and_never_reserves_or_discloses_payload(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    plans = planned([{"name": "connectors__calendar__DELETE_EVENT", "arguments": {"title": "private"}},
+                     {"name": "connectors__newapp__APPEND_ROW", "arguments": {"row": "private"}},
+                     {"name": "connectors__slack__LIST_CHANNELS", "arguments": {}}])
+    preview = receipts.preview(plans)
+    assert [row["guarded"] for row in preview] == [True, True, False]
+    assert "private" not in str(preview)
+    assert not (tmp_path / "connector-receipts").exists()
+
+def test_project_goal_interruption_preserves_pause_privacy_and_replay_guard(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from hermes_cli.goals import GoalManager
+    from hermes_cli.goals.accounting import meter_turn
+    from hermes_cli.project_memory import project_command, project_recall
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    root = tmp_path / "work"
+    (root / ".git").mkdir(parents=True)
+    rev = project_command(root, ["set", "recipient", "new", "x@example.org"]).split()[-1]
+    rev = project_command(root, ["share", "recipient", rev]).split()[-1]
+    assert "x@example.org" in project_recall(root)
+    goal = GoalManager("send-report")
+    goal.set("Send the report", max_cost_usd=0.25)
+    parent = SimpleNamespace(session_estimated_cost_usd=1.0)
+    ref = CallRef(turn_id="report", tool_call_id="send")
+    calls = planned([{"name": "connectors__gmail__SEND_EMAIL", "arguments": {"to": "x@example.org"}}])
+    sender = make_client(FakeTransport(KeyboardInterrupt()))
+    sender._call = ref
+    with pytest.raises(KeyboardInterrupt), meter_turn(parent, goal.session_id):
+        parent.session_estimated_cost_usd += 0.25
+        sender.execute(calls)
+
+    project_command(root, ["set", "recipient", rev, "private@example.org"])
+    assert not project_recall(root)
+    restored = GoalManager(goal.session_id).state
+    assert restored.status == "paused" and restored.spent_cost_usd == 0.25
+    transport = FakeTransport(FakeResponse(200, {}))
+    retry = make_client(transport)
+    retry._call = ref
+    with pytest.raises(ToolGatewayError) as error:
+        retry.execute(calls)
+    assert error.value.code == "OUTCOME_UNKNOWN"
+    assert transport.requests == []

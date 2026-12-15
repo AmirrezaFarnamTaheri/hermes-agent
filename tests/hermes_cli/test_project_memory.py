@@ -57,3 +57,55 @@ def test_expiring_share_stops_recall_without_losing_private_note(tmp_path, monke
     assert project_recall(tmp_path) == ""
     listing = project_command(tmp_path, [])
     assert "shared" not in listing and rev in listing and "python" in listing
+
+
+def test_provenance_multistep_undo_supersede_hints_and_prune(tmp_path, monkeypatch):
+    from hermes_cli.project_memory import project_recall
+
+    (tmp_path / ".git").mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    clock = [100]
+    monkeypatch.setattr("hermes_cli.project_memory.time.time", lambda: clock[0])
+
+    r1_msg = project_command(tmp_path, ["set", "db.host", "new", "--source=docs", "--confidence=high", "localhost"])
+    r1 = r1_msg.split()[-1]
+    assert "source=docs" in project_command(tmp_path, []) and "confidence=high" in project_command(tmp_path, [])
+
+    sib_msg = project_command(tmp_path, ["set", "db.port", "new", "5432"])
+    assert "related keys: db.host" in sib_msg
+
+    r2_msg = project_command(tmp_path, ["set", "db.host", r1, "staging.db"])
+    r2 = r2_msg.split()[-1]
+    assert f"supersedes {r1}" in r2_msg
+    r3 = project_command(tmp_path, ["set", "db.host", r2, "prod.db"]).split()[-1]
+
+    # Undo steps back through bounded multi-step history without leaking into project_recall.
+    u1 = project_command(tmp_path, ["undo", "db.host", r3]).split()[-1]
+    assert "staging.db" in project_command(tmp_path, [])
+    project_command(tmp_path, ["undo", "db.host", u1])
+    assert "localhost" in project_command(tmp_path, [])
+    assert "source=docs" in project_command(tmp_path, [])
+    assert "confidence=high" in project_command(tmp_path, [])
+
+    # Share then prune expired shares cleanly without dropping private facts.
+    port_rev = sib_msg.split()[-1]
+    project_command(tmp_path, ["share", "db.port", port_rev, "1"])
+    clock[0] = 90000
+    assert "Pruned 1" in project_command(tmp_path, ["prune"])
+    assert project_recall(tmp_path) == ""
+    assert "5432" in project_command(tmp_path, [])
+
+
+def test_normalized_keys_prevent_competing_revisions_and_explain_history(tmp_path):
+    from hermes_cli.project_memory import project_recall
+
+    (tmp_path / ".git").mkdir()
+    first = project_command(tmp_path, ["set", "DB.host", "new", "--source=docs", "initial"]).split()[-1]
+    assert "Conflict" in project_command(tmp_path, ["set", "db_host", "new", "duplicate"])
+    second = project_command(tmp_path, ["set", "db-host", first, "replacement"]).split()[-1]
+    explanation = project_command(tmp_path, ["why", "db.host"])
+    assert first in explanation and second in explanation and "private" in explanation
+    assert "initial" not in explanation
+    project_command(tmp_path, ["undo", "DB.host", second])
+    assert "source=docs" in project_command(tmp_path, ["why", "db.host"])
+    assert not project_recall(tmp_path)

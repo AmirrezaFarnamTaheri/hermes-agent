@@ -8,10 +8,13 @@ import logging
 import threading
 import time
 import urllib.request
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone, UTC
 from typing import Any, Literal, Optional
 
+from hermes_constants import hermes_home_key
 from hermes_cli.nous_billing import BillingLookupFailure, classify_billing_lookup_failure
 from hermes_cli.urllib_security import open_credentialed_url
 
@@ -357,6 +360,34 @@ def reset_nous_portal_account_info_cache() -> None:
     _account_info_identity = None
 
 
+_missing_pool: ContextVar[set[str] | None] = ContextVar("nous_missing_pool", default=None)
+
+
+@contextmanager
+def schema_account_probes():
+    """Share only absence during one schema walk, never credentials or positive grants."""
+    token = _missing_pool.set(set())
+    try:
+        yield
+    finally:
+        _missing_pool.reset(token)
+
+
+def _probe_pool(force_fresh: bool):
+    absent = None if force_fresh else _missing_pool.get()
+    home = hermes_home_key() if absent is not None else ""
+    if absent is not None and home in absent:
+        return None
+    try:
+        entry = _select_nous_pool_entry()
+    except Exception as exc:  # health: allow BLE001 -- optional account probes fail closed and never cache errors
+        logging.getLogger(__name__).debug("Account probe unavailable (%s)", type(exc).__name__)
+        return None
+    if entry is None and absent is not None:
+        absent.add(home)
+    return entry
+
+
 def get_nous_portal_account_info(*, force_fresh: bool = False, min_jwt_ttl_seconds: int = 60) -> NousPortalAccountInfo:
     """Normalized Nous Portal account entitlement.
 
@@ -377,9 +408,10 @@ def get_nous_portal_account_info(*, force_fresh: bool = False, min_jwt_ttl_secon
     access_token = "" if guest_without_free_tier(state) else (held_connectors_token(state) or "")
     portal_base_url = _portal_base_url(state)
     if not _nonblank(access_token):
+        entry = _probe_pool(force_fresh)
         return (
-            _info_from_oauth_pool(force_fresh, min_jwt_ttl_seconds, portal_base_url)
-            or _info_from_inference_key_pool(portal_base_url)
+            _info_from_oauth_pool(entry, force_fresh, min_jwt_ttl_seconds, portal_base_url)
+            or _info_from_inference_key_pool(entry, portal_base_url)
             or NousPortalAccountInfo(logged_in=False, source="none", fresh=False, portal_base_url=portal_base_url)
         )
     if not force_fresh:
@@ -564,10 +596,9 @@ def stored_token_account_info() -> Optional[NousPortalAccountInfo]:
     return _info_from_fetched_account(token, state, _portal_base_url(state))
 
 
-def _info_from_inference_key_pool(portal_base_url: Optional[str]) -> Optional[NousPortalAccountInfo]:
+def _info_from_inference_key_pool(entry: Any, portal_base_url: Optional[str]) -> Optional[NousPortalAccountInfo]:
     """Return an explicit unknown-entitlement snapshot for opaque Nous keys."""
     try:
-        entry = _select_nous_pool_entry()
         if entry is None:
             return None
         if not _nonblank(getattr(entry, "runtime_api_key", None) or getattr(entry, "access_token", "")):
@@ -585,12 +616,8 @@ def _info_from_inference_key_pool(portal_base_url: Optional[str]) -> Optional[No
 
 
 def _info_from_oauth_pool(
-    force_fresh: bool, min_jwt_ttl_seconds: int, portal_base_url: Optional[str]
+    entry: Any, force_fresh: bool, min_jwt_ttl_seconds: int, portal_base_url: Optional[str]
 ) -> Optional[NousPortalAccountInfo]:
-    try:
-        entry = _select_nous_pool_entry()
-    except Exception:
-        return None
     if entry is None or not _pool_entry_is_portal_oauth(entry):
         return None
     access_token = entry.access_token  # non-blank str: checked by _pool_entry_is_portal_oauth

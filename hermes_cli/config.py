@@ -55,7 +55,7 @@ from hermes_cli.config_backend import (
     supports_file_tooling, user_config_ignored, versioned_cache_entry, versioned_cache_value,
     write_config_document)
 from hermes_cli.config_read_errors import (
-    _CONFIG_PARSE_FAILURES, EmptyConfigRead, FailedConfigRead,
+    _CONFIG_PARSE_FAILURES, EmptyConfigRead, FailedConfigRead, clone_config_data,
     _mark_empty_read_saved, _refuse_empty_read_overwrite, _refuse_failed_read, _refuse_overwrite,
     _warn_config_parse_failure, _yaml_error_details, _yaml_error_location, section_mapping)
 from hermes_cli.config_store import ConfigLayer, ConfigStore, OnReadError, _merge_user_config_into
@@ -1853,8 +1853,8 @@ def apply_terminal_config_to_env(
 def _load_config_cache_sig(config_path: Path, *, ignore_user: bool = False) -> tuple[Optional[tuple[Any, ...]], Optional[tuple[Any, ...]]]:
     """Return ``(user_sig, cache_sig)`` for ``_LOAD_CONFIG_CACHE`` (racy-clean guarded, see ``config_cache_version``).
     The managed config file's signature is folded in (zeros = none) so editing it invalidates
-    the merged result. ``cache_sig`` is None only when neither file exists (nothing to cache on),
-    except for *ignore_user* (the ``--ignore-user-config`` defaults view), signed by the managed file alone."""
+    the merged result. An absent user + absent managed config signs with a distinct sentinel
+    tag so default-only loads still cache cleanly and invalidate immediately on creation."""
     try:
         user_sig: Optional[tuple[Any, ...]] = None if ignore_user else config_cache_version(config_path)
     except FileNotFoundError:
@@ -1867,7 +1867,7 @@ def _load_config_cache_sig(config_path: Path, *, ignore_user: bool = False) -> t
     if ignore_user:
         return None, (0, 0, 0, 0, "", *managed_sig)
     if user_sig is None and managed_sig == (0, 0, 0, 0, ""):
-        return None, None
+        return None, (0, 0, 0, 0, "__absent__", *managed_sig)
     return user_sig, (*(user_sig or (0, 0, 0, 0, "")), *managed_sig)
 
 
@@ -1964,7 +1964,7 @@ def _load_config_impl(
     explicit = config_path is not None
     write_backup = backup if allow_backup is None else allow_backup
     if not explicit and (snapshot := _worker_config_snapshot()) is not None:
-        return _deep_merge(copy.deepcopy(DEFAULT_CONFIG), snapshot)
+        return _deep_merge(clone_config_data(DEFAULT_CONFIG), snapshot)
     ignored = user_config_ignored()
 
     # Lock-free fast path (~0.024ms vs 10010ms stalled behind a save_config() lock).
@@ -1974,7 +1974,7 @@ def _load_config_impl(
         if fast_key in _LOAD_CONFIG_CACHE:
             _, fast_sig = _load_config_cache_sig(fast_path, ignore_user=ignored)
             if (hit := _usable_load_hit(fast_key, fast_sig, fail_closed)) is not None:
-                return copy.deepcopy(hit) if want_deepcopy else hit
+                return clone_config_data(hit) if want_deepcopy else hit
     except Exception:
         pass
 
@@ -1985,8 +1985,8 @@ def _load_config_impl(
         path_key = f"{target_path}\0ignored" if ignored else str(target_path)
         user_sig, cache_sig = _load_config_cache_sig(target_path, ignore_user=ignored)
         if (hit := _usable_load_hit(path_key, cache_sig, fail_closed)) is not None:
-            return copy.deepcopy(hit) if want_deepcopy else hit
-        config, user_config = copy.deepcopy(DEFAULT_CONFIG), {}
+            return clone_config_data(hit) if want_deepcopy else hit
+        config, user_config = clone_config_data(DEFAULT_CONFIG), {}
         if user_sig is not None:
             try:
                 config, user_config = _merge_user_config_into(target_path, path_key, config, write_backup)
@@ -1995,22 +1995,22 @@ def _load_config_impl(
                     raise
                 lkg = _last_known_good_fallback(target_path, path_key, cache_sig if backup else None, e)
                 if lkg is not None:
-                    return copy.deepcopy(lkg) if want_deepcopy else lkg
+                    return clone_config_data(lkg) if want_deepcopy else lkg
                 fb = FailedConfigRead(
                     _merge_managed_overlay(_expand_env_vars(_canonicalize_config(config)))[0], error=e, fallback="defaults")
                 if cache_sig is not None and backup:
                     _LOAD_CONFIG_CACHE[path_key] = (*cache_sig, fb, {})
-                return copy.deepcopy(fb) if want_deepcopy else fb
+                return clone_config_data(fb) if want_deepcopy else fb
         normalized = _canonicalize_config(config)
         expanded, managed_config = _merge_managed_overlay(_expand_env_vars(normalized))
         has_user = bool(user_sig is not None and user_config)
         if backup:
-            _LAST_EXPANDED_CONFIG_BY_PATH[path_key] = copy.deepcopy(expanded) if has_user else None
+            _LAST_EXPANDED_CONFIG_BY_PATH[path_key] = clone_config_data(expanded) if has_user else None
         expanded = expanded if (has_user or ignored) else EmptyConfigRead(expanded)
         if not explicit:
             _note_policy("note_config_policy", (expanded.get("security") or {}).get("redact_secrets"))
         if cache_sig is not None and backup:
-            cached_copy = copy.deepcopy(expanded)
+            cached_copy = clone_config_data(expanded)
             env_snapshot = _env_ref_snapshot(normalized)
             if managed_config:
                 _env_ref_snapshot(managed_config, env_snapshot)

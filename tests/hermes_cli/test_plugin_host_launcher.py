@@ -794,3 +794,29 @@ def test_malformed_host_cannot_bypass_launcher(bad):
 
     with pytest.raises(ValueError, match="plugins.host"):
         host_launcher({"plugins": {"host": bad}})
+
+
+def test_e2e_malformed_host_config_refuses_host_startup_via_real_config_paths(tmp_path, monkeypatch):
+    home = _home_with_plugins(tmp_path, monkeypatch, {})
+    (home / "config.yaml").write_text(
+        yaml.safe_dump({"plugins": {"enabled": [], "isolation": "host", "host": ["bad"]}}),
+        encoding="utf-8",
+    )
+    plugins_mod._reset_plugin_managers_for_tests()
+    with pytest.raises(ValueError, match="plugins.host"):
+        plugins_mod.get_plugin_manager()._plugin_host().ensure_started()
+
+    (home / "config.yaml").write_text(
+        yaml.safe_dump({"plugins": {"enabled": [], "isolation": "host", "host": {"launcher": []}}}),
+        encoding="utf-8",
+    )
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    (managed / "config.yaml").write_text(
+        yaml.safe_dump({"plugins": {"host": "bad-managed-host"}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HERMES_MANAGED_DIR", str(managed))
+    plugins_mod._reset_plugin_managers_for_tests()
+    with pytest.raises(ValueError, match="plugins.host"):
+        plugins_mod.get_plugin_manager()._plugin_host().ensure_started()

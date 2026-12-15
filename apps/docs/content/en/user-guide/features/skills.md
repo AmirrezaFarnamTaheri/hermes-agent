@@ -701,6 +701,22 @@ The review surface works in the interactive CLI and on messaging platforms
 in the pending JSON file). Memory writes have the same gate under
 `memory.write_approval` — see [Controlling memory writes](./memory.md#controlling-memory-writes-write_approval).
 
+When an offline trial is attached, `/skills pending` shows its verified case count. A failed
+trial, missing oracle digest or changed proposal blocks approval until the exact proposal passes
+every case. Changing the oracle requires a new proposal. Passing a trial still requires approval.
+
+Before applying an approved change to an existing package, Hermes saves a snapshot under
+the active profile's `skills-history` directory. History keeps ten versions by default.
+Packages with links, non-UTF-8 files or more than 2 MiB of content cannot be snapshotted.
+Snapshots preserve file contents and paths. They omit file permissions and empty directories.
+
+Rollback verifies a replacement directory before switching it into place. If the process exits
+during that switch, the next mutation of the same local skill restores a verified backup or
+keeps the verified replacement. If either tree changed externally, leave the hidden restore
+directory in place and review the files before proceeding. Repeating rollback skips the
+rejected version saved for diagnosis unless an operator explicitly selects its version ID.
+
+
 To stop the agent from changing one *specific* skill at all, lock it:
 `hermes curator lock <skill>` (or the lock switch in Desktop). A locked skill stays
 readable and auto-loadable, but `skill_manage`, `write_file`, `patch` and `terminal`
