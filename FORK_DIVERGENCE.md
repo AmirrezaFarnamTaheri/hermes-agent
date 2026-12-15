@@ -56,7 +56,7 @@ The upstream sync through 9f1c556a16 preserves weighted and health-based credent
 
 Goal forecasts use observed turn costs. Use `--reserve-cost` with a total cost limit to leave a verification reserve and `--max-delegate-cost` for the child share of the total. They do not impose a profile-wide spending limit. Paired skill trials support evidence-bound approval and a digest-checked rollback. See `evals/evo_skills/README.md`.
 
-The workspace pins fixed glob, minimatch and tar versions. ASAR 3 and rimraf 2/3 need the patches in `patches/` because glob now returns promises. Retire each patch with its legacy consumer. Verify a frozen install, full and production pnpm audits, archive round trips and async and sync wildcard removal when updating these pins.
+The workspace pins fixed glob, minimatch and tar versions. ASAR 3 and rimraf 2/3 need the patches in `patches/` because glob now returns promises. Both node-gyp versions and node-pre-gyp use tar 8’s promise interface for streamed extraction. Retire each patch with its legacy consumer. Verify a frozen install, full and production pnpm audits, archive round trips and async and sync wildcard removal when updating these pins.
 
 ## Provider evidence
 
