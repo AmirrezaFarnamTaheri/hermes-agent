@@ -13,7 +13,7 @@ from tools.memory_tool_store import _scan_memory_content
 from tools.skill_usage import skill_file_lock
 from utils import atomic_json_write
 
-_USAGE = "/memory project list | set KEY new|REV TEXT | share KEY REV | unshare KEY REV | undo KEY REV | forget KEY REV"
+_USAGE = "/memory project list | set KEY new|REV TEXT | share KEY REV [DAYS] | unshare KEY REV | undo KEY REV | forget KEY REV"
 
 
 def _file(cwd: Path) -> Path:
@@ -37,7 +37,13 @@ def _change(notes: dict, args: list[str]) -> str:
     old = notes.get(key)
     if revision != (old["revision"] if old else "new"):
         raise ValueError("Conflicting revision. List project notes before changing this key.")
-    if action in ("share", "unshare") and old and not words:
+    if action in ("share", "unshare") and old:
+        if words and (action != "share" or len(words) != 1 or not re.fullmatch(r"[0-9]{1,4}", words[0])
+                      or not 1 <= int(words[0]) <= 3650):
+            raise ValueError("Use share KEY REV [DAYS] with 1 to 3650 days, or unshare KEY REV.")
+        old.pop("shared_until", None)
+        if words:
+            old["shared_until"] = int(time.time()) + int(words[0]) * 86400
         old.update(shared=action == "share", revision=uuid.uuid4().hex[:16])
         return f"{action} {key} {old['revision']}"
     if action == "forget" and old and not words:
@@ -60,6 +66,17 @@ def _change(notes: dict, args: list[str]) -> str:
     return f"Saved {key} {note['revision']}"
 
 
+def _sharing_status(note, now):
+    if not isinstance(note, dict) or note.get("shared") is not True:
+        return ""
+    if "shared_until" not in note:
+        return "shared with CLI model"
+    until = note["shared_until"]
+    if type(until) is not int or until <= now:
+        return ""
+    return f"shared with CLI model until epoch {until}"
+
+
 def project_command(cwd: Path, args: list[str]) -> str:
     """Compare revisions under the profile's per-project writer lock."""
     try:
@@ -69,8 +86,9 @@ def project_command(cwd: Path, args: list[str]) -> str:
             if not isinstance(notes, dict):
                 raise ValueError("Unreadable project notes.")
             if not args or args == ["list"]:
+                now = time.time()
                 return "\n".join(f"{key} {n['revision']} {n['observed']} {json.dumps(n['value'], ensure_ascii=False)}"
-                                 + (" [shared with CLI model]" if n.get("shared") is True else "")
+                                 + (f" [{status}]" if (status := _sharing_status(n, now)) else "")
                                  for key, n in sorted(notes.items())) or "No project notes."
             if len(args) < 3:
                 return _USAGE
@@ -92,8 +110,9 @@ def project_recall(cwd: Path) -> str:
             return ""
         rows = []
         remaining = 4096
+        now = time.time()
         for key, note in sorted(notes.items()):
-            if not isinstance(note, dict) or note.get("shared") is not True:
+            if not _sharing_status(note, now):
                 continue
             value = note.get("value")
             if (not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", key) or not isinstance(value, str)

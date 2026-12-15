@@ -73,7 +73,7 @@ def entry_limit_int(entry: Any, key: str) -> Optional[int]:
         return None
     try:
         parsed = int(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return parsed if parsed > 0 else None
 
@@ -85,7 +85,7 @@ def entry_daily_budget_usd(entry: Any) -> Optional[float]:
         return None
     try:
         parsed = float(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return parsed if math.isfinite(parsed) and parsed > 0.0 else None
 
@@ -111,7 +111,7 @@ def entry_daily_spend_usd(entry: Any, *, now: Optional[float] = None) -> float:
         return 0.0
     try:
         spend = float(extra.get("daily_spend_usd") or 0.0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
     return max(0.0, spend) if math.isfinite(spend) else 0.0
 
@@ -152,7 +152,7 @@ def persisted_header_reset_until(
             continue
         try:
             ts = float(raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if math.isfinite(ts) and ts > cur_now and ts > best:
             best = ts
@@ -168,11 +168,11 @@ def reconcile_daily_spend_extra(
     disk_day = str(row.get("daily_spend_day") or "")
     try:
         local_val = max(0.0, float(merged.get("daily_spend_usd") or 0.0)) if local_day == today else 0.0
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         local_val = 0.0
     try:
         disk_val = max(0.0, float(row.get("daily_spend_usd") or 0.0)) if disk_day == today else 0.0
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         disk_val = 0.0
     if local_day == today or disk_day == today:
         merged["daily_spend_day"] = today
@@ -252,7 +252,7 @@ def updated_extra_on_usage(
     else:
         try:
             prev_spend = max(0.0, float(updated.get("daily_spend_usd") or 0.0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             prev_spend = 0.0
         if not math.isfinite(prev_spend):
             prev_spend = 0.0
@@ -333,8 +333,11 @@ class PoolAdmissionState:
             bucket = getattr(rate_limit_state, attr, None)
             if bucket is None:
                 continue
-            limit = int(getattr(bucket, "limit", 0) or 0)
-            remaining = int(getattr(bucket, "remaining", 0) or 0)
+            try:
+                limit = int(getattr(bucket, "limit", 0) or 0)
+                remaining = int(getattr(bucket, "remaining", 0) or 0)
+            except (TypeError, ValueError, OverflowError):
+                continue
             if limit <= 0 or remaining > 0:
                 continue
             rem_s = getattr(bucket, "remaining_seconds_now", None)
@@ -342,9 +345,9 @@ class PoolAdmissionState:
                 rem_s = getattr(bucket, "reset_seconds", 0.0)
             try:
                 wait_s = float(rem_s or 0.0)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 wait_s = 0.0
-            if wait_s > 0.0:
+            if math.isfinite(wait_s) and wait_s > 0.0:
                 until = cur_now + wait_s
                 if new_reset_until is None or until > new_reset_until:
                     new_reset_until = until
@@ -409,11 +412,20 @@ class PoolAdmissionState:
                 self._events.pop(key, None)
                 self._header_reset_until.pop(key, None)
 
-    def _window_stats(self, key: str, cur_now: float) -> tuple[int, int, Optional[float]]:
-        q = self._pruned_events(key, cur_now)
-        if not q:
-            return 0, 0, None
-        return len(q), sum(item[1] for item in q), q[0][0]
+    def _window_blocks(self, key, now, rpm, tpm):
+        """Expiry of the newest event that must leave each rolling window."""
+        events = self._pruned_events(key, now)
+        blocks = []
+        if rpm and len(events) >= rpm:
+            blocks.append(("rpm_limit", events[-rpm][0] + ADMISSION_WINDOW_SECONDS))
+        if tpm:
+            tokens = 0
+            for stamp, count, _ in reversed(events):
+                tokens += count
+                if tokens >= tpm:
+                    blocks.append(("tpm_limit", stamp + ADMISSION_WINDOW_SECONDS))
+                    break
+        return blocks
 
     def blocked_reason_and_until(
         self,
@@ -422,6 +434,7 @@ class PoolAdmissionState:
         group_cooldowns: dict[str, float],
         all_entries: list[Any],
         now: Optional[float] = None,
+        _group_only: bool = False,
     ) -> tuple[Optional[str], Optional[float]]:
         """Return ``(reason, retry_at_epoch)`` for the longest active admission block on *entry*."""
         cur_now = time.time() if now is None else now
@@ -431,22 +444,16 @@ class PoolAdmissionState:
         if group and (gcd := group_cooldowns.get(group)) is not None and gcd > cur_now:
             blocks.append(("quota_group_cooldown", gcd))
 
-        scope_keys = (entry.id, f"group:{group}") if group else (entry.id,)
+        win_key = f"group:{group}" if group else entry.id
+        rpm, tpm, budget = effective_group_limits(entry, all_entries)
+        persisted = persisted_header_reset_until(entry, all_entries, now=cur_now)
         with self._lock:
-            hdr_until = max((self._header_reset_until.get(k, 0.0) for k in scope_keys), default=0.0)
-            win_key = f"group:{group}" if group else entry.id
-            req_count, tok_sum, oldest_ts = self._window_stats(win_key, cur_now)
-
-        persisted_hdr = persisted_header_reset_until(entry, all_entries, now=cur_now)
-        max_hdr = max(hdr_until, persisted_hdr)
-        if max_hdr > cur_now:
-            blocks.append(("rate_limit_header", max_hdr))
-
-        rpm_limit, tpm_limit, budget = effective_group_limits(entry, all_entries)
-        if rpm_limit is not None and req_count >= rpm_limit and oldest_ts is not None:
-            blocks.append(("rpm_limit", oldest_ts + ADMISSION_WINDOW_SECONDS))
-        if tpm_limit is not None and tok_sum >= tpm_limit and oldest_ts is not None:
-            blocks.append(("tpm_limit", oldest_ts + ADMISSION_WINDOW_SECONDS))
+            reset = max(persisted, self._header_reset_until.get(win_key, 0.0))
+            if group and not _group_only:
+                reset = max(reset, self._header_reset_until.get(entry.id, 0.0))
+            if reset > cur_now:
+                blocks.append(("rate_limit_header", reset))
+            blocks.extend(self._window_blocks(win_key, cur_now, rpm, tpm))
         if budget is not None:
             if group:
                 spend = sum(entry_daily_spend_usd(e, now=cur_now) for e in all_entries if entry_quota_group(e) == group)
@@ -459,6 +466,30 @@ class PoolAdmissionState:
             return None, None
         return max(blocks, key=lambda item: item[1])
 
+    def _batch_deadlines(self, entries, all_entries, sole_credential, now):
+        """Compute each shared window once per selection. Keep private header fences per key."""
+        now = time.time() if now is None else now
+        cooldowns = quota_group_cooldown_until(all_entries, sole_credential=sole_credential, now=now)
+        groups: dict[str, list[Any]] = {}
+        for item in all_entries:
+            if group := entry_quota_group(item):
+                groups.setdefault(group, []).append(item)
+        shared = {}
+        deadlines = []
+        with self._lock:
+            for entry in entries:
+                group = entry_quota_group(entry)
+                if group and group in groups:
+                    if group not in shared:
+                        shared[group] = self.blocked_reason_and_until(
+                            entry, group_cooldowns=cooldowns, all_entries=groups[group], now=now, _group_only=True)[1]
+                    until = max(shared[group] or 0, self._header_reset_until.get(entry.id, 0))
+                else:
+                    until = self.blocked_reason_and_until(
+                        entry, group_cooldowns=cooldowns, all_entries=all_entries, now=now)[1]
+                deadlines.append(until if until is not None and until > now else None)
+        return deadlines
+
     def filter_admitted(
         self,
         entries: list[Any],
@@ -470,14 +501,8 @@ class PoolAdmissionState:
         """Return subset of *entries* passing quota-group cooldown, RPM/TPM windows, headers, and budget."""
         if not entries:
             return entries
-        cur_now = time.time() if now is None else now
-        group_cooldowns = quota_group_cooldown_until(all_entries, sole_credential=sole_credential, now=cur_now)
-        return [
-            e for e in entries
-            if self.blocked_reason_and_until(
-                e, group_cooldowns=group_cooldowns, all_entries=all_entries, now=cur_now
-            )[0] is None
-        ]
+        deadlines = self._batch_deadlines(entries, all_entries, sole_credential, now)
+        return [entry for entry, until in zip(entries, deadlines) if until is None]
 
     def admission_next_available_at(
         self,
@@ -490,16 +515,8 @@ class PoolAdmissionState:
         """Return future recovery timestamps for admission-blocked entries."""
         if not entries:
             return []
-        cur_now = time.time() if now is None else now
-        group_cooldowns = quota_group_cooldown_until(all_entries, sole_credential=sole_credential, now=cur_now)
-        deadlines: list[float] = []
-        for entry in entries:
-            _reason, until = self.blocked_reason_and_until(
-                entry, group_cooldowns=group_cooldowns, all_entries=all_entries, now=cur_now
-            )
-            if until is not None and until > cur_now:
-                deadlines.append(until)
-        return deadlines
+        deadlines = self._batch_deadlines(entries, all_entries, sole_credential, now)
+        return [until for until in deadlines if until is not None]
 
 
 def shared_pool_admission(home_key: str, provider: str) -> PoolAdmissionState:

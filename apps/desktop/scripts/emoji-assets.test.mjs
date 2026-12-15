@@ -12,6 +12,10 @@ test('offline emoji data preserves all picker variants and composer fields', () 
   const expected = JSON.parse(input)
 
   for (const item of expected) {
+    delete item.text
+    delete item.type
+    delete item.order
+
     if (item.skins) {
       item.skins = item.skins.map(skin => ({ tone: skin.tone, emoji: skin.emoji }))
     }

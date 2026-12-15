@@ -54,6 +54,10 @@ Before the trial, use `approval.write_approval.skill_candidate_digest(record)` o
 the staged record from `get_pending("skills", ID)`. Record that digest in each
 candidate row as `proposal_sha256`. Keep the same profile for recording and review.
 
+The first recorded trial pins the held-out cases, expected answers, fixtures
+and effect lists. Reruns can change the candidate recording. Changing the
+oracle requires a new proposal.
+
 Once a trial is attached, `/skills pending` shows the verified count. Both individual
 and bulk approval refuse partial results or a changed proposal. Rerun the evaluation
 after a correction. Passing still requires human approval and the usual skill checks.

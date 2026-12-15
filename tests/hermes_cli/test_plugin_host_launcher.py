@@ -786,3 +786,11 @@ def test_malformed_launcher_does_not_silently_drop_isolation(bad):
 
     with pytest.raises(ValueError):
         _launcher_in({"plugins": {"host": {"launcher": bad}}})
+
+
+@pytest.mark.parametrize("bad", ["sandbox-runner", ["sandbox-runner"], False])
+def test_malformed_host_cannot_bypass_launcher(bad):
+    from hermes_cli.plugin_isolation import host_launcher
+
+    with pytest.raises(ValueError, match="plugins.host"):
+        host_launcher({"plugins": {"host": bad}})

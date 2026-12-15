@@ -61,7 +61,10 @@ async function loadIndex(): Promise<EmojiEntry[]> {
 
 /** Prefix matches on shortcodes rank first, then tag/label substring hits. */
 async function searchEmoji(query: string, limit = 8): Promise<EmojiEntry[]> {
-  const index = await (indexPromise ??= loadIndex())
+  const index = await (indexPromise ??= loadIndex().catch(error => {
+    indexPromise = null
+    throw error
+  }))
   const q = query.toLowerCase()
   const prefix: EmojiEntry[] = []
   const loose: EmojiEntry[] = []
@@ -69,7 +72,7 @@ async function searchEmoji(query: string, limit = 8): Promise<EmojiEntry[]> {
   for (const entry of index) {
     if (entry.code.startsWith(q) || entry.haystack.some(h => h.startsWith(q))) {
       prefix.push(entry)
-    } else if (entry.haystack.some(h => h.includes(q))) {
+    } else if (loose.length < limit && entry.haystack.some(h => h.includes(q))) {
       loose.push(entry)
     }
 

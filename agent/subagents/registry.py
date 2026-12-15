@@ -141,12 +141,14 @@ def _close_subagent_steering(subagent_id: str, agent: Any) -> Optional[str]:
             return None
         return pending if isinstance(pending, str) and pending.strip() else None
 
-def interrupt_subagent(subagent_id: str) -> bool:
+def interrupt_subagent(subagent_id: str, *, expected_record=None) -> bool:
     """Request that one running subagent stop at its next iteration boundary
     (cooperative: the flag propagates to in-flight tools and recurses into
     grandchildren via AIAgent.interrupt()). True iff a matching subagent was found."""
     with _active_subagents_lock:
         record = _active_subagents.get(subagent_id)
+        if expected_record is not None and record is not expected_record:
+            return False
     agent = record.get("agent") if record else None
     if agent is None:
         return False
@@ -176,7 +178,7 @@ def _subagent_transport_matches(record, transport) -> bool:
 
 def steer_subagent(
     subagent_id: str, text: str, *, owner_session_id: Optional[str] = None, owner_transport: Any = None,
-    owner_session_record: Any = None,
+    owner_session_record: Any = None, expected_record=None,
 ) -> bool:
     """Queue steering text into a running subagent without stopping it.
 
@@ -190,6 +192,8 @@ def steer_subagent(
         return False
     with _active_subagents_lock:
         record = _active_subagents.get(subagent_id)
+        if expected_record is not None and record is not expected_record:
+            return False
         if not record or not record.get("accepting_steer", False):
             return False
         if owner_session_id is not None and (
@@ -347,7 +351,9 @@ def _handle_control_action(action: str, subagent_id: Optional[str], message: Opt
     if outcome is None:
         return tool_error(f"Unknown action '{action}'. Use spawn, list, steer, stop, or continue.")
     status, note, failure = outcome
-    ok = interrupt_subagent(sid) if action == "stop" else steer_subagent(sid, message.strip())
+    # A resumed child can replace this ID during the durable lineage lookup.
+    ok = (interrupt_subagent(sid, expected_record=record) if action == "stop"
+          else steer_subagent(sid, (message or "").strip(), expected_record=record))
     if ok:
         return json.dumps({"action": action, "subagent_id": sid, "status": status, "note": note}, ensure_ascii=False)
     return tool_error(failure.format(sid=sid))

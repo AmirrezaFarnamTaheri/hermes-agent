@@ -97,3 +97,21 @@ def test_offline_escalation_charges_both_attempts_and_skips_unapproved_or_unsafe
     assert result["cost_micros_per_success"] == 18
     assert result["p95_ms"] == 20
     assert result["review_required"] == ["c"]
+
+
+def test_failed_trial_cannot_be_promoted_by_weakening_oracle(tmp_path, monkeypatch):
+    from approval import write_approval as wa
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    proposal = wa.stage_write("skills", {"action": "create", "name": "demo"}, summary="trial", origin="foreground")
+    oracle, recording = tmp_path / "oracle", tmp_path / "recording"
+    case = dict(case="a", fixture="v1", expected="correct", effects=[])
+    oracle.write_text(json.dumps(case))
+    recording.write_text(json.dumps(dict(case="a", fixture="v1", observed="wrong", effects=[], claimed_done=True,
+                                         cost_micros=1, elapsed_ms=2, proposal_sha256=wa.skill_candidate_digest(proposal))))
+    compare(oracle, recording, recording, pending_skill=proposal["id"])
+    oracle.write_text(json.dumps(dict(case, expected="wrong")))
+    with pytest.raises(ValueError, match="oracle changed"):
+        compare(oracle, recording, recording, pending_skill=proposal["id"])
+    pending = wa.get_pending("skills", proposal["id"])
+    assert pending and pending["trial"]["verified"] == 0

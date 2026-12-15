@@ -19,3 +19,16 @@ def test_malformed_allowlist_does_not_grant_approval(tmp_path, monkeypatch, capl
         assert approval.load_permanent_allowlist() == set()
         assert not approval.is_approved("probe", "candidate")
     assert "command_allowlist" in caplog.text
+
+
+def test_save_merges_legacy_entries_as_whole_commands(monkeypatch):
+    saved = []
+    monkeypatch.setattr("hermes_cli.config.load_config", lambda: {"command_allowlist": "['git status', 'ls *']"})
+    monkeypatch.setattr("hermes_cli.config.save_config", saved.append)
+    monkeypatch.setattr(approval, "_permanent_approved", set())
+    monkeypatch.setattr(approval, "_permanent_baseline_by_home", {})
+    approval.save_permanent_allowlist({"pwd"})
+    assert saved == [{"command_allowlist": ["git status", "ls *", "pwd"]}]
+    monkeypatch.setattr("hermes_cli.config.load_config", lambda: {"command_allowlist": "bad *"})
+    approval.save_permanent_allowlist({"date"})
+    assert len(saved) == 1

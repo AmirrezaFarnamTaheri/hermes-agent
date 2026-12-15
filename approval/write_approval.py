@@ -142,14 +142,20 @@ def valid_trial_counts(verified, total) -> bool:
     return type(total) is int and type(verified) is int and 0 <= verified <= total and total > 0
 
 
-def record_skill_trial(pending_id: str, digest: str, verified: int, total: int) -> None:
+def record_skill_trial(pending_id: str, digest: str, verified: int, total: int, *,
+                       oracle_digest: str = "") -> None:
     if not valid_trial_counts(verified, total):
         raise ValueError("Invalid skill trial counts")
     with pending_lock(SKILLS):
         record = get_pending(SKILLS, pending_id)
         if not record or record.get("applying") or skill_candidate_digest(record) != digest:
             raise ValueError("Skill proposal changed, is unavailable or has an unresolved outcome")
-        record["trial"] = {"digest": digest, "verified": verified, "cases": total}
+        previous = record.get("trial")
+        if isinstance(previous, dict) and previous.get("oracle_digest") not in (None, oracle_digest):
+            raise ValueError("Trial oracle changed. Stage a new proposal to change the evaluation cases.")
+        if not re.fullmatch(r"[a-f0-9]{64}", oracle_digest):
+            raise ValueError("Expected the held-out oracle digest")
+        record["trial"] = {"digest": digest, "verified": verified, "cases": total, "oracle_digest": oracle_digest}
         atomic_json_write(_pending_path(SKILLS, pending_id), record, mode=0o600, fsync_dir=True)
 
 
