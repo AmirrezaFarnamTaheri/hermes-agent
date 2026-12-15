@@ -58,6 +58,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
+          unset HERMES_HOME HERMES_RUNTIME_DIR
           "$HERMES_PYTHON" -m pytest \
             tests/utils/test_text_native_fallback.py \
             tests/agent/test_redact_control_split_native.py \
@@ -78,6 +79,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
+          unset HERMES_HOME HERMES_RUNTIME_DIR
           "$HERMES_PYTHON" -m pytest \
             tests/utils/test_text_native_fallback.py \
             tests/agent/test_redact_control_split_native.py \
