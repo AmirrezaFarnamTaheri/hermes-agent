@@ -731,7 +731,10 @@ def test_preview_is_local_and_never_reserves_or_discloses_payload(tmp_path, monk
 def test_project_goal_interruption_preserves_pause_privacy_and_replay_guard(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
+    from approval import gate
     from hermes_cli.goals import GoalManager
+    from hermes_cli.goals.manager import migrate_goal_to_session
+    from tools.connectors.gateway import receipts
     from hermes_cli.goals.accounting import meter_turn
     from hermes_cli.project_memory import project_command, project_recall
     from tools.connectors.gateway.errors import ToolGatewayError
@@ -756,7 +759,13 @@ def test_project_goal_interruption_preserves_pause_privacy_and_replay_guard(tmp_
 
     project_command(root, ["set", "recipient", rev, "private@example.org"])
     assert not project_recall(root)
-    restored = GoalManager(goal.session_id).state
+    gate.approve_session(goal.session_id, "report-export", ttl_seconds=60.0)
+    try:
+        assert migrate_goal_to_session(goal.session_id, "report-recovery", reason="compression")
+        assert not gate.is_approved("report-recovery", "report-export")
+    finally:
+        gate.clear_session(goal.session_id)
+    restored = GoalManager("report-recovery").state
     assert restored.status == "paused" and restored.spent_cost_usd == 0.25
     transport = FakeTransport(FakeResponse(200, {}))
     retry = make_client(transport)
@@ -765,6 +774,17 @@ def test_project_goal_interruption_preserves_pause_privacy_and_replay_guard(tmp_
         retry.execute(calls)
     assert error.value.code == "OUTCOME_UNKNOWN"
     assert transport.requests == []
+    # The operator found the message in Sent. No new transport is needed after reconciliation.
+    [pending] = receipts.pending("gmail")
+    monkeypatch.setattr(receipts.time, "time", lambda: pending["at"] + 600)
+    receipts.reconcile(pending["id"], "sent")
+    assert not receipts.pending("gmail")
+    with pytest.raises(ToolGatewayError) as replay:
+        retry.execute(calls)
+    assert replay.value.code == "ALREADY_SENT"
+    assert transport.requests == []
+    assert not hasattr(parent, "_goal_turn_meter")
+
 
 def test_next_authorized_attempt_reclaims_only_undispatched_reservations(tmp_path, monkeypatch):
     from tools.connectors.gateway import receipts

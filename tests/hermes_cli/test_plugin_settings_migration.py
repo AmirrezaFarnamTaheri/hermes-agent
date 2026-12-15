@@ -37,3 +37,21 @@ def test_migration_rejects_missing_keys_collision_and_invalid_schema(hermes_home
         with pytest.raises(ValueError):
             migrate("demo", [change], apply=True)
         assert store.config_path.read_bytes() == before
+
+
+def test_concurrent_settings_edit_wins_over_migration(hermes_home, monkeypatch):
+    from hermes_cli.config_backend import ConfigVersionConflictError
+    from hermes_cli.plugin_settings import migration
+
+    store = _install()
+    backup = migration.backup_config
+
+    def edit_after_backup(path, reason):
+        saved = backup(path, reason)
+        store.set_key("plugins.entries.demo.config.url", "newer")
+        return saved
+
+    monkeypatch.setattr(migration, "backup_config", edit_after_backup)
+    with pytest.raises(ConfigVersionConflictError):
+        migration.migrate("demo", ["url=endpoint"], apply=True)
+    assert read_user_config_raw()["plugins"]["entries"]["demo"] == {"config": {"url": "newer"}}

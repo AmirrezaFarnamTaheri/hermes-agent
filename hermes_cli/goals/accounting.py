@@ -39,6 +39,32 @@ class GoalUsage:
         return {"turn_cost_usd": max(0.0, _cost(agent) - self.initial_cost), "failure_signature": signature}
 
 
+def restore_limits(data: dict[str, Any]) -> dict[str, Any]:
+    """Read old goals without enabling any new budget constraints."""
+    return dict(
+        max_delegate_cost_usd=float(data.get("max_delegate_cost_usd") or 0.0),
+        delegate_cost_usd=float(data.get("delegate_cost_usd") or 0.0),
+        reserve_cost_usd=float(data.get("reserve_cost_usd") or 0.0),
+        forecast_cost_usd=float(data.get("forecast_cost_usd") or 0.0),
+        max_cost_usd=(float(data["max_cost_usd"]) if data.get("max_cost_usd") is not None else None),
+        max_elapsed_seconds=(int(data["max_elapsed_seconds"]) if data.get("max_elapsed_seconds") is not None else None),
+        max_repeated_failures=(int(data["max_repeated_failures"]) if data.get("max_repeated_failures") is not None else None),
+        last_failure_fingerprint=(str(data["last_failure_fingerprint"]) if data.get("last_failure_fingerprint") else None),
+    )
+
+
+def validate_limits(max_cost_usd: float | None, max_delegate_cost_usd: float, reserve_cost_usd: float,
+                    max_elapsed_seconds: int | None, max_repeated_failures: int | None) -> None:
+    if max_cost_usd is not None and (
+        type(max_cost_usd) not in (int, float) or not math.isfinite(max_cost_usd) or max_cost_usd < 0
+    ):
+        raise ValueError("Expected a finite nonnegative cost limit")
+    validate_allocation(max_cost_usd, max_delegate_cost_usd, reserve_cost_usd)
+    for limit in (max_elapsed_seconds, max_repeated_failures):
+        if limit is not None and (type(limit) is not int or limit < 0):
+            raise ValueError("Expected a nonnegative integer for elapsed seconds and repeated failures")
+
+
 def validate_allocation(total: float | None, delegated: float, reserve: float) -> None:
     for value in (delegated, reserve):
         if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
