@@ -121,15 +121,34 @@ def _tool_use_block(tool_id: Any, name: Any, tool_input: Any) -> dict[str, Any]:
     return {"type": "tool_use", "id": _sanitize_tool_id(tool_id), "name": name, "input": tool_input}
 
 
+def _has_union_key(node: Any) -> bool:
+    """Iterative check for anyOf/oneOf anywhere in *node* without allocating copies."""
+    stack = [node]
+    while stack:
+        cur = stack.pop()
+        t = type(cur)
+        if t is dict or isinstance(cur, dict):
+            if "anyOf" in cur or "oneOf" in cur:
+                return True
+            stack.extend(cur.values())
+        elif t is list or isinstance(cur, list):
+            stack.extend(cur)
+    return False
+
+
 def _normalize_tool_input_schema(schema: Any) -> dict[str, Any]:
     """Normalize a tool schema for Anthropic's validator: collapse nullable unions (``anyOf:
     [{type: string}, {type: null}]`` from Pydantic/MCP optional fields) to the non-null branch —
     optionality is already expressed by ``required``; ``keep_nullable_hint=False`` because the
     OpenAPI ``nullable`` keyword is not recognized. Top-level oneOf/allOf/anyOf are rejected with a
     generic 400, so they are dropped in favour of a plain object."""
-    from tools.schema_sanitizer import strip_nullable_unions
-
-    normalized = strip_nullable_unions(schema, keep_nullable_hint=False) if schema else None
+    if not schema:
+        return dict(_EMPTY_SCHEMA)
+    if _has_union_key(schema):
+        from tools.schema_sanitizer import strip_nullable_unions
+        normalized = strip_nullable_unions(schema, keep_nullable_hint=False)
+    else:
+        normalized = schema
     if not isinstance(normalized, dict):
         return dict(_EMPTY_SCHEMA)
     banned = {"oneOf", "allOf", "anyOf"}
