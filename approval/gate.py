@@ -19,6 +19,7 @@ import os
 import threading
 from typing import Any, Iterable, Optional
 
+import hermes_yaml as yaml
 from utils import env_var_enabled, is_truthy_value
 from agent.i18n import t
 from approval import context as approval_context
@@ -432,7 +433,9 @@ def _sync_permanent_from_disk(approved: set, key: str) -> None:
         on_disk = _read_permanent_allowlist()
     except Exception as e:
         logger.warning("Failed to load permanent allowlist: %s", e, exc_info=True)
-        return
+        # Withdraw disk-derived grants until the next successful read. Retain
+        # only explicit in-process grants that have never been saved.
+        on_disk = set()
     baseline = _permanent_baseline_by_home.get(key, set())
     if on_disk == baseline:
         return
@@ -478,7 +481,8 @@ def _is_permanently_approved(pattern_key: str) -> bool:
         return False
     aliases = _approval_key_aliases(pattern_key)
     with _lock:
-        return any(alias in _permanent_set() for alias in aliases)
+        approved = _permanent_set()
+        return any(alias in approved for alias in aliases)
 
 
 def approve_permanent(pattern_key: str):
@@ -516,12 +520,13 @@ def _persist_choice(session_key: str, choice: str, keys: list[str]) -> None:
 def _read_permanent_allowlist() -> set:
     """``command_allowlist`` of the active profile's config as a set (empty on malformed input)."""
     from hermes_cli.config import load_config_readonly
-    config = load_config_readonly()
-    raw = config.get("command_allowlist")
+    return _parse_allowlist(load_config_readonly().get("command_allowlist"))
+
+
+def _parse_allowlist(raw, *, saving=False) -> set:
     legacy = isinstance(raw, str)
     if legacy:
         # Old config-set versions serialized list values as scalar strings.
-        import hermes_yaml as yaml
         try:
             raw = yaml.safe_load(raw)
         except yaml.YAMLError:
@@ -529,6 +534,8 @@ def _read_permanent_allowlist() -> set:
     if raw is None and not legacy:
         raw = []
     if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
+        if saving:
+            raise ValueError("Cannot safely merge a malformed command_allowlist")
         logger.warning("Ignoring malformed command_allowlist; configure a list of strings.")
         return set()
     if legacy:
@@ -583,7 +590,7 @@ def save_permanent_allowlist(patterns: set):
     try:
         from hermes_cli.config import load_config, save_config
         config = load_config()
-        on_disk = set(config.get("command_allowlist", []) or [])
+        on_disk = _parse_allowlist(config.get("command_allowlist"), saving=True)
         with _lock:
             key = _baseline_key()
             baseline = _permanent_baseline_by_home.get(key, set())

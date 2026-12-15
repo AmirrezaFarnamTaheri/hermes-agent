@@ -767,3 +767,27 @@ def test_control_action_not_blocked_at_spawn_cap():
     )
     # And spawns remain blocked afterwards — the control call didn't reset it
     assert ctl2.before_call("delegate_task", {"goal": "c"}).action == "block"
+
+
+@pytest.mark.parametrize("action", ["stop", "steer"])
+def test_control_rechecks_identity_after_lineage_lookup(monkeypatch, action):
+    from agent.subagents import registry
+
+    parent = _StubParent()
+    first = _StubChild(parent)
+    replacement = _StubChild()
+    sid = "control-race"
+    _register(sid, first)
+
+    def replace_before_dispatch(record, owner):
+        _unregister_subagent(sid, agent=first)
+        _register(sid, replacement)
+        return True
+
+    monkeypatch.setattr(registry, "_owns_subagent_record", replace_before_dispatch)
+    try:
+        assert "error" in json.loads(_handle_control_action(action, sid, "new direction", parent))
+        assert not replacement.steered
+        assert not getattr(replacement, "_delegate_stop_requested", False)
+    finally:
+        _unregister_subagent(sid)

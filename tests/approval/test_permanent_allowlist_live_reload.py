@@ -100,3 +100,17 @@ def test_removal_synced_while_an_always_save_is_pending_is_not_written_back(allo
     assert sorted(approval._read_permanent_allowlist()) == ["docker *", "ls *"]
     assert not _command_matches_permanent_allowlist("rm -rf build")
     assert approval._is_permanently_approved("docker *")
+
+
+def test_disk_grants_are_suspended_during_failed_reload(allowlist_file, monkeypatch):
+    allowlist_file(["git status"])
+    approval.load_permanent_allowlist()
+    assert approval.is_approved("s1", "git status")
+
+    def unreadable():
+        raise OSError("unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(approval, "_read_permanent_allowlist", unreadable)
+        assert not approval.is_approved("s1", "git status")
+    assert approval.is_approved("s1", "git status")
