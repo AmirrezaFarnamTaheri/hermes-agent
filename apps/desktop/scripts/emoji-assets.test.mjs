@@ -13,7 +13,15 @@ test('offline emoji data preserves consumer-required fields and drops bloat', ()
   const parsed = JSON.parse(output)
 
   expect(parsed).toHaveLength(original.length)
-  for (const item of parsed) {
+  for (const [index, item] of parsed.entries()) {
+    const expected = { ...original[index] }
+    delete expected.text
+    delete expected.type
+    delete expected.order
+    if (expected.skins) {
+      expected.skins = expected.skins.map(({ emoji, tone }) => ({ emoji, tone }))
+    }
+    expect(item).toStrictEqual(expected)
     expect(typeof item.emoji).toBe('string')
     expect(typeof item.hexcode).toBe('string')
     expect(typeof item.label).toBe('string')

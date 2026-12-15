@@ -19,6 +19,7 @@ _USAGE = (
     "| share KEY REV [DAYS] | unshare KEY REV | undo KEY REV | forget KEY REV"
 )
 _HISTORY_LIMIT = 5
+_MAX_PROJECT_BYTES = 1024 * 1024
 _CONFIDENCE_LEVELS = frozenset({"high", "medium", "low"})
 
 
@@ -198,6 +199,24 @@ def _provenance_badge(note: dict) -> str:
     return f" [{', '.join(parts)}]" if parts else ""
 
 
+def _fit_history(notes: dict) -> None:
+    """Trim oldest undo steps first without discarding current values or shares."""
+    def size():
+        return len(json.dumps(notes, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+    if size() <= _MAX_PROJECT_BYTES:
+        return
+    for note in notes.values():
+        if note.get("history"):
+            note.pop("previous", None)
+    while size() > _MAX_PROJECT_BYTES:
+        candidates = [note for note in notes.values() if note.get("history")]
+        if not candidates:
+            raise ValueError("Project notes exceed the recall size limit.")
+        oldest = min(candidates, key=lambda note: note["history"][0].get("observed", 0))
+        oldest["history"].pop(0)
+
+
 def project_command(cwd: Path, args: list[str]) -> str:
     """Compare revisions under the profile's per-project writer lock."""
     try:
@@ -219,12 +238,13 @@ def project_command(cwd: Path, args: list[str]) -> str:
             if args == ["prune"]:
                 pruned = _prune_expired(notes, time.time())
                 if pruned:
-                    atomic_json_write(path, notes, mode=0o600, fsync_dir=True)
+                    atomic_json_write(path, notes, mode=0o600, fsync_dir=True, indent=None, separators=(",", ":"))
                 return f"Pruned {pruned} expired project note share(s)."
             if len(args) < 3:
                 return _USAGE
             result = _change(notes, args)
-            atomic_json_write(path, notes, mode=0o600, fsync_dir=True)
+            _fit_history(notes)
+            atomic_json_write(path, notes, mode=0o600, fsync_dir=True, indent=None, separators=(",", ":"))
             return result
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return f"Project memory error: {exc}"
@@ -234,7 +254,7 @@ def project_recall(cwd: Path) -> str:
     """Return bounded data for the current turn only. Never include undo history."""
     try:
         path = _file(cwd)
-        if path.stat().st_size > 1024 * 1024:
+        if path.stat().st_size > _MAX_PROJECT_BYTES:
             return ""
         notes = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(notes, dict) or len(notes) > 64:

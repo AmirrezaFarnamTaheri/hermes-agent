@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import time
 from argparse import Namespace
+from pathlib import Path
 
 import pytest
 
@@ -82,9 +83,11 @@ def isolated_allowlist(monkeypatch):
     def fake_save(patterns):
         store["patterns"] = set(patterns)
         store["saves"] += 1
+        approval_module.load_permanent(patterns)
+        return set(patterns)
 
     monkeypatch.setattr(approval_module, "load_permanent_allowlist", fake_load)
-    monkeypatch.setattr(approval_module, "save_permanent_allowlist", fake_save)
+    monkeypatch.setattr(approval_module, "save_reconciled_allowlist", fake_save)
     # apply_proposals also syncs into the in-process set; keep it isolated.
     saved = approval_module._permanent_approved.copy()
     approval_module._permanent_approved.clear()
@@ -530,7 +533,7 @@ class TestJsonOutput:
             pass
         rc = suggest_command(Namespace(db=None, days=0, min_count=1, limit=20, apply_indices=None, json=True))
         assert rc == 0
-        assert json.loads(capsys.readouterr().out)["db"] == str(tmp_path / "state.db")
+        assert Path(json.loads(capsys.readouterr().out)["db"]) == tmp_path / "state.db"
 
 
 class TestMissingStore:
@@ -538,7 +541,9 @@ class TestMissingStore:
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
         rc = suggest_command(Namespace(db=None, days=0, min_count=1, limit=20, apply_indices=None, json=False))
         assert rc == 1
-        assert capsys.readouterr().out.strip() == f"Session database not found: {tmp_path / 'state.db'}"
+        message, _, location = capsys.readouterr().out.strip().partition(": ")
+        assert message == "Session database not found"
+        assert Path(location) == tmp_path / "state.db"
 
     def test_with_db_names_the_given_path(self, tmp_path, capsys):
         missing = tmp_path / "elsewhere" / "state.db"
@@ -585,3 +590,13 @@ class TestParserWiring:
         args = parser.parse_args(["approvals", "suggest"])
         assert args.apply_indices is None
         assert args.json is False
+
+
+def test_apply_returns_reconciled_grants(monkeypatch):
+    monkeypatch.setattr(approval_module, "_permanent_approved", set())
+    monkeypatch.setattr(approval_module, "_permanent_baseline_by_home", {})
+    monkeypatch.setattr(approval_module, "load_permanent_allowlist", lambda: set())
+    monkeypatch.setattr("hermes_cli.config.load_config", lambda: {"command_allowlist": ["concurrent"]})
+    monkeypatch.setattr("hermes_cli.config.save_config", lambda config: None)
+    result = apply_proposals([Proposal(pattern="new", kind="glob", count=5)], [0])
+    assert result == approval_module._permanent_approved == {"new", "concurrent"}

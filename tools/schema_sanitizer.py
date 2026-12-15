@@ -417,7 +417,7 @@ def _sanitize_node(node: Any, path: str) -> Any:
             if key == "required" and isinstance(value, bool):
                 continue  # Legacy property flags are lifted by the parent below.
             if key == "required" and prop_renames and isinstance(value, list):
-                out[key] = [prop_renames.get(r, r) if isinstance(r, str) else r for r in value]
+                out[key] = [prop_renames.get(r, r) if isinstance(r, str) else _clone_plain(r) for r in value]
             else:
                 out[key] = _clone_plain(value) if isinstance(value, (list, dict)) else value
         elif key in _SCHEMA_CHILD_KEYS:

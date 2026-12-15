@@ -804,3 +804,22 @@ def test_next_authorized_attempt_reclaims_only_undispatched_reservations(tmp_pat
     with pytest.raises(ToolGatewayError):
         receipts.reserve(ref, plans)
     assert receipts.pending("gmail")[0]["phase"] == "dispatching"
+
+
+def test_cancel_reserving_second_connector_releases_first(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    lock = receipts.skill_file_lock
+
+    def interrupt(path):
+        if path.stem == "slack":
+            raise KeyboardInterrupt
+        return lock(path)
+
+    monkeypatch.setattr(receipts, "skill_file_lock", interrupt)
+    calls = planned([*CALL, {"name": "connectors__slack__POST_MESSAGE", "arguments": {}}])
+    with pytest.raises(KeyboardInterrupt):
+        receipts.reserve(CallRef(turn_id="turn", tool_call_id="batch"), calls)
+    assert receipts.pending("gmail") == []

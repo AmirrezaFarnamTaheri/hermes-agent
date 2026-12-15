@@ -717,8 +717,8 @@ candidate. See `evals/evo_skills/README.md` for the recording format and limits.
 
 Before applying an approved change to an existing package, Hermes saves a snapshot under
 the active profile's `skills-history` directory. History keeps ten versions by default.
-Packages with links, non-UTF-8 files or more than 2 MiB of content cannot be snapshotted.
-Snapshots preserve file contents and paths. They omit file permissions and empty directories.
+Packages with links or more than 2 MiB of content cannot be snapshotted.
+Snapshots preserve binary assets, paths and executable bits on supported filesystems. They omit empty directories.
 
 Rollback verifies a replacement directory before switching it into place. If the process exits
 during that switch, the next mutation of the same local skill restores a verified backup or

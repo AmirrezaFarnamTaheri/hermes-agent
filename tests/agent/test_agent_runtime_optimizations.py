@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-import copy
 import math
-import os
 import random
-import subprocess
 import sys
 from collections import Counter
-from pathlib import Path
 
 from agent import repetition_guard as rg
 from agent.anthropic_message_convert import convert_tools_to_anthropic
@@ -23,10 +19,6 @@ from agent.model_metadata import (
     estimate_messages_tokens_rough,
 )
 from agent.model_metadata_token_memo import _MSG_TOKENS_CACHE
-from hermes_cli import config as config_mod
-from tools import schema_sanitizer
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _ref_window_count_dominated(text: str) -> bool:
@@ -99,56 +91,7 @@ def test_repetition_guard_differential_parity(monkeypatch):
             assert rg._window_count_dominated(text, len(text)) is _ref_window_count_dominated(text)
 
 
-def test_connectors_tool_defers_heavy_web_and_mcp_imports():
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(REPO_ROOT)
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys, tools.connectors.tool as t; "
-            "assert hasattr(t, 'manage_connections'); "
-            "assert 'fastapi' not in sys.modules, 'fastapi eagerly imported'; "
-            "assert 'mcp' not in sys.modules, 'mcp eagerly imported'; "
-            "print('OK')",
-        ],
-        capture_output=True,
-        text=True,
-        env=env,
-        cwd=str(REPO_ROOT),
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stderr + proc.stdout
-    assert "OK" in proc.stdout
-
-
-def test_config_absent_yaml_cache_and_invalidation(tmp_path, monkeypatch):
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-    config_mod._LOAD_CONFIG_CACHE.clear()
-    config_mod._RAW_CONFIG_CACHE.clear()
-
-    first = config_mod.load_config()
-    second = config_mod.load_config_readonly()
-    assert isinstance(first, config_mod.EmptyConfigRead)
-    assert str(tmp_path / "config.yaml") in config_mod._LOAD_CONFIG_CACHE
-    assert second is config_mod.load_config_readonly()
-
-    # Mutating cloned result must never corrupt cached readonly view
-    first["terminal"]["backend"] = "mutated-backend"
-    assert config_mod.load_config_readonly()["terminal"]["backend"] != "mutated-backend"
-
-    # Creating, updating, and removing config.yaml invalidates immediately
-    cfg = tmp_path / "config.yaml"
-    cfg.write_text("model:\n  default: custom-v1\n", encoding="utf-8")
-    assert config_mod.load_config()["model"]["default"] == "custom-v1"
-    cfg.write_text("model:\n  default: custom-v2-longer\n", encoding="utf-8")
-    assert config_mod.load_config()["model"]["default"] == "custom-v2-longer"
-    cfg.unlink()
-    re_absent = config_mod.load_config()
-    assert isinstance(re_absent, config_mod.EmptyConfigRead)
-
-
-def test_schema_sanitizer_and_anthropic_convert_equivalence():
+def test_anthropic_convert_equivalence():
     raw_tools = [
         {
             "type": "function",
@@ -176,18 +119,6 @@ def test_schema_sanitizer_and_anthropic_convert_equivalence():
             },
         }
     ]
-    snapshot = copy.deepcopy(raw_tools)
-    sanitized = schema_sanitizer.sanitize_tool_schemas(raw_tools)
-    assert raw_tools == snapshot
-
-    params = sanitized[0]["function"]["parameters"]
-    assert "allOf" not in params
-    assert params["properties"]["a"] == {"type": "string", "nullable": True, "description": "opt"}
-    assert params["properties"]["nested"] == {"type": "integer", "nullable": True, "default": 3}
-    assert "default" not in params["properties"]["ref_field"]
-    assert params["properties"]["bare"] == {"type": "string"}
-    assert set(params["required"]) == {"a", "flag"}
-
     anthropic_raw = convert_tools_to_anthropic(raw_tools)
     assert anthropic_raw[0]["input_schema"]["properties"]["a"] == {"type": "string", "description": "opt"}
     assert anthropic_raw[0]["input_schema"]["properties"]["nested"] == {"type": "integer", "default": 3}
@@ -263,3 +194,13 @@ def test_long_history_bounds_fingerprint_batches(monkeypatch):
     assert estimate_messages_tokens_rough(messages) == expected
     assert sum(sizes) == len(messages)
     assert max(sizes) <= 128
+
+def test_deep_nonwire_details_fall_back_to_uncached_estimates():
+    msg = {"role": "assistant", "content": "hello"}
+    expected = _estimate_message_tokens_cached(msg, 0)
+    details = []
+    for _ in range(sys.getrecursionlimit() + 10):
+        details = [details]
+    msg["reasoning_details"] = details
+    assert _estimate_message_tokens_cached(msg, 0) == expected
+    assert estimate_messages_tokens_rough([msg]) == expected

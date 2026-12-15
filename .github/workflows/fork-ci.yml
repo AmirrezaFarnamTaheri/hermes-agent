@@ -97,6 +97,10 @@ jobs:
             tests/agent/test_anthropic_pool_bound_refresh.py \
             tests/hermes_platform/test_resolver_windows_package.py \
             tests/tools/test_connectors_execute_status.py \
+            tests/approval/test_skill_versions.py \
+            tests/tools/test_connector_local_batches.py \
+            tests/tools/test_runtime_imports_and_schema.py \
+            tests/hermes_cli/test_absent_config_cache.py \
             tests/evals/test_evo_paired.py \
             tests/hermes_cli/test_project_memory.py \
             tests/hermes_cli/test_plugin_settings_migration.py \

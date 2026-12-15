@@ -668,6 +668,11 @@ def load_permanent_allowlist() -> set:
 
 
 def save_permanent_allowlist(patterns: set) -> bool:
+    """Persist a permanent approval and report whether it was accepted."""
+    return save_reconciled_allowlist(patterns) is not None
+
+
+def save_reconciled_allowlist(patterns: set) -> set | None:
     """Save permanently allowed command patterns to config, reconciling with the file.
 
     ``command_allowlist`` is a file an operator edits by hand; removing an entry
@@ -684,8 +689,10 @@ def save_permanent_allowlist(patterns: set) -> bool:
     entries by editing ``command_allowlist`` in config.yaml.
     """
     try:
-        from hermes_cli.config import load_config, save_config
+        from hermes_cli.config import is_managed, load_config, save_config
         from hermes_cli.config_read_errors import FailedConfigRead  # health: allow PLC0415 -- lazy import keeps approval layer decoupled from CLI startup
+        if is_managed():
+            return None
         config = load_config()
         if isinstance(config, FailedConfigRead):
             raise ValueError("Cannot safely merge permanent allowlist when config could not be read")
@@ -700,10 +707,10 @@ def save_permanent_allowlist(patterns: set) -> bool:
             governing = _permanent_set()
             governing.clear()
             governing.update(merged)
-        return True
+        return merged
     except Exception as e:
         logger.warning("Could not save allowlist: %s", e)
-        return False
+        return None
 
 
 # --- Bypass check (yolo / mode=off) ---------------------------------------------------------------------------------

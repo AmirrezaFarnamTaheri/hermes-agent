@@ -109,3 +109,18 @@ def test_normalized_keys_prevent_competing_revisions_and_explain_history(tmp_pat
     project_command(tmp_path, ["undo", "DB.host", second])
     assert "source=docs" in project_command(tmp_path, ["why", "db.host"])
     assert not project_recall(tmp_path)
+
+
+def test_history_pressure_keeps_unrelated_shared_notes_recallable(tmp_path, monkeypatch):
+    from hermes_cli import project_memory as notes
+
+    (tmp_path / ".git").mkdir()
+    rev = project_command(tmp_path, ["set", "shared", "new", "visible"]).split()[-1]
+    project_command(tmp_path, ["share", "shared", rev])
+    monkeypatch.setattr(notes, "_MAX_PROJECT_BYTES", 5000)
+    current = "new"
+    for n in range(7):
+        result = project_command(tmp_path, ["set", "large", current, str(n) + "x" * 999])
+        assert "error" not in result
+        current = result.split()[-1]
+    assert "visible" in notes.project_recall(tmp_path)

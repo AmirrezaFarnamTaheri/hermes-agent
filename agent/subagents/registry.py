@@ -85,7 +85,7 @@ def _unregister_subagent(subagent_id: str, *, agent: Any = None, stopping: bool 
         sid = record.get("subagent_id")
         if not sid:
             return
-        retained = {k: record.get(k) for k in ("goal", "delegation_id", "owner_agent_session_id")}
+        retained = {k: record.get(k) for k in ("goal", "model", "delegation_id", "owner_agent_session_id")}
         owners = set()
         prev = _recent_subagents.get(sid)
         if prev is not None:

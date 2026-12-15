@@ -1,6 +1,7 @@
 """Versioned skill snapshots and reversible regression-triggered rollback."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -26,11 +27,38 @@ def _history_dir(skill_name: str) -> Path:
     return get_hermes_home() / "skills-history" / safe
 
 
-def _collect_skill_files(skill_dir: Path) -> tuple[dict[str, str], str]:
+def _snapshot_entry(item: Path, data: bytes) -> str | dict:
+    # Retain the original digest for ordinary UTF-8 files. Binary files and
+    # nonstandard permissions carry a typed record protected by the same digest.
+    mode = item.stat().st_mode & 0o777
+    if mode in (0o644, 0o666):
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+    return {"base64": base64.b64encode(data).decode("ascii"), "mode": mode}
+
+
+def _restore_entry(destination: Path, content: str | dict) -> None:
+    if isinstance(content, str):
+        data, mode = content.encode("utf-8"), 0o644
+    elif isinstance(content, dict) and isinstance(content.get("base64"), str):
+        data = base64.b64decode(content["base64"], validate=True)
+        mode = content.get("mode")
+        if type(mode) is not int or not 0 <= mode <= 0o777:
+            raise ValueError("Invalid skill file permissions")
+    else:
+        raise ValueError("Invalid snapshot entry")
+    with destination.open("xb") as stream:
+        stream.write(data)
+    destination.chmod(mode)
+
+
+def _collect_skill_files(skill_dir: Path) -> tuple[dict[str, str | dict], str]:
     root = skill_dir.resolve(strict=True)
     if not root.is_dir():
         raise ValueError(f"Skill directory does not exist: {skill_dir}")
-    files: dict[str, str] = {}
+    files: dict[str, str | dict] = {}
     total_bytes = 0
     for item in sorted(root.rglob("*")):
         if item.is_symlink() or item.resolve() != item:
@@ -40,11 +68,11 @@ def _collect_skill_files(skill_dir: Path) -> tuple[dict[str, str], str]:
         rel = item.relative_to(root).as_posix()
         if not item.is_file() or item.stat().st_size > _MAX_SKILL_SNAPSHOT_BYTES - total_bytes:
             raise ValueError("Unsupported or oversized skill file")
-        data = item.read_bytes().decode("utf-8")
-        total_bytes += len(data.encode("utf-8"))
+        data = item.read_bytes()
+        total_bytes += len(data)
         if total_bytes > _MAX_SKILL_SNAPSHOT_BYTES:
             raise ValueError(f"Skill snapshot exceeds {_MAX_SKILL_SNAPSHOT_BYTES} bytes")
-        files[rel] = data
+        files[rel] = _snapshot_entry(item, data)
     if not files:
         raise ValueError(f"Skill directory is empty: {skill_dir}")
     digest = hashlib.sha256(
@@ -63,9 +91,7 @@ def snapshot_skill(
     """Capture an immutable versioned snapshot of *skill_dir* under ``HERMES_HOME/skills-history``."""
     history_dir = _history_dir(skill_name)
     files, digest = _collect_skill_files(Path(skill_dir))
-    version_id = f"{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
     record = {
-        "version_id": version_id,
         "skill": skill_name,
         "created_at": time.time(),
         "reason": str(reason or "snapshot")[:64],
@@ -74,6 +100,11 @@ def snapshot_skill(
     }
     history_dir.mkdir(parents=True, exist_ok=True)
     with skill_file_lock(history_dir / ".history.lock"):
+        last = max((int(f.stem.split("_")[0]) for f in history_dir.glob("*.json")
+                    if re.fullmatch(r"[0-9]{1,18}_[0-9a-f]{8}", f.stem)), default=0)
+        ordinal = max(int(time.time() * 1000), last + 1)
+        version_id = f"{ordinal:013d}_{uuid.uuid4().hex[:8]}"
+        record["version_id"] = version_id
         snap_path = history_dir / f"{version_id}.json"
         atomic_json_write(snap_path, record, mode=0o600, fsync_dir=True)
         keep = max(1, int(max_versions or _DEFAULT_MAX_VERSIONS))
@@ -166,7 +197,7 @@ def recover_skill_restore(skill_name: str, *, root: Path | None = None, target: 
     journal.unlink()
 
 
-def _publish_tree(target: Path, files: dict[str, str], expected: str, *, skill_name: str,
+def _publish_tree(target: Path, files: dict[str, str | dict], expected: str, *, skill_name: str,
                   before: str | None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     workspace = Path(tempfile.mkdtemp(dir=target.parent, prefix=".skill-restore-"))
@@ -175,15 +206,14 @@ def _publish_tree(target: Path, files: dict[str, str], expected: str, *, skill_n
     try:
         candidate.mkdir()
         for rel, content in files.items():
-            if not isinstance(rel, str) or not isinstance(content, str):
+            if not isinstance(rel, str):
                 raise ValueError("Invalid snapshot entry")
             path = Path(rel)
             if path.anchor or ".." in path.parts or ":" in rel or path.as_posix() != rel:
                 raise ValueError("Unsafe snapshot path")
             destination = candidate / path
             destination.parent.mkdir(parents=True, exist_ok=True)
-            with destination.open("xb") as stream:
-                stream.write(content.encode("utf-8"))
+            _restore_entry(destination, content)
         if _collect_skill_files(candidate)[1] != expected:
             raise ValueError("Staged skill failed verification")
         atomic_json_write(_journal(skill_name), {

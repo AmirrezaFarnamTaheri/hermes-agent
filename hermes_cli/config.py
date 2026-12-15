@@ -2127,6 +2127,7 @@ def save_config(
             _mark_empty_read_saved(source_config)
             _secure_file(config_path)
             _RAW_CONFIG_CACHE.pop(str(config_path), None)
+            _LOAD_CONFIG_CACHE.pop(str(config_path), None)
             _LAST_EXPANDED_CONFIG_BY_PATH[str(config_path)] = copy.deepcopy(current_normalized)
     from hermes_cli.observability.shared_metrics_disabled import record_config_saved
     record_config_saved(_raw_for_paths, current_normalized)

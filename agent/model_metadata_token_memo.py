@@ -92,7 +92,7 @@ def estimate_messages_batched(
         for msg, pinned in zip(chunk, pins):
             try:
                 keys.append(fingerprint_message(msg, pinned, skip_keys))
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, RecursionError):
                 keys.append(None)
 
         hits = lookup_message_tokens_batch(keys)

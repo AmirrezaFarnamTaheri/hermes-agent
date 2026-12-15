@@ -2395,7 +2395,7 @@ def _estimate_message_tokens_cached(msg: Any, image_cost: int) -> int:
         # out of the key so stamping them neither costs a walk nor misses the memo.
         key = fingerprint_message(msg, pins, PERSISTENCE_ONLY_MESSAGE_FIELDS)
         cached = lookup_message_tokens(key)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         text, images = _compute()
         return text + images * image_cost + replay
     if cached is not None:

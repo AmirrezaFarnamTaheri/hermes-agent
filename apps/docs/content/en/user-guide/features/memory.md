@@ -42,7 +42,9 @@ displaying historical values. Case and the separators `.`, `-` and `_` are
 equivalent when looking up a key. Existing ambiguous names require exact spelling. To replace a value, substitute
 the current revision for `new`. A stale revision is refused. Use
 `/memory project undo runtime REV` to restore the previous value and its
-source and confidence. Up to five earlier versions are available. Each undo
+source and confidence. Up to five earlier versions are available. When the
+project file approaches 1 MiB, Hermes drops the oldest undo entries first
+to preserve current notes and sharing settings. Each undo
 returns a new revision. Use `/memory project forget runtime REV` to delete
 the note and its history.
 

@@ -813,11 +813,15 @@ def test_list_task_snapshots_reports_live_and_finished_controls():
         assert set(owned) == {"snap-live", "snap-done"}
         assert owned["snap-live"]["live"] is True
         assert owned["snap-live"]["available_actions"] == ["stop", "steer"]
+        assert owned["snap-done"]["model"] == "test-model"
         assert owned["snap-done"]["live"] is False
         assert owned["snap-done"]["can_resume"] is True
         assert owned["snap-done"]["available_actions"] == ["continue"]
         listing = json.loads(_handle_control_action("list", None, None, parent))
         assert [row["subagent_id"] for row in listing["resumable"]] == ["snap-done"]
+        _register("snap-done", _StubChild(_StubParent()), owner_agent_session_id="owner-2")
+        assert [row["subagent_id"] for row in list_task_snapshots(parent)] == ["snap-live"]
     finally:
+        _unregister_subagent("snap-done")
         _unregister_subagent("snap-live")
         _unregister_subagent("snap-other")

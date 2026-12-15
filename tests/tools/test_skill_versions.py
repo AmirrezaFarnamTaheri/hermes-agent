@@ -99,3 +99,53 @@ def test_trial_without_oracle_is_quarantined(tmp_path, monkeypatch):
     wa.atomic_json_write(wa._pending_path("skills", row["id"]), row)
     assert "quarantined" in cmd.handle_pending_subcommand("skills", ["pending"])
     assert "Approved 0" in cmd.handle_pending_subcommand("skills", ["approve", row["id"]])
+
+
+def test_binary_rollback_handles_both_tree_shape_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    root = tmp_path / "demo"
+    (root / "bin").mkdir(parents=True)
+    (root / "bin" / "asset").write_bytes(bytes([255, 0, 1]))
+    (root / "helper").write_bytes(b"run")
+    (root / "helper").chmod(0o755)
+    mode = (root / "helper").stat().st_mode
+    snapshot_skill("demo", root)
+    (root / "bin" / "asset").unlink()
+    (root / "bin").rmdir()
+    (root / "bin").write_bytes(b"file")
+    (root / "helper").unlink()
+    (root / "helper").mkdir()
+    rollback_skill("demo", root)
+    assert (root / "bin" / "asset").read_bytes() == bytes([255, 0, 1])
+    assert (root / "helper").stat().st_mode == mode
+
+
+def test_same_millisecond_snapshot_retains_newest(tmp_path, monkeypatch):
+    from approval import skill_versions
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    root = tmp_path / "demo"
+    root.mkdir()
+    monkeypatch.setattr(skill_versions.time, "time", lambda: 100.0)
+    (root / "SKILL.md").write_text("before")
+    first = snapshot_skill("demo", root)
+    (root / "SKILL.md").write_text("after")
+    second = snapshot_skill("demo", root, max_versions=1)
+    assert int(second["version_id"].split("_")[0]) > int(first["version_id"].split("_")[0])
+    assert list_skill_versions("demo")[0]["sha256"] == second["sha256"]
+
+
+@pytest.mark.platforms("linux", "macos")
+def test_rollback_refuses_link_alias_without_changing_destination(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    root = tmp_path / "demo"
+    root.mkdir()
+    first, second = root / "a.txt", root / "b.txt"
+    first.write_bytes(b"A")
+    second.write_bytes(b"B")
+    snapshot_skill("demo", root)
+    first.unlink()
+    first.symlink_to(second)
+    with pytest.raises(ValueError, match="links"):
+        rollback_skill("demo", root)
+    assert first.is_symlink() and second.read_bytes() == b"B"
