@@ -100,3 +100,11 @@ def test_strip_only_native_package_remains_importable(monkeypatch):
     assert loaded.strip_shadow is native.strip_shadow
     assert loaded.PrefixMatcher is None
     assert loaded.AsciiKeywordMatcher is None
+
+
+def test_overlapping_prefix_can_extend_beyond_first_match():
+    for separator in ("", "\u200b"):
+        text = "1//0" + "A" * 20 + "-1/" + separator + "/0" + "B" * 20
+        masked = redact_sensitive_text(text, force=True)
+        assert "A" * 20 not in masked
+        assert "B" * 20 not in masked

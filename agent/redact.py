@@ -1550,12 +1550,15 @@ def redact_credential_shapes(text: str, *, force: bool = False, code_file: bool 
     # Control/zero-width chars can split a token body so _PREFIX_RE alone misses it.
     if _has_known_prefix_substring(text):
         _prefix_sub = _mask_token_nonreusable if file_read else _mask_token
-        # Control/zero-width chars (\\n, \\r, ESC, U+200B, …) split a token body so _PREFIX_RE cannot match
-        # across them — a secret smuggled as ``sk-abc\\x1bdef…`` leaks verbatim (issue #77484). Mask such
-        # runs by first matching on a control-stripped copy, then re-masking the corresponding span in the
-        # original (the stripped copy and the original are aligned 1:1 for non-control chars).
-        text = mask_control_split_tokens(text, _prefix_sub, _PREFIX_RE, _PREFIX_SUB_RE, _is_glued_identifier, _has_known_prefix_substring)
-        text = mask_prefix_matches(text, _prefix_sub, _PREFIX_SUB_RE, _is_glued_identifier, _has_known_prefix_substring)
+        # A prefix starting on the last character of a match may extend beyond it.
+        lookahead = max(map(len, _PREFIX_SUBSTRINGS), default=1) - 1
+
+        def _has_inner_prefix(value: str, start: int, end: int) -> bool:
+            return _has_known_prefix_substring(value[start:end + lookahead])
+
+        # Map matches on the control-stripped copy back to the original before masking.
+        text = mask_control_split_tokens(text, _prefix_sub, _PREFIX_RE, _PREFIX_SUB_RE, _is_glued_identifier, _has_inner_prefix)
+        text = mask_prefix_matches(text, _prefix_sub, _PREFIX_SUB_RE, _is_glued_identifier, _has_inner_prefix)
 
     if "." in text:
         _mask = _mask_token_nonreusable if file_read else _mask_token
