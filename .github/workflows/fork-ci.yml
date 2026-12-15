@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, 'sync/**']
 
 permissions:
   contents: read
@@ -90,6 +90,12 @@ jobs:
             tests/tools/test_skill_versions.py \
             tests/tools/test_delegate_auto_resume_parent_wins.py \
             tests/tools/test_delegate_auto_resume_silent.py \
+            tests/cron/test_claim_job_for_fire.py \
+            tests/cron/test_jobs_crossprocess_lock.py \
+            tests/tools/test_connector_reconciliation.py \
+            tests/evals/test_multi_session_objective.py \
+            tests/agent/test_anthropic_pool_bound_refresh.py \
+            tests/hermes_platform/test_resolver_windows_package.py \
             tests/tools/test_connectors_execute_status.py \
             tests/evals/test_evo_paired.py \
             tests/hermes_cli/test_project_memory.py \
@@ -111,11 +117,19 @@ jobs:
             tests/tools/test_delegate_control_actions.py \
             -q
 
+      - name: Check Linux bundle migration and service ownership
+        if: runner.os == 'Linux'
+        run: bash scripts/run_tests.sh tests/hermes_cli/test_bundle_migration{,_services,_shim_repair}.py
+
   desktop-unit:
     name: Desktop unit & bundle checks
     if: github.repository != 'NousResearch/hermes-agent'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
       - uses: ./.github/actions/setup-pm
@@ -134,9 +148,15 @@ jobs:
             electron/gateway-auth-providers.test.ts \
             src/lib/execution-authority.test.ts \
             scripts/emoji-assets.test.mjs \
+            scripts/desktop-resources.test.mjs \
+            electron/source-migration-guard.test.ts \
+            src/app/gateway/hooks/use-gateway-boot-reroute.test.tsx \
             scripts/renderer-footprint.test.mjs \
             src/app/chat/composer/hooks/use-emoji-completions.test.ts
+      - name: Check Linux launcher handoff
+        if: runner.os == 'Linux'
+        run: pnpm --dir apps/desktop exec vitest run electron/bundle-launch-handoff.test.ts
       - name: Build desktop
         run: pnpm --dir apps/desktop run build
       - name: Measure static assets and full desktop output
-        run: node apps/desktop/scripts/renderer-footprint.mjs apps/desktop/dist
+        run: pnpm --dir apps/desktop exec node scripts/desktop-resources.mjs

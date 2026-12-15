@@ -46,7 +46,7 @@ The restart case exits a subprocess from inside a fake transport before cleanup 
 
 ## Next integration check
 
-Compare `git diff --name-only 9f1c556a16..upstream/main` with the files in the local patch before each sync. Check the actual merge result with the fork workflow. Retire fork code when upstream passes the same behavioral cases. Keep native import checks separate from fallback parity. Record token timing and traced allocation with `python -m evals.agent_runtime_benchmark`. Timing and total process memory depend on the machine.
+Compare `git diff --name-only 8742d763e0..upstream/main` with the files in the local patch before each sync. Check the actual merge result with the fork workflow. Retire fork code when upstream passes the same behavioral cases. Keep native import checks separate from fallback parity. Record token timing and traced allocation with `python -m evals.agent_runtime_benchmark`. Timing and total process memory depend on the machine.
 
 A local SQLite probe measured medians of 41.75 ms for 20 individual inserts and 3.32 ms for one batch over five samples with readback. The turn writer already batches messages. Three schema probes previously loaded an absent credential pool six times. The shared absence cache now limits this to one load per profile per traversal.
 
@@ -58,6 +58,35 @@ Goal forecasts use observed turn costs. Use `--reserve-cost` with a total cost l
 
 The workspace pins fixed glob, minimatch and tar versions. ASAR 3 and rimraf 2/3 need the patches in `patches/` because glob now returns promises. Retire each patch with its legacy consumer. Verify a frozen install, full and production pnpm audits, archive round trips and async and sync wildcard removal when updating these pins.
 
-## Open verification and development
+## Provider evidence
 
-The fault tests use controlled transports. Live provider reconciliation, the complete multi-session objective, cross-platform installation size and idle resource comparisons remain unverified. Promotion requires operator-reviewed evidence. Distributed scheduling and unattended publication remain outside this integration. The existing plugin host, session lineage and persistence services remain authoritative.
+For an uncertain public GitHub pull request merge, save the original single call
+as JSON with its exact name and arguments, including owner, repo, pull_number
+and the full expected head sha. Keep this file private. Stop the sender first.
+
+```sh
+python -m tools.connectors.gateway.reconciliation --public-github RECEIPT_ID call.json
+```
+
+The check compares the stored fingerprint before making an anonymous GET to
+api.github.com. It sends the repository and pull number. It refuses redirects
+and nonpublic addresses. A disabled connector, unpinned merge, missing record,
+unsupported action or inconclusive response returns `unresolved`.
+
+For an offline comparison, add `--saved-response pull.json` with a trusted
+GitHub pull request API response. A saved response can be stale or altered.
+`saved_evidence_matches` and the live result `effect_observed` both describe
+the resulting merge. Neither attributes it to the agent. They leave the replay
+guard in place. Verify the outcome before using the receipt resolution command.
+
+## Verification scope
+
+The follow-up through 8742d763e0 exercises a multi-session objective with
+controlled transport and judge responses in `tests/evals/test_multi_session_objective.py`.
+Separate subprocess cases cover abrupt exits in connector dispatch and cron
+claim handoff. Scheduling uses the existing bounded workers and durable ownership.
+The agent requires explicit operator approval for publication.
+
+Desktop CI measures the build output on Linux, Windows and macOS. To measure an
+unpacked install and idle renderer locally, follow the instructions in
+`apps/desktop/scripts/perf/README.md`. An unavailable metric has no measured value.

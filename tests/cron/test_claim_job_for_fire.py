@@ -406,3 +406,43 @@ def test_heartbeat_does_not_wait_on_the_fence_its_own_run_holds(temp_home, monke
         holder.join(timeout=5)
     assert result == {"owns": True}
     assert holder.is_alive() is False
+
+
+def test_crashed_worker_releases_only_its_own_fire_claim(temp_home, monkeypatch):
+    """A second worker must wait for process death and fence the previous owner's writes."""
+    import subprocess
+    import sys
+
+    from cron.jobs import claim_job_for_fire, create_job, heartbeat_fire_claim
+
+    monkeypatch.delenv("HERMES_MACHINE_ID", raising=False)
+    job_id = create_job(prompt="snapshot", schedule="every 5m")["id"]
+    ready = temp_home / "owner"
+    worker = """
+import os, sys
+from pathlib import Path
+from cron.jobs import claim_job_for_fire
+
+job = claim_job_for_fire(sys.argv[1], manual=True, return_job=True)
+Path(sys.argv[2]).write_text(job["fire_claim"]["by"], encoding="utf-8")
+sys.stdin.read(1)
+os._exit(23)
+"""
+    with subprocess.Popen([sys.executable, "-c", worker, job_id, str(ready)], stdin=subprocess.PIPE) as child:
+        try:
+            deadline = time.monotonic() + 60
+            while not ready.exists() and child.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert ready.exists(), f"worker did not claim job (exit {child.poll()})"
+            assert claim_job_for_fire(job_id, manual=True) is False
+            child.communicate(b"x", timeout=15)
+            assert child.returncode == 23
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+    old_owner = ready.read_text(encoding="utf-8")
+    replacement = claim_job_for_fire(job_id, manual=True, return_job=True)
+    assert replacement
+    assert not heartbeat_fire_claim(job_id, expected_owner=old_owner)
+    assert heartbeat_fire_claim(job_id, expected_owner=replacement["fire_claim"]["by"])
