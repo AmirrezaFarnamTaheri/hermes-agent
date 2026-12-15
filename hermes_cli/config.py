@@ -2113,7 +2113,6 @@ def save_config(
             if _raw_for_paths:
                 normalized = _preserve_env_ref_templates(
                     normalized, canonical_raw, _LAST_EXPANDED_CONFIG_BY_PATH.get(str(config_path)))
-
             if strip_defaults:
                 effective_preserve_keys = _explicit_config_paths(_raw_for_paths) | set(preserve_keys or ())
                 normalized = _strip_default_values(normalized, DEFAULT_CONFIG, preserve_keys=effective_preserve_keys)
