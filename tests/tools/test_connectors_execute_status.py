@@ -503,3 +503,40 @@ def test_receipt_write_failure_retains_result_and_replay_guard(tmp_path, monkeyp
         client.execute(plans)
     assert error.value.code == "OUTCOME_UNKNOWN"
     assert len(transport.requests) == 1
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_retry_refusal_cannot_erase_uncertain_send(tmp_path, monkeypatch, legacy):
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    denied = (envelope({"error": {"code": "TOOL_NOT_ALLOWED", "message": "blocked"}})
+              if legacy else failure("TOOL_NOT_ALLOWED", 403))
+    transport = FakeTransport(ConnectionError("response lost"), denied)
+    client = make_client(transport)
+    client._call = CallRef(turn_id="turn", tool_call_id="retry")
+    if legacy:
+        client_module._LEGACY_EXECUTE_ORIGINS.add(client._endpoint_resolver())
+    assert client.execute(planned())[0]["error"]["code"] == "OUTCOME_UNKNOWN"
+    with pytest.raises(ToolGatewayError) as caught:
+        client.execute(planned())
+    assert caught.value.code == "OUTCOME_UNKNOWN"
+    assert len(transport.requests) == 2
+
+
+def test_interrupted_suffix_preserves_confirmed_prefix(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    success = FakeResponse(200, {"result": {"connector": "gmail", "tool": "SEND_EMAIL", "data": {"id": "m1"}}})
+    client = make_client(FakeTransport(success, KeyboardInterrupt()))
+    client._call = CallRef(turn_id="turn", tool_call_id="batch")
+    with pytest.raises(KeyboardInterrupt):
+        client.execute(planned(CALL * 3))
+    records = receipts._read(receipts._path())
+    assert {key: value["state"] for key, value in records.items()} == {
+        receipts._digest(["turn", "batch", 0]): "confirmed",
+        receipts._digest(["turn", "batch", 1]): "unknown",
+    }

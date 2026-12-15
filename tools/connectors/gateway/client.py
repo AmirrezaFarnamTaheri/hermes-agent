@@ -11,6 +11,7 @@ import re
 import time
 from urllib.parse import urlsplit
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional, Protocol, Sequence
 
@@ -305,27 +306,36 @@ class ConnectorClient:
         error entry. A gateway that predates the single-call form gets the legacy array once and is
         remembered for the process."""
         reservation = receipts.reserve(self._call, planned)
-        attempted: set[int] = set()
+        attempted: Counter[int] = Counter()
+        results: list[dict[str, Any]] = []
         try:
-            results = self._dispatch(planned, return_to, op, attempted)
-        except BaseException as exc:
-            if reservation:
-                undispatched = [plan for plan in planned if plan.position not in attempted]
-                if undispatched:
-                    self._settle_receipts(reservation, undispatched, [
-                        {"error": {"code": "NOT_DISPATCHED"}} for _ in undispatched
-                    ])
-                if (isinstance(exc, ToolGatewayError) and attempted.intersection(reservation[1])
-                        and exc.code in {"TRANSPORT_ERROR", "INVALID_RESPONSE", "NO_TOKEN", "NO_ORIGIN"}):
-                    raise ToolGatewayError("Verify Gmail Sent before retrying.", code="OUTCOME_UNKNOWN") from exc
+            self._dispatch(planned, return_to, op, attempted, results)
+        except ToolGatewayError as exc:
+            if (reservation and any(attempted[pos] for pos in reservation[1])
+                    and exc.code in {"TRANSPORT_ERROR", "INVALID_RESPONSE", "NO_TOKEN", "NO_ORIGIN"}):
+                raise ToolGatewayError("Verify Gmail Sent before retrying.", code="OUTCOME_UNKNOWN") from exc
             raise
-        if not self._settle_receipts(reservation, planned, results) and reservation:
+        finally:
+            if reservation:
+                self._finish_batch(reservation, planned, results, attempted)
+        return results
+
+    def _finish_batch(self, reservation, planned, results, attempted):
+        # Even cancellation can leave a confirmed prefix, an in-flight call and an unsent suffix.
+        outcomes = list(results)
+        for plan in planned[len(results):]:
+            code = "OUTCOME_UNKNOWN" if attempted[plan.position] else "NOT_DISPATCHED"
+            outcomes.append({"error": {"code": code}})
+        for plan, result in zip(planned, outcomes):
+            if (plan.position in reservation[1] and attempted[plan.position] > 1 and result.get("error")):
+                # A refusal from a retry cannot disprove the first attempt's effect.
+                result["error"] = {"code": "OUTCOME_UNKNOWN", "message": "Verify Gmail Sent before retrying."}
+        if not self._settle_receipts(reservation, planned, outcomes):
             for plan, result in zip(planned, results):
                 if plan.position in reservation[1]:
                     result["receipt_warning"] = (
                         "Local Gmail receipt could not be updated. Verify Gmail Sent before retrying."
                     )
-        return results
 
     @staticmethod
     def _settle_receipts(reservation, planned, results) -> bool:
@@ -339,30 +349,31 @@ class ConnectorClient:
             return False
         return True
 
-    def _dispatch(self, planned, return_to, op, attempted: set[int]):
+    def _dispatch(self, planned, return_to, op, attempted: Counter[int], results):
         origin = self._endpoint_resolver()
         if origin and origin in _LEGACY_EXECUTE_ORIGINS:
-            return self._execute_legacy(
+            results.extend(self._execute_legacy(
                 planned, return_to=return_to, op=op,
                 on_dispatch=lambda: attempted.update(p.position for p in planned),
-            )
-        results: list[dict[str, Any]] = []
+            ))
+            return
         for index, plan in enumerate(planned):
             try:
                 result = self._execute_one(
                     plan, return_to=return_to, op=op,
-                    on_dispatch=lambda: attempted.add(plan.position),
+                    on_dispatch=lambda: attempted.update((plan.position,)),
                 )
                 if result is None:
                     if origin:
                         _LEGACY_EXECUTE_ORIGINS.add(origin)
                     logger.info("Connector gateway predates single-call execute; using the array form")
                     # A definitive first-attempt schema rejection proves no execution.
-                    attempted.discard(plan.position)
-                    return results + self._execute_legacy(
+                    del attempted[plan.position]
+                    results.extend(self._execute_legacy(
                         planned[index:], return_to=return_to, op=op,
                         on_dispatch=lambda: attempted.update(p.position for p in planned[index:]),
-                    )
+                    ))
+                    return
             except Exception as exc:
                 if not results:
                     raise
@@ -376,9 +387,8 @@ class ConnectorClient:
                         error = {"code": "NOT_DISPATCHED",
                                  "message": "Stopped before transport dispatch."}
                     results.append({"data": None, "error": error})
-                return results
+                return
             results.append(result)
-        return results
 
     def _execute_one(
         self, plan: PlannedCall, *, return_to: Optional[wire.ConnectorReturnTarget], op: Optional[str],
