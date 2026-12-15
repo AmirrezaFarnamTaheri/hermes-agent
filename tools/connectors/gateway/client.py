@@ -345,7 +345,7 @@ class ConnectorClient:
             # Preserve the remote result. The original reservation remains a replay guard
             # unless an operator has explicitly reconciled it.
             logger.warning("Connector receipt persistence failed (%s); verify Gmail Sent before retrying.",
-                           type(exc).__name__)
+                           type(exc).__name__, exc_info=True)
             return False
         return True
 
