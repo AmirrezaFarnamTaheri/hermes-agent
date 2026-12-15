@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from math import ceil
 from pathlib import Path
@@ -87,7 +88,10 @@ def compare(oracle: Path, baseline: Path, candidate: Path, pending_skill: str | 
         digests = {row["proposal_sha256"] for row in records.values()}
         if len(digests) != 1:
             raise ValueError("Mixed skill revisions")
-        record_skill_trial(pending_skill, digests.pop(), len(after), len(cases))
+        # Ordering and whitespace are irrelevant. Expected outcomes and effects are not.
+        encoded = json.dumps(cases, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        record_skill_trial(pending_skill, digests.pop(), len(after), len(cases),
+                           oracle_digest=hashlib.sha256(encoded.encode()).hexdigest())
     report = {"baseline": base, "candidate": trial, "regressions": sorted(before - after),
               "improvements": sorted(after - before)}
     if escalation_budget_micros is not None:
