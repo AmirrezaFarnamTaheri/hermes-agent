@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import time
+import uuid
 from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
@@ -52,8 +53,20 @@ _NON_DISPATCH_ERROR_CODES = frozenset({"TOOL_NOT_FOUND", "NOT_DISPATCHED", "CONN
 
 def is_guarded_mutation(connector: str, tool: str) -> bool:
     """Return True when *(connector, tool)* performs an external mutation guarded by replay receipts."""
-    tools = _GUARDED_MUTATIONS.get((connector or "").strip().lower())
-    return bool(tools and (tool or "").strip().upper() in tools)
+    slug = (connector or "").strip().lower()
+    action = (tool or "").strip().upper()
+    if action in _GUARDED_MUTATIONS.get(slug, ()):
+        return True
+    # Unknown actions have no trustworthy read-only declaration. Guard them
+    # unless the operation name matches a conventional read verb.
+    verb = action.removeprefix(slug.upper() + "_").split("_", 1)[0]
+    return verb not in {"GET", "LIST", "SEARCH", "FIND", "FETCH", "READ", "DESCRIBE", "LOOKUP"}
+
+
+def preview(planned):
+    """Describe effects without evaluating file inputs or starting transport."""
+    return [{"position": p.position, "connector": p.connector, "tool": p.tool,
+             "guarded": is_guarded_mutation(p.connector, p.tool)} for p in planned]
 
 
 def connector_label(connector: str) -> str:
@@ -88,6 +101,7 @@ def _path(connector: str = "gmail") -> Path:
 class _Reservation(tuple):
     """3-tuple ``(primary_path, all_ids, started)`` preserving legacy unpacking plus per-connector metadata."""
 
+    token: str
     paths_by_connector: dict[str, Path]
     by_connector: dict[str, dict[int, str]]
 
@@ -97,10 +111,12 @@ class _Reservation(tuple):
         all_ids: dict[int, str],
         started: float,
         *,
+        token: str,
         paths_by_connector: dict[str, Path],
         by_connector: dict[str, dict[int, str]],
     ) -> _Reservation:
         inst = super().__new__(cls, (primary_path, all_ids, started))
+        inst.token = token
         inst.paths_by_connector = paths_by_connector
         inst.by_connector = by_connector
         return inst
@@ -132,6 +148,8 @@ def reserve(call, planned):
     all_ids = {pos: key for cmap in by_connector.values() for pos, key in cmap.items()}
     now = time.time()
     paths_by_connector: dict[str, Path] = {}
+    token = uuid.uuid4().hex
+    batch = _digest([call.turn_id, call.tool_call_id])
     written: list[tuple[Path, list[str]]] = []
     try:
         for conn, cmap in by_connector.items():
@@ -141,6 +159,7 @@ def reserve(call, planned):
             target = "Gmail Sent" if conn == "gmail" else label
             with skill_file_lock(path.with_suffix(".lock")):
                 records = _read(path)
+                _discard_unstarted(records, now)
                 for key in cmap.values():
                     if key in records:
                         if len(planned) > 1 or records[key]["fingerprint"] != fingerprints[key]:
@@ -159,17 +178,18 @@ def reserve(call, planned):
                 records = {k: v for k, v in records.items() if v["state"] != "confirmed" or now - v["at"] < 7 * 86400}
                 if len(records) + len(cmap) > _LIMIT:
                     raise ToolGatewayError(f"Review outstanding {label} receipts before sending.", code="RECEIPT_LIMIT")
-                for key in cmap.values():
-                    records[key] = {"at": now, "state": "unknown", "fingerprint": fingerprints[key]}
-                atomic_json_write(path, records, mode=0o600, fsync_dir=True)
+                for position, key in cmap.items():
+                    records[key] = {"at": now, "state": "unknown", "phase": "reserved", "token": token,
+                                    "batch": batch, "position": position, "fingerprint": fingerprints[key]}
                 written.append((path, list(cmap.values())))
+                atomic_json_write(path, records, mode=0o600, fsync_dir=True)
     except BaseException:
         # Roll back newly written unknown reservations only if an earlier connector in the same reserve() failed validation.
         for prev_path, added_keys in written:
             with skill_file_lock(prev_path.with_suffix(".lock")):
                 cur = _read(prev_path)
                 for key in added_keys:
-                    if cur.get(key, {}).get("at") == now:
+                    if cur.get(key, {}).get("token") == token:
                         cur.pop(key, None)
                 atomic_json_write(prev_path, cur, mode=0o600, fsync_dir=True)
         raise
@@ -178,9 +198,60 @@ def reserve(call, planned):
         primary_path,
         all_ids,
         now,
+        token=token,
         paths_by_connector=paths_by_connector,
         by_connector=by_connector,
     )
+
+
+def mark_dispatch(reservation, positions):
+    """Fence stale writers before transport. Unknown legacy records are never reclaimable."""
+    if not reservation:
+        return
+    for conn, cmap in reservation.by_connector.items():
+        keys = [cmap[pos] for pos in positions if pos in cmap]
+        if not keys:
+            continue
+        path = reservation.paths_by_connector[conn]
+        with skill_file_lock(path.with_suffix(".lock")):
+            records = _read(path)
+            changed = False
+            for key in keys:
+                row = records.get(key, {})
+                if row.get("token") != reservation.token or row.get("state") != "unknown":
+                    raise ToolGatewayError("Reservation changed before dispatch.", code="OUTCOME_UNKNOWN")
+                if row.get("phase") == "reserved":
+                    row.update(phase="dispatching", dispatched_at=time.time())
+                    changed = True
+            if changed:
+                atomic_json_write(path, records, mode=0o600, fsync_dir=True)
+
+
+def _discard_unstarted(records: dict, now: float) -> int:
+    """Only reclaim fenced reservations before transport, never uncertain attempts."""
+    stale = [key for key, row in records.items() if row.get("state") == "unknown"
+             and row.get("phase") == "reserved" and row.get("token") and row["at"] <= now - 120]
+    for key in stale:
+        del records[key]
+    return len(stale)
+
+
+def release_unstarted(connector: str) -> int:
+    """Release only pre-transport records. Delayed writers must still match their token."""
+    path = _path(connector)
+    with skill_file_lock(path.with_suffix(".lock")):
+        records = _read(path)
+        count = _discard_unstarted(records, time.time())
+        if count:
+            atomic_json_write(path, records, mode=0o600, fsync_dir=True)
+        return count
+
+
+def pending(connector: str) -> list[dict]:
+    """Return only operator-safe identity, timing and phase fields."""
+    return [dict(id=key, connector=connector, at=row["at"], phase=row.get("phase", "unknown"),
+                 batch=row.get("batch"), position=row.get("position"))
+            for key, row in _read(_path(connector)).items() if row["state"] == "unknown"]
 
 
 def settle(reservation, planned, results):
@@ -197,23 +268,33 @@ def settle(reservation, planned, results):
         by_connector = {first_conn: ids}
     plan_by_pos = {p.position: (p, r) for p, r in zip(planned, results)}
     for conn, cmap in by_connector.items():
+        if not plan_by_pos.keys() & cmap.keys():
+            continue
         path = paths_by_connector[conn]
         hint = "Gmail Sent" if conn == "gmail" else connector_label(conn)
         with skill_file_lock(path.with_suffix(".lock")):
             records = _read(path)
+            changed = False
             for pos, key in cmap.items():
                 pair = plan_by_pos.get(pos)
                 if pair is None:
                     continue
                 _plan, result = pair
-                if records.get(key, {}).get("at") != started:
+                row = records.get(key, {})
+                if (row.get("state") == "confirmed" and row.get("token") == getattr(reservation, "token", None)
+                        and result.get("error") is None):
+                    continue
+                if row.get("at") != started or row.get("token") != getattr(reservation, "token", None):
                     raise ToolGatewayError(f"Receipt changed during dispatch. Verify {hint}.", code="OUTCOME_UNKNOWN")
                 error = result.get("error")
                 if error is None:
-                    records[key].update(at=time.time(), state="confirmed")
+                    records[key].update(at=time.time(), state="confirmed", phase="confirmed")
+                    changed = True
                 elif error.get("code") in _NON_DISPATCH_ERROR_CODES:
                     records.pop(key, None)
-            atomic_json_write(path, records, mode=0o600, fsync_dir=True)
+                    changed = True
+            if changed:
+                atomic_json_write(path, records, mode=0o600, fsync_dir=True)
 
 
 def classify_batch_outcomes(
@@ -228,14 +309,19 @@ def classify_batch_outcomes(
         pos = getattr(plan, "position", index)
         connector = _normalize_connector(getattr(plan, "connector", ""))
         tool = str(getattr(plan, "tool", ""))
-        result = results[index] if index < len(results) else {"error": {"code": "NOT_DISPATCHED"}}
-        error = result.get("error") if isinstance(result, Mapping) else None
-        if not isinstance(error, Mapping):
+        result = results[index] if index < len(results) else None
+        if not isinstance(result, Mapping) or not ({"data", "error"} & result.keys()):
+            missing = "NOT_DISPATCHED" if attempted is not None and not attempted[pos] else "OUTCOME_UNKNOWN"
+            result = {"error": {"code": missing}}
+        error = result.get("error")
+        if error is None and "data" in result:
             state = "confirmed"
             code = None
         else:
-            code = str(error.get("code") or "PROVIDER_ERROR")
-            if code == "NOT_DISPATCHED" or (code in _NON_DISPATCH_ERROR_CODES and not (attempted and attempted[pos] > 1)):
+            code = str(error.get("code") or "PROVIDER_ERROR") if isinstance(error, Mapping) else "INVALID_RESPONSE"
+            if attempted and attempted[pos] > 1:
+                state = "unknown"
+            elif code in _NON_DISPATCH_ERROR_CODES:
                 state = "undispatched" if code == "NOT_DISPATCHED" else "failed"
             elif code == "OUTCOME_UNKNOWN" or code in {"TRANSPORT_ERROR", "INVALID_RESPONSE"}:
                 state = "unknown"
@@ -267,10 +353,10 @@ def reconcile(key: str, outcome: str, *, connector: str = "gmail"):
     with skill_file_lock(path.with_suffix(".lock")):
         records = _read(path)
         row = records.get(key)
-        if not row or row["state"] != "unknown" or time.time() - row["at"] < 120:
+        if not row or row["state"] != "unknown" or time.time() - row.get("dispatched_at", row["at"]) < 120:
             raise ValueError(f"Receipt missing, settled or too recent. Stop the sender and verify {label} first.")
         if outcome == "sent":
-            row.update(at=time.time(), state="confirmed")
+            row.update(at=time.time(), state="confirmed", phase="confirmed")
         elif outcome == "not-sent":
             del records[key]
         else:
@@ -281,11 +367,28 @@ def reconcile(key: str, outcome: str, *, connector: str = "gmail"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Stop the sender and check the target before resolving.")
     parser.add_argument("--connector", default="gmail")
-    parser.add_argument("--resolve", nargs=2, metavar=("ID", "sent|not-sent"))
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--resolve", nargs=2, metavar=("ID", "sent|not-sent"))
+    actions.add_argument("--release-unstarted", action="store_true")
+    actions.add_argument("--all", action="store_true", help="List unresolved items for every connector")
+    actions.add_argument("--preview", metavar="FILE", type=Path, help="Local JSON array of connector calls")
     options = parser.parse_args()
     if options.resolve:
         reconcile(*options.resolve, connector=options.connector)
+    elif options.release_unstarted:
+        print(json.dumps({"released": release_unstarted(options.connector)}))
+    elif options.preview:
+        from tools.connectors.gateway.merge import partition_calls
+
+        calls = json.loads(options.preview.read_text(encoding="utf-8-sig"))
+        if not isinstance(calls, list) or not calls:
+            parser.error("Expected an array of connector calls.")
+        parts = partition_calls(calls)
+        if parts.errors or parts.local:
+            parser.error("Expected only hosted connector calls.")
+        print(json.dumps(preview(parts.remote)))
     else:
-        for receipt, record in _read(_path(options.connector)).items():
-            if record["state"] == "unknown":
-                print(receipt, time.ctime(record["at"]))
+        connectors = sorted(path.stem for path in _path().parent.glob("*.json")) if options.all else [options.connector]
+        for name in connectors:
+            for item in pending(name):
+                print(json.dumps(item))
