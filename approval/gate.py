@@ -358,6 +358,37 @@ def revoke_expired_session_grants(session_key: Optional[str] = None) -> int:
     return removed
 
 
+def session_grants(session_key: str) -> dict[str, int | None]:
+    """Inspect temporary approvals only within the active profile and conversation."""
+    key = _session_grant_key(session_key)
+    with _lock:
+        now = time.monotonic()
+        _prune_expired_grants_locked(key, now)
+        deadlines = _session_grant_expiries.get(key, {})
+        return {pattern: math.ceil(deadlines[pattern] - now) if pattern in deadlines else None
+                for pattern in sorted(_session_approved.get(key, ()))}
+
+
+def restrict_session_grant(session_key: str, pattern: str, seconds: int | None = None) -> bool:
+    """Revoke or shorten one existing grant. This operation cannot add or extend authority."""
+    if seconds is not None and (type(seconds) is not int or not 1 <= seconds <= 86400):
+        raise ValueError("Use a lifetime between 1 and 86400 seconds.")
+    key = _session_grant_key(session_key)
+    with _lock:
+        now = time.monotonic()
+        _prune_expired_grants_locked(key, now)
+        grants = _session_approved.get(key)
+        if not grants or pattern not in grants:
+            return False
+        if seconds is None:
+            grants.remove(pattern)
+            _session_grant_expiries.get(key, {}).pop(pattern, None)
+        else:
+            deadlines = _session_grant_expiries.setdefault(key, {})
+            deadlines[pattern] = min(deadlines.get(pattern, math.inf), now + seconds)
+        return True
+
+
 def approve_session(session_key: str, pattern_key: str, *, ttl_seconds: Optional[float] = None):
     """Approve a pattern for this session and the profile executing it, optionally with a finite TTL."""
     deadline: Optional[float] = None
@@ -637,6 +668,11 @@ def load_permanent_allowlist() -> set:
 
 
 def save_permanent_allowlist(patterns: set) -> bool:
+    """Persist a permanent approval and report whether it was accepted."""
+    return save_reconciled_allowlist(patterns) is not None
+
+
+def save_reconciled_allowlist(patterns: set) -> set | None:
     """Save permanently allowed command patterns to config, reconciling with the file.
 
     ``command_allowlist`` is a file an operator edits by hand; removing an entry
@@ -653,8 +689,10 @@ def save_permanent_allowlist(patterns: set) -> bool:
     entries by editing ``command_allowlist`` in config.yaml.
     """
     try:
-        from hermes_cli.config import load_config, save_config
+        from hermes_cli.config import is_managed, load_config, save_config
         from hermes_cli.config_read_errors import FailedConfigRead  # health: allow PLC0415 -- lazy import keeps approval layer decoupled from CLI startup
+        if is_managed():
+            return None
         config = load_config()
         if isinstance(config, FailedConfigRead):
             raise ValueError("Cannot safely merge permanent allowlist when config could not be read")
@@ -669,10 +707,10 @@ def save_permanent_allowlist(patterns: set) -> bool:
             governing = _permanent_set()
             governing.clear()
             governing.update(merged)
-        return True
+        return merged
     except Exception as e:
         logger.warning("Could not save allowlist: %s", e)
-        return False
+        return None
 
 
 # --- Bypass check (yolo / mode=off) ---------------------------------------------------------------------------------

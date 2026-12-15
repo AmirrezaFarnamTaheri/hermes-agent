@@ -24,6 +24,8 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from hermes_cli.goals import accounting
+
 from hermes_cli.goals.gate_runner import capture_gate
 from hermes_cli._subprocess_compat import noninteractive_git_env
 from hermes_time import safe_strftime
@@ -571,6 +573,10 @@ class GoalState:
     # Optional autonomous execution / recovery budget limits (§7B). Zero/None disables a dimension.
     max_cost_usd: Optional[float] = None
     spent_cost_usd: float = 0.0
+    max_delegate_cost_usd: float = 0.0
+    delegate_cost_usd: float = 0.0
+    reserve_cost_usd: float = 0.0
+    forecast_cost_usd: float = 0.0
     max_elapsed_seconds: Optional[int] = None
     max_repeated_failures: Optional[int] = None
     repeated_failure_count: int = 0
@@ -610,42 +616,15 @@ class GoalState:
                 GoalGate.from_dict(g) for g in (data.get("gates") or [])
                 if isinstance(g, dict) and str(g.get("command") or "").strip()
             ],
-            max_cost_usd=(float(data["max_cost_usd"]) if data.get("max_cost_usd") is not None else None),
-            max_elapsed_seconds=(int(data["max_elapsed_seconds"]) if data.get("max_elapsed_seconds") is not None else None),
-            max_repeated_failures=(int(data["max_repeated_failures"]) if data.get("max_repeated_failures") is not None else None),
-            last_failure_fingerprint=(str(data["last_failure_fingerprint"]) if data.get("last_failure_fingerprint") else None),
+            **accounting.restore_limits(data),
             **ints, **floats,
         )
 
     def record_turn_outcome(self, *, cost_usd: float = 0.0, failure_signature: Optional[str] = None) -> None:
-        """Update accumulated turn cost and consecutive identical-failure tallies."""
-        if isinstance(cost_usd, (int, float)) and not isinstance(cost_usd, bool) and cost_usd > 0.0:
-            self.spent_cost_usd = round(self.spent_cost_usd + float(cost_usd), 8)
-        sig = (failure_signature or "").strip()
-        if not sig:
-            self.repeated_failure_count = 0
-            self.last_failure_fingerprint = None
-        elif sig == self.last_failure_fingerprint:
-            self.repeated_failure_count += 1
-        else:
-            self.last_failure_fingerprint = sig
-            self.repeated_failure_count = 1
+        accounting.record_turn_outcome(self, cost_usd=cost_usd, failure_signature=failure_signature)
 
     def autonomous_budget_exceeded(self, *, now: Optional[float] = None) -> Optional[str]:
-        """Return an escalation reason when any configured cost, wall-clock, or repeat-failure budget is spent."""
-        if self.max_cost_usd is not None and self.max_cost_usd > 0.0 and self.spent_cost_usd >= self.max_cost_usd:
-            return f"cost budget reached (${self.spent_cost_usd:.4f} >= ${self.max_cost_usd:.4f})"
-        if self.max_elapsed_seconds is not None and self.max_elapsed_seconds > 0 and self.created_at > 0.0:
-            cur = time.time() if now is None else float(now)
-            if cur - self.created_at >= self.max_elapsed_seconds:
-                return f"elapsed budget reached ({int(cur - self.created_at)}s >= {self.max_elapsed_seconds}s)"
-        if (
-            self.max_repeated_failures is not None
-            and self.max_repeated_failures > 0
-            and self.repeated_failure_count >= self.max_repeated_failures
-        ):
-            return f"repeated failure limit reached ({self.repeated_failure_count}x on {self.last_failure_fingerprint})"
-        return None
+        return accounting.autonomous_budget_exceeded(self, now=now)
 
     def has_contract(self) -> bool:
         return self.contract is not None and not self.contract.is_empty()
@@ -1324,7 +1303,7 @@ class GoalManager:
         sub = f", {len(s.subgoals)} subgoal{'s' if len(s.subgoals) != 1 else ''}" if s.subgoals else ""
         con = ", contract" if self.has_contract() else ""
         gat = f", {len(s.gates)} gate{'s' if len(s.gates) != 1 else ''}" if s.gates else ""
-        meta = f"{turns}{sub}{con}{gat}"
+        meta = f"{turns}{sub}{con}{gat}{accounting.budget_summary(s)}"
         if s.status == "active":
             if s.waiting_on_session and _session_waiting(s.waiting_on_session):
                 return f"⏳ Goal (parked on {s.waiting_reason or f'session {s.waiting_on_session}'}, {meta}): {s.goal}"
@@ -1387,7 +1366,15 @@ class GoalManager:
         self._pause_state(paused_reason)
         return _decision("paused", False, None, verdict, reason, message)
 
-    def set(self, goal: str, *, max_turns: Optional[int] = None, contract: Optional[GoalContract] = None) -> GoalState:
+    def set(
+        self, goal: str, *, max_turns: Optional[int] = None, contract: Optional[GoalContract] = None,
+        max_cost_usd: Optional[float] = None, max_elapsed_seconds: Optional[int] = None,
+        max_repeated_failures: Optional[int] = None,
+        max_delegate_cost_usd: float = 0.0, reserve_cost_usd: float = 0.0,
+    ) -> GoalState:
+        """Cumulative limits are opt-in and span continuation rounds of this objective."""
+        accounting.validate_limits(max_cost_usd, max_delegate_cost_usd, reserve_cost_usd,
+                                   max_elapsed_seconds, max_repeated_failures)
         goal = (goal or "").strip()
         if not goal:
             raise ValueError("goal text is empty")
@@ -1395,6 +1382,9 @@ class GoalManager:
             goal=goal, status="active", turns_used=0, created_at=time.time(), last_turn_at=0.0,
             max_turns=int(max_turns) if max_turns else self.default_max_turns,
             contract=contract if contract is not None else GoalContract(),
+            max_cost_usd=max_cost_usd, max_elapsed_seconds=max_elapsed_seconds,
+            max_repeated_failures=max_repeated_failures,
+            max_delegate_cost_usd=max_delegate_cost_usd, reserve_cost_usd=reserve_cost_usd,
         )
         return self._save()
 
@@ -1841,6 +1831,7 @@ class GoalManager:
         self, last_response: str, *, user_initiated: bool = True,
         background_processes: Optional[list[dict[str, Any]]] = None,
         active_delegations: int = 0, count_reply_misses: bool = True,
+        turn_cost_usd: Optional[float] = None, failure_signature: Optional[str] = None,
     ) -> dict[str, Any]:
         """Run gates + judge and update state. Return a decision dict (``status``, ``should_continue``,
         ``continuation_prompt``, ``verdict``, ``reason``, ``message``). Both real user prompts and our
@@ -1859,6 +1850,11 @@ class GoalManager:
 
         state.turns_used += 1
         state.last_turn_at = time.time()
+
+        if turn_cost_usd is not None or failure_signature:
+            state.record_turn_outcome(cost_usd=turn_cost_usd or 0.0, failure_signature=failure_signature)
+        if limit := state.autonomous_budget_exceeded(now=state.last_turn_at):
+            return self._pause_decision(limit, "budget_exhausted", limit, f"Goal paused because {limit}.")
 
         # Gates run BEFORE the judge: a failing gate is deterministic evidence the goal is not done,
         # so the judge is skipped and the gate's output drives the next turn (same turn budget).
@@ -1950,15 +1946,16 @@ class GoalManager:
         s = self._state
         if not s or s.status != "active":
             return None
+        goal = s.goal + accounting.planning_hint(s)
         # Contract first (it carries the verification surface); subgoals fold in as extra criteria.
         if s.has_contract():
             contract_block = s.contract.render_block()
             if s.subgoals:
                 contract_block = f"{contract_block}\n{_render_extra_criteria(s.subgoals)}"
-            return CONTINUATION_PROMPT_WITH_CONTRACT_TEMPLATE.format(goal=s.goal, contract_block=contract_block)
+            return CONTINUATION_PROMPT_WITH_CONTRACT_TEMPLATE.format(goal=goal, contract_block=contract_block)
         if s.subgoals:
-            return CONTINUATION_PROMPT_WITH_SUBGOALS_TEMPLATE.format(goal=s.goal, subgoals_block=s.render_subgoals_block())
-        return CONTINUATION_PROMPT_TEMPLATE.format(goal=s.goal)
+            return CONTINUATION_PROMPT_WITH_SUBGOALS_TEMPLATE.format(goal=goal, subgoals_block=s.render_subgoals_block())
+        return CONTINUATION_PROMPT_TEMPLATE.format(goal=goal)
 
     def render_contract(self) -> str:
         """Public helper for the /goal show + /goal draft slash commands."""

@@ -86,7 +86,10 @@ def _escalation(cases, baseline, candidate, passed, budget):
             continue
         cost = first["cost_micros"] + second["cost_micros"]
         if cost <= budget:
-            combined[key] = dict(second, cost_micros=cost, elapsed_ms=first["elapsed_ms"] + second["elapsed_ms"])
+            combined[key] = dict(
+                second, cost_micros=cost, elapsed_ms=first["elapsed_ms"] + second["elapsed_ms"],
+                human_interventions=first.get("human_interventions", 0) + second.get("human_interventions", 0),
+            )
             retried.append(key)
     _, metrics = _score(cases, combined)
     return dict(metrics, escalated=sorted(retried))

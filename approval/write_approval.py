@@ -142,8 +142,19 @@ def valid_trial_counts(verified, total) -> bool:
     return type(total) is int and type(verified) is int and 0 <= verified <= total and total > 0
 
 
+def trial_passed(record: dict) -> bool:
+    """Only complete evidence bound to this proposal and an identified oracle permits approval."""
+    trial = record.get("trial")
+    return (isinstance(trial, dict)
+            and valid_trial_counts(trial.get("verified"), trial.get("cases"))
+            and trial["verified"] == trial["cases"]
+            and trial.get("digest") == skill_candidate_digest(record)
+            and isinstance(trial.get("oracle_digest"), str)
+            and re.fullmatch(r"[a-f0-9]{64}", trial["oracle_digest"]) is not None)
+
+
 def record_skill_trial(pending_id: str, digest: str, verified: int, total: int, *,
-                       oracle_digest: str = "") -> None:
+                       oracle_digest: str = "") -> dict:
     if not valid_trial_counts(verified, total):
         raise ValueError("Invalid skill trial counts")
     with pending_lock(SKILLS):
@@ -157,6 +168,7 @@ def record_skill_trial(pending_id: str, digest: str, verified: int, total: int, 
             raise ValueError("Expected the held-out oracle digest")
         record["trial"] = {"digest": digest, "verified": verified, "cases": total, "oracle_digest": oracle_digest}
         atomic_json_write(_pending_path(SKILLS, pending_id), record, mode=0o600, fsync_dir=True)
+        return record
 
 
 def discard_pending(subsystem: str, pending_id: str) -> bool:

@@ -163,7 +163,7 @@ def reserve(call, planned):
                     records[key] = {"at": now, "state": "unknown", "fingerprint": fingerprints[key]}
                 atomic_json_write(path, records, mode=0o600, fsync_dir=True)
                 written.append((path, list(cmap.values())))
-    except Exception:
+    except BaseException:
         # Roll back newly written unknown reservations only if an earlier connector in the same reserve() failed validation.
         for prev_path, added_keys in written:
             with skill_file_lock(prev_path.with_suffix(".lock")):

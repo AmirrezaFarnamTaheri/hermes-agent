@@ -624,3 +624,22 @@ def test_non_gmail_disk_write_failure_preserves_result_and_surfaces_connector_wa
     assert out[0]["data"] == {"ts": "9.1"}
     assert "Slack receipt" in out[0]["receipt_warning"]
     assert receipts._read(receipts._path("slack"))[receipts._digest(["t-w", "c-w", 0])]["state"] == "unknown"
+
+
+def test_cancel_reserving_second_connector_releases_first(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    lock = receipts.skill_file_lock
+
+    def interrupt(path):
+        if path.stem == "slack":
+            raise KeyboardInterrupt
+        return lock(path)
+
+    monkeypatch.setattr(receipts, "skill_file_lock", interrupt)
+    calls = planned([*CALL, {"name": "connectors__slack__POST_MESSAGE", "arguments": {}}])
+    with pytest.raises(KeyboardInterrupt):
+        receipts.reserve(CallRef(turn_id="turn", tool_call_id="batch"), calls)
+    assert receipts._read(receipts._path("gmail")) == {}

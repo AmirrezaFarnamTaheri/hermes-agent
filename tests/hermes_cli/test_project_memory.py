@@ -84,6 +84,8 @@ def test_provenance_multistep_undo_supersede_hints_and_prune(tmp_path, monkeypat
     assert "staging.db" in project_command(tmp_path, [])
     project_command(tmp_path, ["undo", "db.host", u1])
     assert "localhost" in project_command(tmp_path, [])
+    assert "source=docs" in project_command(tmp_path, [])
+    assert "confidence=high" in project_command(tmp_path, [])
 
     # Share then prune expired shares cleanly without dropping private facts.
     port_rev = sib_msg.split()[-1]
@@ -92,3 +94,33 @@ def test_provenance_multistep_undo_supersede_hints_and_prune(tmp_path, monkeypat
     assert "Pruned 1" in project_command(tmp_path, ["prune"])
     assert project_recall(tmp_path) == ""
     assert "5432" in project_command(tmp_path, [])
+
+
+def test_normalized_keys_prevent_competing_revisions_and_explain_history(tmp_path):
+    from hermes_cli.project_memory import project_recall
+
+    (tmp_path / ".git").mkdir()
+    first = project_command(tmp_path, ["set", "DB.host", "new", "--source=docs", "initial"]).split()[-1]
+    assert "Conflict" in project_command(tmp_path, ["set", "db_host", "new", "duplicate"])
+    second = project_command(tmp_path, ["set", "db-host", first, "replacement"]).split()[-1]
+    explanation = project_command(tmp_path, ["why", "db.host"])
+    assert first in explanation and second in explanation and "private" in explanation
+    assert "initial" not in explanation
+    project_command(tmp_path, ["undo", "DB.host", second])
+    assert "source=docs" in project_command(tmp_path, ["why", "db.host"])
+    assert not project_recall(tmp_path)
+
+
+def test_history_pressure_keeps_unrelated_shared_notes_recallable(tmp_path, monkeypatch):
+    from hermes_cli import project_memory as notes
+
+    (tmp_path / ".git").mkdir()
+    rev = project_command(tmp_path, ["set", "shared", "new", "visible"]).split()[-1]
+    project_command(tmp_path, ["share", "shared", rev])
+    monkeypatch.setattr(notes, "_MAX_PROJECT_BYTES", 5000)
+    current = "new"
+    for n in range(7):
+        result = project_command(tmp_path, ["set", "large", current, str(n) + "x" * 999])
+        assert "error" not in result
+        current = result.split()[-1]
+    assert "visible" in notes.project_recall(tmp_path)

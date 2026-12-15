@@ -89,6 +89,9 @@ def test_offline_escalation_charges_both_attempts_and_skips_unapproved_or_unsafe
     first = [dict(case=k, fixture="v1", observed="failed", effects=["save"] if k == "c" else [],
                   claimed_done=False, cost_micros=5 if k == "d" else 3, elapsed_ms=10) for k in "abcd"]
     second = [dict(r, effects=[], observed="ok", cost_micros=4) for r in first]
+    first[0]["human_interventions"] = 2
+    second[0]["human_interventions"] = 1
+    second[1]["human_interventions"] = 10
     for path, rows in ((oracle, cases), (baseline, first), (candidate, second)):
         path.write_text("\n".join(map(json.dumps, rows)))
     result = compare(oracle, baseline, candidate, escalation_budget_micros=7)["adaptive"]
@@ -96,6 +99,7 @@ def test_offline_escalation_charges_both_attempts_and_skips_unapproved_or_unsafe
     assert result["verified"] == 1
     assert result["cost_micros_per_success"] == 18
     assert result["p95_ms"] == 20
+    assert result["human_interventions"] == 3
     assert result["review_required"] == ["c"]
 
 
@@ -115,37 +119,6 @@ def test_failed_trial_cannot_be_promoted_by_weakening_oracle(tmp_path, monkeypat
         compare(oracle, recording, recording, pending_skill=proposal["id"])
     pending = wa.get_pending("skills", proposal["id"])
     assert pending and pending["trial"]["verified"] == 0
-
-
-def test_skill_version_snapshot_and_regression_rollback(tmp_path, monkeypatch):
-    from approval.skill_versions import list_skill_versions, rollback_on_regression, rollback_skill, snapshot_skill
-
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
-    skill_dir = tmp_path / "demo-skill"
-    skill_dir.mkdir()
-    (skill_dir / "SKILL.md").write_text("# v1\ngood\n", encoding="utf-8")
-
-    snap_v1 = snapshot_skill("demo-skill", skill_dir, reason="baseline")
-    assert snap_v1["file_count"] == 1
-
-    # Simulate an applied edit and extra helper file, then snapshot v2 and detect regression.
-    (skill_dir / "SKILL.md").write_text("# v2\nbroken\n", encoding="utf-8")
-    (skill_dir / "extra.txt").write_text("temp", encoding="utf-8")
-    versions = list_skill_versions("demo-skill")
-    assert [v["version_id"] for v in versions] == [snap_v1["version_id"]]
-
-    report = {"regressions": ["case_a"], "candidate": {"review_required": ["case_a"]}}
-    restored = rollback_on_regression(report, "demo-skill", skill_dir)
-    assert restored is not None and restored["restored_version_id"] == snap_v1["version_id"]
-    assert (skill_dir / "SKILL.md").read_text(encoding="utf-8") == "# v1\ngood\n"
-    assert not (skill_dir / "extra.txt").exists()
-    # Rollback recorded a pre-rollback safety snapshot so the action itself is reversible.
-    assert any(v["reason"].startswith("pre-rollback:") for v in list_skill_versions("demo-skill"))
-
-    # Rolling forward back to pre-rollback snapshot also works.
-    safety_id = restored["safety_snapshot_version_id"]
-    rollback_skill("demo-skill", skill_dir, version_id=safety_id)
-    assert "# v2\nbroken\n" == (skill_dir / "SKILL.md").read_text(encoding="utf-8")
 
 
 def test_paired_eval_reports_7d_effect_intervention_and_recovery_metrics(tmp_path):

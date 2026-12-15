@@ -85,7 +85,7 @@ def _unregister_subagent(subagent_id: str, *, agent: Any = None, stopping: bool 
         sid = record.get("subagent_id")
         if not sid:
             return
-        retained = {k: record.get(k) for k in ("goal", "delegation_id", "owner_agent_session_id")}
+        retained = {k: record.get(k) for k in ("goal", "model", "delegation_id", "owner_agent_session_id")}
         owners = set()
         prev = _recent_subagents.get(sid)
         if prev is not None:
@@ -286,29 +286,18 @@ def _owns_subagent_record(record: dict[str, Any], parent_agent: Any) -> bool:
     return any(_resolve_session_lineage(owner_sid, parent_agent) in tips for owner_sid in owners)
 
 def _list_payload(parent_agent: Any) -> dict[str, Any]:
-    with _active_subagents_lock:
-        records = list(_active_subagents.values())
-    entries = []
-    for r in records:
-        if not _owns_subagent_record(r, parent_agent):
-            continue
-        started = r.get("started_at")
-        entries.append({
-            "subagent_id": r.get("subagent_id"),
-            "parent_id": r.get("parent_id"),
-            "goal": r.get("goal"),
-            "model": r.get("model"),
-            "status": r.get("status"),
-            "running_seconds": round(time.time() - started, 1) if isinstance(started, (int, float)) else None,
-            "accepting_steer": bool(r.get("accepting_steer", False)),
-            "live_transcript": getattr(r.get("agent"), "_live_transcript_path", None),
-        })
+    snapshots = list_task_snapshots(parent_agent)
+    entries = [row for row in snapshots if row["live"]]
     from agent.subagents.auto_resume import waiting_entries
     live = {e["subagent_id"] for e in entries}
     entries += [w for w in waiting_entries(parent_agent) if w["subagent_id"] not in live]
+    live.update(row["subagent_id"] for row in entries)
     for entry in entries:
-        entry["available_actions"] = ["stop", "steer"] if entry.get("accepting_steer") else ["stop"]
+        entry.setdefault("available_actions", ["stop"])
     payload: dict[str, Any] = {"action": "list", "count": len(entries), "subagents": entries}
+    resumable = [row for row in snapshots if row["can_resume"] and row["subagent_id"] not in live]
+    if resumable:
+        payload["resumable"] = resumable
     if not entries:
         payload["note"] = (
             "No live subagents right now. Children that already finished "
@@ -318,43 +307,35 @@ def _list_payload(parent_agent: Any) -> dict[str, Any]:
     return payload
 
 
-def list_task_snapshots(*, owner_session_id: Optional[str] = None) -> list[dict[str, Any]]:
-    """Read-only unified task snapshot across active and recently finished subagents for UI/CLI/gateway clients."""
+def list_task_snapshots(parent_agent: Any) -> list[dict[str, Any]]:
+    """Project the caller's live and resumable children using control's lineage rules."""
     with _active_subagents_lock:
-        active = list(_active_subagents.items())
-        recent = list(_recent_subagents.items())
-    snapshots: list[dict[str, Any]] = []
-    seen: set[str] = set()
+        records = [(sid, dict(row), True) for sid, row in _active_subagents.items()]
+        records.extend((sid, dict(row), False) for sid, row in _recent_subagents.items()
+                       if sid not in _active_subagents and row.get("resume") and row.get("state") == "resumable")
+    snapshots = []
     now = time.time()
-    for is_live, pairs in ((True, active), (False, recent)):
-        for sid, r in pairs:
-            if not is_live and sid in seen:
-                continue
-            owners = set(r.get("ancestor_owner_session_ids") or ())
-            if r.get("owner_agent_session_id"):
-                owners.add(str(r["owner_agent_session_id"]))
-            if owner_session_id is not None and owner_session_id not in owners:
-                continue
-            seen.add(sid)
-            started = r.get("started_at")
-            state = str(r.get("status") or "running") if is_live else str(r.get("state") or "resumable")
-            can_steer = bool(r.get("accepting_steer", False)) if is_live else False
-            can_resume = bool(r.get("resume")) and not is_live and state == "resumable"
-            controls = (["stop", "steer"] if can_steer else ["stop"]) if is_live else (["continue"] if can_resume else [])
-            snapshots.append({
-                "subagent_id": sid,
-                "goal": r.get("goal"),
-                "delegation_id": r.get("delegation_id"),
-                "owner_agent_session_id": r.get("owner_agent_session_id"),
-                "model": r.get("model"),
-                "state": state,
-                "live": is_live,
-                "running_seconds": round(now - started, 1) if is_live and isinstance(started, (int, float)) else None,
-                "accepting_steer": can_steer,
-                "can_resume": can_resume,
-                "controls": controls,
-            })
+    for sid, record, live in records:
+        if not _owns_subagent_record(record, parent_agent):
+            continue
+        steer = live and bool(record.get("accepting_steer"))
+        started = record.get("started_at")
+        snapshots.append({
+            "subagent_id": sid,
+            "parent_id": record.get("parent_id"),
+            "goal": record.get("goal"),
+            "model": record.get("model"),
+            "delegation_id": record.get("delegation_id"),
+            "status": record.get("status") if live else record["state"],
+            "running_seconds": round(now - started, 1) if live and isinstance(started, (int, float)) else None,
+            "accepting_steer": steer,
+            "live_transcript": getattr(record.get("agent"), "_live_transcript_path", None),
+            "live": live,
+            "can_resume": not live,
+            "available_actions": (["stop", "steer"] if steer else ["stop"]) if live else ["continue"],
+        })
     return snapshots
+
 
 def _handle_control_action(action: str, subagent_id: Optional[str], message: Optional[str], parent_agent: Any) -> str:
     """Synchronous control plane for delegate_task: list/steer/stop. Runs in-turn (never backgrounded) over the same

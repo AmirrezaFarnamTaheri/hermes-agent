@@ -341,12 +341,10 @@ def apply_proposals(proposals: list[Proposal], indices: list[int]) -> set:
     """Merge chosen proposal patterns into command_allowlist and persist."""
     import approval.gate as approval_module
     merged = set(approval_module.load_permanent_allowlist()) | {proposals[idx].pattern for idx in indices}
-    if approval_module.save_permanent_allowlist(merged) is False:
-        raise ValueError("Could not persist command_allowlist (check config.yaml validity)")
-    # Keep the in-process allowlist consistent so a long-lived process sees the new entries
-    # immediately (mirrors the interactive 'always' path).
-    approval_module.load_permanent(merged)
-    return merged
+    persisted = approval_module.save_reconciled_allowlist(merged)
+    if persisted is None:
+        raise ValueError("Could not persist command_allowlist (check managed mode and config.yaml validity)")
+    return persisted
 
 
 def _render_text(proposals: list[Proposal], days: int) -> None:

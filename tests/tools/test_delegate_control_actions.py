@@ -797,6 +797,7 @@ def test_list_task_snapshots_reports_live_and_finished_controls():
     from agent.subagents.registry import _mark_subagent_resumable, list_task_snapshots
 
     parent = _StubParent()
+    parent.session_id = "owner-1"
     live_child = _StubChild(parent, accept_steer=True)
     finished_child = _StubChild(parent, accept_steer=False)
     finished_child.session_id = "sess-done"
@@ -808,13 +809,19 @@ def test_list_task_snapshots_reports_live_and_finished_controls():
     retained = _unregister_subagent("snap-done", agent=finished_child)
     _mark_subagent_resumable("snap-done", retained)
     try:
-        owned = {row["subagent_id"]: row for row in list_task_snapshots(owner_session_id="owner-1")}
+        owned = {row["subagent_id"]: row for row in list_task_snapshots(parent)}
         assert set(owned) == {"snap-live", "snap-done"}
         assert owned["snap-live"]["live"] is True
-        assert owned["snap-live"]["controls"] == ["stop", "steer"]
+        assert owned["snap-live"]["available_actions"] == ["stop", "steer"]
+        assert owned["snap-done"]["model"] == "test-model"
         assert owned["snap-done"]["live"] is False
         assert owned["snap-done"]["can_resume"] is True
-        assert owned["snap-done"]["controls"] == ["continue"]
+        assert owned["snap-done"]["available_actions"] == ["continue"]
+        listing = json.loads(_handle_control_action("list", None, None, parent))
+        assert [row["subagent_id"] for row in listing["resumable"]] == ["snap-done"]
+        _register("snap-done", _StubChild(_StubParent()), owner_agent_session_id="owner-2")
+        assert [row["subagent_id"] for row in list_task_snapshots(parent)] == ["snap-live"]
     finally:
+        _unregister_subagent("snap-done")
         _unregister_subagent("snap-live")
         _unregister_subagent("snap-other")

@@ -17,7 +17,7 @@ def dispatch_connector_call(name, arguments, tool_call_id, turn_id=None, task_id
                          task_id=task_id)
     entry = entries[0]
     record_data_use(entry.get("data_use") or ())
-    return json.dumps({key: value for key, value in entry.items() if key in {"response", "error", "account"}},
+    return json.dumps({key: value for key, value in entry.items() if key in {"response", "error", "account", "receipt_warning"}},
                       ensure_ascii=False)
 
 
@@ -64,7 +64,9 @@ def dispatch_connector_batch(calls, ids, *, user_task, enabled_tools,
             entry["error"] = error if isinstance(error, dict) else {"code": "TOOL_ERROR", "message": str(error)}
         else:
             entry["response"] = value.get("response", value) if isinstance(value, dict) else value
-        if isinstance(value, dict) and value.get("account"):
-            entry["account"] = value["account"]
+        if isinstance(value, dict):
+            for field in ("account", "receipt_warning"):
+                if value.get(field):
+                    entry[field] = value[field]
         entries.append(entry)
     return json.dumps(assemble_results(len(calls), entries), ensure_ascii=False)

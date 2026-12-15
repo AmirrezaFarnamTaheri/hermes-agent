@@ -301,9 +301,6 @@ class PoolAdmissionState:
         cutoff = cur_now - ADMISSION_WINDOW_SECONDS
         while q and q[0][0] <= cutoff:
             q.popleft()
-        if q and any(item[0] <= cutoff for item in q):
-            q = deque(item for item in q if item[0] > cutoff)
-            self._events[key] = q
         if not q:
             self._events.pop(key, None)
         return q
@@ -422,9 +419,8 @@ class PoolAdmissionState:
 
     def _window_blocks(self, key, now, rpm, tpm):
         """Expiry of the newest event that must leave each rolling window."""
-        events = self._pruned_events(key, now)
+        ordered = self._pruned_events(key, now)
         blocks = []
-        ordered = sorted(events, key=lambda item: item[0])
         if rpm and len(ordered) >= rpm:
             blocks.append(("rpm_limit", ordered[-rpm][0] + ADMISSION_WINDOW_SECONDS))
         if tpm:

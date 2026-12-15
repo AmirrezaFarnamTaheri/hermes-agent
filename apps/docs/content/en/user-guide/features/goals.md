@@ -325,3 +325,18 @@ If you find a judge verdict unconvincing, the reason text in the `↻ Continuing
 ## Attribution
 
 `/goal` is Hermes' take on the **Ralph loop** pattern. The user-facing design — keep a goal alive across turns, don't stop until it's achieved, with create/pause/resume/clear controls — was popularised and shipped in [Codex CLI 0.128.0](https://github.com/openai/codex) by Eric Traut on OpenAI's Codex team. Our implementation is independent (central `CommandDef` registry, session-store `state_meta` persistence, auxiliary-client judge, adapter-FIFO continuation on the gateway side) but the idea is theirs. Credit where credit's due.
+
+
+## Optional resource limits
+
+Run `/goal --max-cost 2.50 --max-seconds 900 --max-failures 3 verify the release` to pause after reaching any of the three limits. Options precede the objective and can be used separately. Use `/goal status` to inspect usage.
+
+The estimated dollar amount includes child costs rolled into the parent during the turn. Elapsed time runs from goal creation. The failure count tracks consecutive turns reporting the same delegation failure class. An intervening successful turn clears the streak. Hermes checks usage at turn boundaries, including when an exception unwinds the turn. A turn can exceed the threshold. Work still running in the background and abrupt process termination can leave costs unrecorded. Resuming a goal preserves its cumulative usage.
+
+### Delegation and verification
+
+Run `/goal --max-cost 5 --max-delegate-cost 2 --reserve-cost 1 verify the release` to include up to $2 in estimated child work within the $5 goal and set aside $1 for review. Reaching the delegation threshold pauses the whole goal. A child finishing later in the same process still counts toward both totals when the original goal and profile match.
+
+A reserve turns on forecasting. The first positive turn estimate seeds the forecast. Each later positive estimate receives half the weight and the previous forecast receives the other half. Late child charges reduce the available balance without creating another turn sample. Hermes pauses if another estimated turn would cut into the reserve. The operator can use the remaining funds to review the checkpoint manually. Neither the reserve nor the child threshold can prevent a single expensive turn from overspending.
+
+Both options add guidance to subsequent continuation prompts. Near the reserve Hermes prioritizes verification. A timeout calls for checking side effects before retrying. Other delegation failures call for a change in strategy. These decisions use recorded outcomes without another model request.

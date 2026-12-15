@@ -15,10 +15,11 @@ from tools.skill_usage import skill_file_lock
 from utils import atomic_json_write
 
 _USAGE = (
-    "/memory project list | prune | set KEY new|REV [--source=LABEL] [--confidence=high|medium|low] TEXT "
+    "/memory project list | why KEY | prune | set KEY new|REV [--source=LABEL] [--confidence=high|medium|low] TEXT "
     "| share KEY REV [DAYS] | unshare KEY REV | undo KEY REV | forget KEY REV"
 )
 _HISTORY_LIMIT = 5
+_MAX_PROJECT_BYTES = 1024 * 1024
 _CONFIDENCE_LEVELS = frozenset({"high", "medium", "low"})
 
 
@@ -71,33 +72,21 @@ def _related_key_hints(notes: dict, key: str, old: Optional[dict]) -> list[str]:
     return hints
 
 
-def _push_history(old: Optional[dict]) -> list[dict]:
-    if not old:
-        return []
-    prior = old.get("history")
-    history = [
-        {"value": entry["value"], "observed": int(entry.get("observed") or 0)}
-        for entry in prior
-        if isinstance(entry, dict) and isinstance(entry.get("value"), str)
-    ] if isinstance(prior, list) else []
-    history.append({"value": old["value"], "observed": int(old.get("observed") or 0)})
-    return history[-_HISTORY_LIMIT:]
+def _history_entry(note: dict) -> dict:
+    # Never carry a sharing grant across revisions, including an undo.
+    return {key: note[key] for key in ("value", "observed", "source", "confidence") if key in note}
 
 
-def _pop_undo(old: dict) -> tuple[str, list[dict]]:
-    prior = old.get("history")
+def _history(note: dict) -> list[dict]:
+    prior = note.get("history")
     if isinstance(prior, list):
-        valid = [
-            {"value": entry["value"], "observed": int(entry.get("observed") or 0)}
-            for entry in prior
+        return [
+            _history_entry(entry) for entry in prior[-_HISTORY_LIMIT:]
             if isinstance(entry, dict) and isinstance(entry.get("value"), str)
         ]
-        if valid:
-            target = valid.pop()
-            return target["value"], valid
-    if "previous" in old:
-        return old["previous"], []
-    raise ValueError(_USAGE)
+    if isinstance(note.get("previous"), str):
+        return [{"value": note["previous"]}]
+    return []
 
 
 def _prune_expired(notes: dict, now: float) -> int:
@@ -112,10 +101,33 @@ def _prune_expired(notes: dict, now: float) -> int:
     return pruned
 
 
+def _existing_key(notes: dict, key: str) -> str:
+    """Keep spelling stable and let operators address pre-existing collisions exactly."""
+    if key in notes:
+        return key
+    normalized = re.sub(r"[._-]+", ".", key.lower())
+    matches = [k for k in notes if re.sub(r"[._-]+", ".", k.lower()) == normalized]
+    if len(matches) > 1:
+        raise ValueError("Conflicting spellings. Use an exact key from the project list.")
+    return matches[0] if matches else key
+
+
+def _explain(notes: dict, key: str) -> str:
+    key = _existing_key(notes, key)
+    note = notes.get(key)
+    if not note:
+        return "No matching project note."
+    status = _sharing_status(note, time.time()) or "private"
+    previous = f", supersedes {note['supersedes']}" if note.get("supersedes") else ""
+    return (f"{key} revision {note['revision']}{previous}, observed {note['observed']}"
+            f"{_provenance_badge(note)}, {status}, {len(_history(note))} undo steps available.")
+
+
 def _change(notes: dict, args: list[str]) -> str:
     action, key, revision, *words = args
     if not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", key):
         raise ValueError(_USAGE)
+    key = _existing_key(notes, key)
     old = notes.get(key)
     if revision != (old["revision"] if old else "new"):
         raise ValueError("Conflicting revision. List project notes before changing this key.")
@@ -133,9 +145,13 @@ def _change(notes: dict, args: list[str]) -> str:
         return f"Forgot {key} and its undo history."
     hints: list[str] = []
     if action == "undo" and old and not words and ("previous" in old or old.get("history")):
-        value, history = _pop_undo(old)
-        note: dict = {"history": history} if history else {}
+        history = _history(old)
+        if not history:
+            raise ValueError(_USAGE)
+        note = history.pop()
+        value = note["value"]
         if history:
+            note["history"] = history
             note["previous"] = history[-1]["value"]
     elif action == "set" and words:
         value, source, confidence = _parse_set_words(words)
@@ -143,7 +159,7 @@ def _change(notes: dict, args: list[str]) -> str:
             raise ValueError(_USAGE)
         if old and old["value"] == value and source == old.get("source") and confidence == old.get("confidence"):
             return f"Unchanged {key} {revision}"
-        history = _push_history(old)
+        history = (_history(old) + [_history_entry(old)])[-_HISTORY_LIMIT:] if old else []
         note = {"previous": old["value"], "history": history} if old else {}
         if source is not None:
             note["source"] = source
@@ -154,7 +170,10 @@ def _change(notes: dict, args: list[str]) -> str:
         raise ValueError(_USAGE)
     if len(notes) >= 64 and not old or len(value) > 1024 or _scan_memory_content(value):
         raise ValueError("Note refused. Check content and limits (64 keys, 1024 characters each).")
-    note.update(value=value, revision=uuid.uuid4().hex[:16], observed=int(time.time()))
+    if old:
+        note["supersedes"] = old["revision"]
+    note.setdefault("observed", int(time.time()))
+    note.update(value=value, revision=uuid.uuid4().hex[:16])
     notes[key] = note
     prefix = f"[{'; '.join(hints)}] " if hints else ""
     return f"{prefix}Saved {key} {note['revision']}"
@@ -180,6 +199,24 @@ def _provenance_badge(note: dict) -> str:
     return f" [{', '.join(parts)}]" if parts else ""
 
 
+def _fit_history(notes: dict) -> None:
+    """Trim oldest undo steps first without discarding current values or shares."""
+    def size():
+        return len(json.dumps(notes, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+    if size() <= _MAX_PROJECT_BYTES:
+        return
+    for note in notes.values():
+        if note.get("history"):
+            note.pop("previous", None)
+    while size() > _MAX_PROJECT_BYTES:
+        candidates = [note for note in notes.values() if note.get("history")]
+        if not candidates:
+            raise ValueError("Project notes exceed the recall size limit.")
+        oldest = min(candidates, key=lambda note: note["history"][0].get("observed", 0))
+        oldest["history"].pop(0)
+
+
 def project_command(cwd: Path, args: list[str]) -> str:
     """Compare revisions under the profile's per-project writer lock."""
     try:
@@ -196,15 +233,18 @@ def project_command(cwd: Path, args: list[str]) -> str:
                     + (f" [{status}]" if (status := _sharing_status(n, now)) else "")
                     for key, n in sorted(notes.items())
                 ) or "No project notes."
+            if len(args) == 2 and args[0] == "why":
+                return _explain(notes, args[1])
             if args == ["prune"]:
                 pruned = _prune_expired(notes, time.time())
                 if pruned:
-                    atomic_json_write(path, notes, mode=0o600, fsync_dir=True)
+                    atomic_json_write(path, notes, mode=0o600, fsync_dir=True, indent=None, separators=(",", ":"))
                 return f"Pruned {pruned} expired project note share(s)."
             if len(args) < 3:
                 return _USAGE
             result = _change(notes, args)
-            atomic_json_write(path, notes, mode=0o600, fsync_dir=True)
+            _fit_history(notes)
+            atomic_json_write(path, notes, mode=0o600, fsync_dir=True, indent=None, separators=(",", ":"))
             return result
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return f"Project memory error: {exc}"
@@ -214,7 +254,7 @@ def project_recall(cwd: Path) -> str:
     """Return bounded data for the current turn only. Never include undo history."""
     try:
         path = _file(cwd)
-        if path.stat().st_size > 1024 * 1024:
+        if path.stat().st_size > _MAX_PROJECT_BYTES:
             return ""
         notes = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(notes, dict) or len(notes) > 64:
