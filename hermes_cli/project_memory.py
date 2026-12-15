@@ -4,11 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 import time
 import uuid
 from pathlib import Path
 from typing import Optional
 
+from hermes_cli._subprocess_compat import harden_git_argv, workspace_git
+from utils.git import run_git
 from tools.memory_tool import get_memory_dir
 from tools.memory_tool_store import _scan_memory_content
 from tools.skill_usage import skill_file_lock
@@ -16,7 +19,7 @@ from utils import atomic_json_write
 
 _USAGE = (
     "/memory project list | why KEY | prune | set KEY new|REV [--source=LABEL] [--confidence=high|medium|low] TEXT "
-    "| share KEY REV [DAYS] | unshare KEY REV | undo KEY REV | forget KEY REV"
+    "| share KEY REV [DAYS] [--at-head] | unshare KEY REV | undo KEY REV | forget KEY REV"
 )
 _HISTORY_LIMIT = 5
 _MAX_PROJECT_BYTES = 1024 * 1024
@@ -112,18 +115,59 @@ def _existing_key(notes: dict, key: str) -> str:
     return matches[0] if matches else key
 
 
-def _explain(notes: dict, key: str) -> str:
+def _current_commit(cwd: Path) -> str | None:
+    try:
+        guarded = workspace_git(cwd)
+        if guarded is None:
+            return None
+        result = run_git(harden_git_argv(["rev-parse", "--verify", "HEAD^{commit}"]),
+                         cwd=cwd, env=guarded.env, timeout=2, git=guarded.git)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    oid = result.stdout.strip()
+    if result.returncode or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", oid):
+        return None
+    return oid
+
+
+def _shared_head(cwd: Path, notes: dict) -> str | None:
+    if any(isinstance(n, dict) and n.get("shared") is True and "shared_head" in n for n in notes.values()):
+        return _current_commit(cwd)
+    return None
+
+
+def _explain(notes: dict, key: str, head: str | None) -> str:
     key = _existing_key(notes, key)
     note = notes.get(key)
     if not note:
         return "No matching project note."
-    status = _sharing_status(note, time.time()) or "private"
+    status = _sharing_status(note, time.time(), head) or "private"
     previous = f", supersedes {note['supersedes']}" if note.get("supersedes") else ""
     return (f"{key} revision {note['revision']}{previous}, observed {note['observed']}"
             f"{_provenance_badge(note)}, {status}, {len(_history(note))} undo steps available.")
 
 
-def _change(notes: dict, args: list[str]) -> str:
+def _set_share(old: dict, action: str, key: str, words: list[str], cwd: Path) -> str:
+    at_head = action == "share" and words[-1:] == ["--at-head"]
+    if at_head:
+        words.pop()
+    if words and (action != "share" or len(words) != 1 or not re.fullmatch(r"[0-9]{1,4}", words[0])
+                  or not 1 <= int(words[0]) <= 3650):
+        raise ValueError("Use share KEY REV [DAYS] [--at-head] with 1 to 3650 days, or unshare KEY REV.")
+    old.pop("shared_head", None)
+    if at_head:
+        commit = _current_commit(cwd)
+        if not commit:
+            raise ValueError("Cannot verify the current Git commit. Note sharing is unchanged.")
+        old["shared_head"] = commit
+    old.pop("shared_until", None)
+    if words:
+        old["shared_until"] = int(time.time()) + int(words[0]) * 86400
+    old.update(shared=action == "share", revision=uuid.uuid4().hex[:16])
+    return f"{action} {key} {old['revision']}"
+
+
+def _change(notes: dict, args: list[str], cwd: Path) -> str:
     action, key, revision, *words = args
     if not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", key):
         raise ValueError(_USAGE)
@@ -132,14 +176,7 @@ def _change(notes: dict, args: list[str]) -> str:
     if revision != (old["revision"] if old else "new"):
         raise ValueError("Conflicting revision. List project notes before changing this key.")
     if action in ("share", "unshare") and old:
-        if words and (action != "share" or len(words) != 1 or not re.fullmatch(r"[0-9]{1,4}", words[0])
-                      or not 1 <= int(words[0]) <= 3650):
-            raise ValueError("Use share KEY REV [DAYS] with 1 to 3650 days, or unshare KEY REV.")
-        old.pop("shared_until", None)
-        if words:
-            old["shared_until"] = int(time.time()) + int(words[0]) * 86400
-        old.update(shared=action == "share", revision=uuid.uuid4().hex[:16])
-        return f"{action} {key} {old['revision']}"
+        return _set_share(old, action, key, words, cwd)
     if action == "forget" and old and not words:
         del notes[key]
         return f"Forgot {key} and its undo history."
@@ -179,15 +216,20 @@ def _change(notes: dict, args: list[str]) -> str:
     return f"{prefix}Saved {key} {note['revision']}"
 
 
-def _sharing_status(note, now):
+def _sharing_status(note, now, head):
     if not isinstance(note, dict) or note.get("shared") is not True:
         return ""
+    if "shared_head" in note and (head is None or note["shared_head"] != head):
+        return "stale"
+    label = "shared with CLI model"
+    if "shared_head" in note:
+        label += f" at {head[:12]}"
     if "shared_until" not in note:
-        return "shared with CLI model"
+        return label
     until = note["shared_until"]
     if type(until) is not int or until <= now:
         return ""
-    return f"shared with CLI model until epoch {until}"
+    return f"{label} until epoch {until}"
 
 
 def _provenance_badge(note: dict) -> str:
@@ -227,14 +269,15 @@ def project_command(cwd: Path, args: list[str]) -> str:
                 raise ValueError("Unreadable project notes.")
             if not args or args == ["list"]:
                 now = time.time()
+                head = _shared_head(cwd, notes)
                 return "\n".join(
                     f"{key} {n['revision']} {n['observed']} {json.dumps(n['value'], ensure_ascii=False)}"
                     + _provenance_badge(n)
-                    + (f" [{status}]" if (status := _sharing_status(n, now)) else "")
+                    + (f" [{status}]" if (status := _sharing_status(n, now, head)) else "")
                     for key, n in sorted(notes.items())
                 ) or "No project notes."
             if len(args) == 2 and args[0] == "why":
-                return _explain(notes, args[1])
+                return _explain(notes, args[1], _shared_head(cwd, notes))
             if args == ["prune"]:
                 pruned = _prune_expired(notes, time.time())
                 if pruned:
@@ -242,7 +285,7 @@ def project_command(cwd: Path, args: list[str]) -> str:
                 return f"Pruned {pruned} expired project note share(s)."
             if len(args) < 3:
                 return _USAGE
-            result = _change(notes, args)
+            result = _change(notes, args, cwd)
             _fit_history(notes)
             atomic_json_write(path, notes, mode=0o600, fsync_dir=True, indent=None, separators=(",", ":"))
             return result
@@ -262,8 +305,9 @@ def project_recall(cwd: Path) -> str:
         rows = []
         remaining = 4096
         now = time.time()
+        head = _shared_head(cwd, notes)
         for key, note in sorted(notes.items()):
-            if not _sharing_status(note, now):
+            if _sharing_status(note, now, head) in ("", "stale"):
                 continue
             value = note.get("value")
             if (not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", key) or not isinstance(value, str)

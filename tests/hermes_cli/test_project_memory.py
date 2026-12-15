@@ -1,3 +1,4 @@
+from utils.git import run_git
 from agent.runtime_scope import bind_profile_scope
 from hermes_cli.project_memory import project_command
 
@@ -124,3 +125,30 @@ def test_history_pressure_keeps_unrelated_shared_notes_recallable(tmp_path, monk
         assert "error" not in result
         current = result.split()[-1]
     assert "visible" in notes.project_recall(tmp_path)
+
+
+def test_share_at_head_tracks_real_commits_and_fails_closed(tmp_path):
+    from hermes_cli.project_memory import project_recall
+
+    def git(*args):
+        result = run_git(list(args), cwd=tmp_path, env=None, timeout=15)
+        assert result.returncode == 0, result.stderr
+
+    git("init", "-q")
+    rev = project_command(tmp_path, ["set", "build", "new", "use make"]).split()[-1]
+    assert "commit" in project_command(tmp_path, ["share", "build", rev, "--at-head"])
+    assert not project_recall(tmp_path)
+    for msg in ("first", "second"):
+        git("-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",
+            "commit", "--allow-empty", "-qm", msg)
+        if msg == "first":
+            rev = project_command(tmp_path, ["share", "build", rev, "7", "--at-head"]).split()[-1]
+            assert "use make" in project_recall(tmp_path)
+    assert not project_recall(tmp_path)
+    assert "stale" in project_command(tmp_path, ["why", "build"])
+    assert "stale" in project_command(tmp_path, ["list"])
+    git("checkout", "-q", "--orphan", "new-branch")
+    assert not project_recall(tmp_path)
+    assert "stale" in project_command(tmp_path, ["why", "build"])
+    assert "share build" in project_command(tmp_path, ["share", "build", rev])
+    assert "use make" in project_recall(tmp_path)

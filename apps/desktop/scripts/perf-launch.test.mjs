@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { wslgLaunchArgs } from '../electron/wslg-launch.ts'
 import { startIsolatedInstance } from './perf/lib/launch.mjs'
 
-const launch = vi.hoisted(() => ({ spawns: [], nvidia: false }))
+const launch = vi.hoisted(() => ({ spawns: [], nvidia: false, evaluations: [] }))
 vi.mock('node:module', () => ({ createRequire: () => () => 'fake-electron' }))
 vi.mock('node:child_process', () => ({
   spawn: (file, args, options) => {
@@ -32,7 +32,7 @@ vi.mock('node:fs', async importOriginal => {
   }
 })
 vi.mock('./perf/lib/cdp.mjs', () => ({
-  CDP: { connect: async () => ({ eval: async () => true, send: async () => {}, close: () => {} }) },
+  CDP: { connect: async () => ({ eval: async expr => { launch.evaluations.push(expr); return true }, send: async () => {}, close: () => {} }) },
   requireDriver: async () => {},
   sleep: async () => {}
 }))
@@ -80,4 +80,27 @@ describe.skipIf(process.platform !== 'linux')('perf first-spawn display selectio
       rmSync(home, { recursive: true, force: true })
     }
   })
+})
+
+
+it('samples an uninstrumented production renderer with a private runtime', async () => {
+  launch.evaluations.length = 0
+  launch.spawns.length = 0
+  vi.stubEnv('HERMES_DESKTOP_DEV_SERVER', 'http://localhost:5173')
+  vi.stubEnv('HERMES_RUNTIME_DIR', 'personal-runtime')
+  vi.stubEnv('HERMES_DESKTOP_SKIP_PROTOCOL_REGISTRATION', '0')
+  vi.stubEnv('HERMES_DISABLE_LAZY_INSTALLS', '0')
+  const instance = await startIsolatedInstance({ prod: true, passive: true, seedConfig: false })
+  try {
+    const [{ env }] = launch.spawns
+    expect(env.HERMES_RUNTIME_DIR).toBe(join(env.HERMES_HOME, 'runtime'))
+    expect(env.HERMES_DESKTOP_DEV_SERVER).toBeUndefined()
+    expect(env.HERMES_DESKTOP_ISOLATED_BACKEND).toBe('1')
+    expect(env.HERMES_DESKTOP_SKIP_PROTOCOL_REGISTRATION).toBe('1')
+    expect(env.HERMES_DISABLE_LAZY_INSTALLS).toBe('1')
+    expect(instance.connected).toBeNull()
+    expect(launch.evaluations.join(' ')).not.toContain('__PERF_DRIVE__')
+  } finally {
+    instance.teardown()
+  }
 })

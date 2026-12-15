@@ -21,6 +21,7 @@ test('distinguishes missing installs from measured logical bytes', () => {
 function connection(points) {
   const teardown = vi.fn()
   const cdp = {
+    eval: vi.fn(async () => ({ connected: true, composer: true })),
     async send(method) {
       if (method === 'Performance.enable') return {}
       return { metrics: Object.entries(points.shift()).map(([name, value]) => ({ name, value })) }
@@ -36,7 +37,7 @@ test('uses measured interval for idle ratio and tears down the isolated app', as
   ])
   const wait = vi.fn()
   expect(await sampleIdle(app, wait)).toMatchObject({
-    elapsedMs: 12000, taskMs: 3000, taskPercent: 25, heapStartBytes: 200, heapEndBytes: 180
+    status: 'measured', elapsedMs: 12000, taskMs: 3000, taskPercent: 25, heapStartBytes: 200, heapEndBytes: 180
   })
   expect(wait).toHaveBeenCalledWith(10000)
   expect(app.teardown).toHaveBeenCalledOnce()
@@ -45,5 +46,16 @@ test('uses measured interval for idle ratio and tears down the isolated app', as
 test('missing renderer counters cannot be reported as zero', async () => {
   const app = connection([{}])
   await expect(sampleIdle(app, vi.fn())).rejects.toThrow(/Missing renderer metric/)
+  expect(app.teardown).toHaveBeenCalledOnce()
+})
+
+test('disconnected windows retain observations without qualifying as idle', async () => {
+  const app = connection([
+    { Timestamp: 1, TaskDuration: 0, JSHeapUsedSize: 200 },
+    { Timestamp: 11, TaskDuration: 1, JSHeapUsedSize: 180 }
+  ])
+  app.cdp.eval.mockResolvedValueOnce({ composer: true, connected: true })
+  app.cdp.eval.mockResolvedValueOnce({ composer: true, connected: false })
+  expect(await sampleIdle(app, vi.fn())).toMatchObject({ status: 'unverified', taskPercent: 10 })
   expect(app.teardown).toHaveBeenCalledOnce()
 })

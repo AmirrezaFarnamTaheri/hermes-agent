@@ -290,6 +290,7 @@ export async function startIsolatedInstance({
   port = 9222,
   devPort = 5174,
   prod = false,
+  passive = false,
   coldStart = false,
   hermesHome,
   userDataDir,
@@ -354,7 +355,7 @@ export async function startIsolatedInstance({
     if (prod) {
       // Renderer + main are expected pre-built (buildProdRenderer). Cheap to
       // re-bundle main so an isolated run always matches current source.
-      await runNode('scripts/bundle-electron-main.mjs')
+      if (!passive) await runNode('scripts/bundle-electron-main.mjs')
     } else {
       if (!(await reachable(devUrl))) {
         const viteBin = resolveViteBin()
@@ -379,6 +380,10 @@ export async function startIsolatedInstance({
     const env = {
       ...process.env,
       HERMES_HOME: home,
+      // A separate user-data directory alone does not isolate OS URL handlers or catalog preflight.
+      HERMES_DESKTOP_SKIP_PROTOCOL_REGISTRATION: '1',
+      HERMES_DISABLE_LAZY_INSTALLS: '1',
+      ...(passive ? { HERMES_RUNTIME_DIR: join(home, 'runtime'), HERMES_DESKTOP_ISOLATED_BACKEND: '1' } : {}),
       // The app's dev-CDP resolver (electron/dev-cdp.ts) appends its own
       // remote-debugging-port switch AFTER argv, so on a non-default --port the
       // Chromium flag below loses and the instance binds 9222 anyway. The env
@@ -389,6 +394,11 @@ export async function startIsolatedInstance({
 
     if (devUrl) {
       env.HERMES_DESKTOP_DEV_SERVER = devUrl
+    }
+
+    if (passive && prod) {
+      delete env.HERMES_DESKTOP_DEV_SERVER
+      delete env.HERMES_DESKTOP_BOOT_FAKE
     }
 
     electronShortcutPreexisted = ELECTRON_SHORTCUT === null || existsSync(ELECTRON_SHORTCUT)
@@ -416,6 +426,15 @@ export async function startIsolatedInstance({
           cdp = await CDP.connect({ port, match: devUrl ? String(devPort) : undefined, timeoutMs: 2000 })
           cdpAt = cdpAt || Date.now()
 
+          // A normal release omits the perf driver. Passive counters need only a mounted renderer.
+          if (passive) {
+            const mounted = await cdp.eval('document.readyState === "complete" && !!document.querySelector("#root > *")')
+            if (!mounted) {
+              cdp.close()
+              cdp = null
+            }
+            return mounted
+          }
           return await cdp.eval('!!(window.__PERF_DRIVE__ && window.__PERF_DRIVE__.stream)')
         } catch {
           if (cdp) {
@@ -426,7 +445,7 @@ export async function startIsolatedInstance({
           return false
         }
       },
-      { timeoutMs: 120000, label: 'isolated renderer + __PERF_DRIVE__' }
+      { timeoutMs: 120000, label: passive ? 'mounted renderer' : 'isolated renderer + __PERF_DRIVE__' }
     )
     const driverAt = Date.now()
 
@@ -446,7 +465,10 @@ export async function startIsolatedInstance({
 
     let connected = true
 
-    if (!coldStart) {
+    if (passive) {
+      connected = null
+      await sleep(settleMs)
+    } else if (!coldStart) {
       // Steady-state scenarios: wait for the gateway to connect (reconnect churn
       // contaminates frame pacing) and let residual cold-start work drain.
       connected = await waitForConnected(cdp, connectTimeoutMs)

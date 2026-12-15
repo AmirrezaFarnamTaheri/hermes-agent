@@ -8,6 +8,7 @@ import threading
 import time
 from typing import Any, Dict, Iterator, List, Optional
 from agent.interrupt_compat import request_hard_interrupt
+from persistence import PersistenceError
 from tools.registry import tool_error
 
 logger = logging.getLogger("agent.subagents.spawn")  # log-record parity with the origin module
@@ -285,8 +286,34 @@ def _owns_subagent_record(record: dict[str, Any], parent_agent: Any) -> bool:
     tips = {parent_sid, _resolve_session_lineage(parent_sid, parent_agent)}
     return any(_resolve_session_lineage(owner_sid, parent_agent) in tips for owner_sid in owners)
 
-def _list_payload(parent_agent: Any) -> dict[str, Any]:
-    snapshots = list_task_snapshots(parent_agent)
+
+def _stored_children(parent_agent: Any, now: float):
+    """Read the parent's open ledger only on explicit inspection, never on a live monitor tick."""
+    store = getattr(parent_agent, "persistence", None)
+    ledger = getattr(store, "coordination", None)
+    fetch = getattr(ledger, "list_recent_resumable_subagents", None)
+    if not callable(fetch) or not getattr(parent_agent, "session_id", None):
+        return
+    try:
+        rows = fetch(limit=_RECENT_SUBAGENTS_CAP, now=now)
+    except PersistenceError:
+        logger.warning("Could not read resumable children", exc_info=True)
+        return
+    for row in rows:
+        doc = row.document
+        yield row.subagent_id, {
+            "ancestor_owner_session_ids": doc.get("owners") or (),
+            "state": row.state.value,
+            "model": doc.get("model"),
+            "goal": doc.get("goal"),
+            "delegation_id": doc.get("delegation_id"),
+            "resume_mode": doc.get("resume_mode"),
+            "failure_resets_at": doc.get("failure_resets_at"),
+        }, False
+
+
+def _list_payload(parent_agent: Any, *, include_stored: bool = False) -> dict[str, Any]:
+    snapshots = list_task_snapshots(parent_agent, include_stored=include_stored)
     entries = [row for row in snapshots if row["live"]]
     from agent.subagents.auto_resume import waiting_entries
     live = {e["subagent_id"] for e in entries}
@@ -307,7 +334,7 @@ def _list_payload(parent_agent: Any) -> dict[str, Any]:
     return payload
 
 
-def list_task_snapshots(parent_agent: Any) -> list[dict[str, Any]]:
+def list_task_snapshots(parent_agent: Any, *, include_stored: bool = True) -> list[dict[str, Any]]:
     """Project the caller's live and resumable children using control's lineage rules."""
     with _active_subagents_lock:
         records = [(sid, dict(row), True) for sid, row in _active_subagents.items()]
@@ -315,6 +342,9 @@ def list_task_snapshots(parent_agent: Any) -> list[dict[str, Any]]:
                        if sid not in _active_subagents and row.get("resume") and row.get("state") == "resumable")
     snapshots = []
     now = time.time()
+    if include_stored:
+        known = {sid for sid, _, _ in records}
+        records.extend(item for item in _stored_children(parent_agent, now) if item[0] not in known)
     for sid, record, live in records:
         if not _owns_subagent_record(record, parent_agent):
             continue
@@ -332,6 +362,7 @@ def list_task_snapshots(parent_agent: Any) -> list[dict[str, Any]]:
             "live_transcript": getattr(record.get("agent"), "_live_transcript_path", None),
             "live": live,
             "can_resume": not live,
+            **({key: record[key] for key in ("resume_mode", "failure_resets_at") if record.get(key) is not None}),
             "available_actions": (["stop", "steer"] if steer else ["stop"]) if live else ["continue"],
         })
     return snapshots
@@ -341,7 +372,7 @@ def _handle_control_action(action: str, subagent_id: Optional[str], message: Opt
     """Synchronous control plane for delegate_task: list/steer/stop. Runs in-turn (never backgrounded) over the same
     registry the TUI overlay drives, scoped so a conversation can only control its own spawn tree."""
     if action == "list":
-        return json.dumps(_list_payload(parent_agent), ensure_ascii=False)
+        return json.dumps(_list_payload(parent_agent, include_stored=True), ensure_ascii=False)
 
     # steer / stop need a resolvable, owned target.
     sid = (subagent_id or "").strip()

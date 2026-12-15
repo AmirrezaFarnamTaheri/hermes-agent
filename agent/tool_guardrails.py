@@ -18,6 +18,7 @@ from collections import deque
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Mapping
 
+from tools.connectors.gateway.names import CONNECTOR_BATCH_SENTINEL, parse_connector_name
 from utils import safe_json_loads
 from tools.results import (
     GUARDRAIL_REFUSAL_KEY, shape_failure_error, file_mutation_result_landed, has_failure_marker, is_guardrail_refusal, is_rate_limited,
@@ -335,6 +336,71 @@ _LOOP_CAPS: dict[str, tuple[str, str, str]] = {
 }
 
 
+def _connector_entries(tool_name: str, args: Mapping[str, Any]) -> list[dict]:
+    if tool_name in ("tool_call", CONNECTOR_BATCH_SENTINEL):
+        from tools.deferral import normalize_tool_call_entries  # health: allow PLC0415 -- keep deferred tool catalog off startup
+
+        entries, error = normalize_tool_call_entries(dict(args))
+        return [] if error else entries
+    if parse_connector_name(tool_name):
+        return [{"name": tool_name, "arguments": args}]
+    return []
+
+
+def _connector_signature(entry: dict) -> ToolCallSignature:
+    return ToolCallSignature.from_call(entry["name"], entry["arguments"])
+
+
+def _requires_verification(row: dict) -> bool:
+    error = row.get("error")
+    return bool(row.get("receipt_warning")) or (
+        isinstance(error, dict) and error.get("code") in ("ALREADY_SENT", "OUTCOME_UNKNOWN")
+    )
+
+
+def _connector_replay_fences(tool_name: str, args: Mapping[str, Any], result: str | None) -> set[ToolCallSignature]:
+    """Keep only argument hashes. Read provider status from the bridge envelope, never response content."""
+    if tool_name not in ("tool_call", CONNECTOR_BATCH_SENTINEL) and not parse_connector_name(tool_name):
+        return set()
+    if not isinstance(result, str) or not any(key in result for key in (
+        "OUTCOME_UNKNOWN", "ALREADY_SENT", "receipt_warning", "error_count",
+    )):
+        return set()
+    entries = _connector_entries(tool_name, args)
+    if not entries:
+        return set()
+    data = safe_json_loads(result)
+    if not isinstance(data, dict):
+        return set()
+    if parse_connector_name(tool_name):
+        return {_connector_signature(entries[0])} if _requires_verification(data) else set()
+    return _partial_batch_fences(entries, data.get("results"))
+
+
+def _partial_batch_fences(entries: list[dict], rows: Any) -> set[ToolCallSignature]:
+    if not isinstance(rows, list) or len(rows) != len(entries) or not any(
+        isinstance(row, dict) and ("error" in row or _requires_verification(row)) for row in rows
+    ):
+        return set()
+    from tools.connectors.gateway.receipts import is_guarded_mutation  # health: allow PLC0415 -- only partial batches need receipt policy
+
+    fences = set()
+    for position, (entry, row) in enumerate(zip(entries, rows)):
+        parsed = parse_connector_name(entry["name"])
+        if not parsed or not isinstance(row, dict) or row.get("index") != position or row.get("name") != parsed.raw:
+            continue
+        if _requires_verification(row) or ("response" in row and is_guarded_mutation(parsed.connector, parsed.tool)):
+            fences.add(_connector_signature(entry))
+    return fences
+
+
+_CONNECTOR_RECOVERY = (
+    "A connector operation succeeded or may already have taken effect. Verify the destination "
+    "and reconcile uncertain receipts before continuing. Do not resend or switch tools to repeat "
+    "the operation. Submit only unstarted work separately."
+)
+
+
 class ToolCallGuardrailController:
     """Per-turn controller for repeated failed/non-progressing tool calls."""
 
@@ -343,6 +409,7 @@ class ToolCallGuardrailController:
         self.reset_for_turn()
 
     def reset_for_turn(self) -> None:
+        self._connector_fences: set[ToolCallSignature] = set()
         self._exact_failure_counts: dict[ToolCallSignature, int] = {}
         # tool -> DISTINCT failing signatures this turn. An identical repeat is the exact-failure
         # steer's job, never this halt's, so repeats add nothing here (#96247).
@@ -397,6 +464,11 @@ class ToolCallGuardrailController:
         signature = ToolCallSignature.from_call(tool_name, args)
         allow = ToolGuardrailDecision(tool_name=tool_name, signature=signature)
 
+        if self._connector_fences and any(
+            _connector_signature(entry) in self._connector_fences for entry in _connector_entries(tool_name, args)
+        ):
+            return self._decide("steer", "connector_replay_steer", tool_name, 1, signature,
+                                message="Not run again. " + _CONNECTOR_RECOVERY)
         if signature != self._successful_streak_sig:
             self._successful_streak_sig = None
             self._successful_streak_count = 0
@@ -431,50 +503,18 @@ class ToolCallGuardrailController:
     ) -> ToolGuardrailDecision:
         args = _coerce_args(args)
         signature = ToolCallSignature.from_call(tool_name, args)
+        if fences := _connector_replay_fences(tool_name, args, result):
+            self._connector_fences.update(fences)
+            self._successful_streak_sig = None
+            self._successful_streak_count = 0
+            return self._decide("warn", "connector_reconciliation", tool_name, 1, signature,
+                                message=_CONNECTOR_RECOVERY)
         if failed is None:
             failed, _ = classify_tool_failure(tool_name, result)
         warnings = self.config.warnings_enabled
 
         if failed:
-            self._successful_streak_sig = None
-            self._successful_streak_count = 0
-            # An identical failing call is only a REPLAY if nothing landed in between;
-            # a mutation since the last identical failure restarts the exact-args streak.
-            if self._progress_since_failure.pop(signature, False):
-                self._exact_failure_counts.pop(signature, None)
-            # A throttled call retried after its cooldown is the correct move, so it never draws the
-            # exact-args "stop retrying unchanged" warning. It still counts toward the exact-args
-            # streak: an endpoint that keeps throttling the same call is steered like any identical
-            # failure (refused, rising count), never left to the iteration budget unsteered.
-            throttled = is_rate_limited(result)
-            exact_count = self._exact_failure_counts[signature] = self._exact_failure_counts.get(signature, 0) + 1
-            failing_sigs = self._same_tool_failure_sigs.setdefault(tool_name, set())
-            failing_sigs.add(signature)
-            same_count = len(failing_sigs)
-            self._no_progress.pop(signature, None)
-            # same_tool_failure counts DISTINCT args on one tool, so identical repeats (and a model
-            # following the steer's "different arguments" advice) never end the turn; for
-            # failure-tolerant tools a run of distinct red commands is diagnosis — warn, never halt.
-            if (
-                # Hard-stop widening (#89069 / #100849 bundle): the per-turn no-progress BLOCK above only
-                # covers tools in idempotent_tools, so a model replaying the same successful
-                # `terminal`/`skill_view` call with a byte-identical result ran until the iteration budget.
-                # The consecutive-identical streak is tool-agnostic; when hard stops are enabled, halt at
-                # the same idempotent_no_progress threshold. Pollers stay exempt (an unchanged poll is
-                # progress).
-                self.config.hard_stop_enabled
-                and tool_name not in FAILURE_TOLERANT_TOOL_NAMES
-                and same_count >= self.config.same_tool_failure_halt_after
-            ):
-                return self._decide("halt", "same_tool_failure_halt", tool_name, same_count, signature)
-            if warnings and not throttled and exact_count >= self.config.exact_failure_warn_after:
-                return self._decide("warn", "repeated_exact_failure_warning", tool_name, exact_count, signature)
-            if warnings and same_count >= self.config.same_tool_failure_warn_after:
-                return self._decide(
-                    "warn", "same_tool_failure_warning", tool_name, same_count, signature,
-                    message=_tool_failure_recovery_hint(tool_name, same_count),
-                )
-            return ToolGuardrailDecision(tool_name=tool_name, count=exact_count, signature=signature)
+            return self._failed_call(tool_name, signature, result)
 
         self._exact_failure_counts.pop(signature, None)
         self._same_tool_failure_sigs.pop(tool_name, None)
@@ -505,6 +545,48 @@ class ToolCallGuardrailController:
         if warnings and repeat_count >= self.config.no_progress_warn_after:
             return self._decide("warn", "idempotent_no_progress_warning", tool_name, repeat_count, signature)
         return ToolGuardrailDecision(tool_name=tool_name, count=repeat_count, signature=signature)
+
+    def _failed_call(self, tool_name: str, signature: ToolCallSignature, result: str | None) -> ToolGuardrailDecision:
+        warnings = self.config.warnings_enabled
+        self._successful_streak_sig = None
+        self._successful_streak_count = 0
+        # An identical failing call is only a REPLAY if nothing landed in between;
+        # a mutation since the last identical failure restarts the exact-args streak.
+        if self._progress_since_failure.pop(signature, False):
+            self._exact_failure_counts.pop(signature, None)
+        # A throttled call retried after its cooldown is the correct move, so it never draws the
+        # exact-args "stop retrying unchanged" warning. It still counts toward the exact-args
+        # streak: an endpoint that keeps throttling the same call is steered like any identical
+        # failure (refused, rising count), never left to the iteration budget unsteered.
+        throttled = is_rate_limited(result)
+        exact_count = self._exact_failure_counts[signature] = self._exact_failure_counts.get(signature, 0) + 1
+        failing_sigs = self._same_tool_failure_sigs.setdefault(tool_name, set())
+        failing_sigs.add(signature)
+        same_count = len(failing_sigs)
+        self._no_progress.pop(signature, None)
+        # same_tool_failure counts DISTINCT args on one tool, so identical repeats (and a model
+        # following the steer's "different arguments" advice) never end the turn; for
+        # failure-tolerant tools a run of distinct red commands is diagnosis — warn, never halt.
+        if (
+            # Hard-stop widening (#89069 / #100849 bundle): the per-turn no-progress BLOCK above only
+            # covers tools in idempotent_tools, so a model replaying the same successful
+            # `terminal`/`skill_view` call with a byte-identical result ran until the iteration budget.
+            # The consecutive-identical streak is tool-agnostic; when hard stops are enabled, halt at
+            # the same idempotent_no_progress threshold. Pollers stay exempt (an unchanged poll is
+            # progress).
+            self.config.hard_stop_enabled
+            and tool_name not in FAILURE_TOLERANT_TOOL_NAMES
+            and same_count >= self.config.same_tool_failure_halt_after
+        ):
+            return self._decide("halt", "same_tool_failure_halt", tool_name, same_count, signature)
+        if warnings and not throttled and exact_count >= self.config.exact_failure_warn_after:
+            return self._decide("warn", "repeated_exact_failure_warning", tool_name, exact_count, signature)
+        if warnings and same_count >= self.config.same_tool_failure_warn_after:
+            return self._decide(
+                "warn", "same_tool_failure_warning", tool_name, same_count, signature,
+                message=_tool_failure_recovery_hint(tool_name, same_count),
+            )
+        return ToolGuardrailDecision(tool_name=tool_name, count=exact_count, signature=signature)
 
     def _is_idempotent(self, tool_name: str) -> bool:
         return tool_name in self.config.idempotent_tools

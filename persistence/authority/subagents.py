@@ -213,6 +213,10 @@ class SubagentLedger(Protocol):
         """Whether a ``resumable`` or ``expired`` row is owed its report. A read only: a missing store answers False and is not created."""
         ...
 
+    def list_recent_resumable_subagents(self, *, limit: int, now: Optional[float] = None) -> tuple[SubagentRecord, ...]:
+        """Newest unexpired resumable children, including unpinned records. Break ties by ID ascending."""
+        ...
+
     def list_waiting_subagents(self, *, now: Optional[float] = None) -> tuple[SubagentRecord, ...]:
         """``resumable`` owed rows not expired (``expires_at`` unset or after now): the children waiting on a promised automatic resume."""
         ...
