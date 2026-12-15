@@ -1,6 +1,6 @@
 # Hermes fork integration
 
-The local integration combines fork main `d0121b63be` with the 15 commits through upstream `f5d5b38ca3`. The branch includes changes from #10 (`daba036c88`), #11 (`aff096cbd8`) and #12 (`b89ba1ff29`).
+The original integration combines fork main `d0121b63be` with the 15 commits through upstream `f5d5b38ca3`. The branch includes changes from #10 (`daba036c88`), #11 (`aff096cbd8`) and #12 (`b89ba1ff29`).
 
 ## Ownership and retirement criteria
 
@@ -28,7 +28,7 @@ The local integration combines fork main `d0121b63be` with the 15 commits throug
 
 Run `python -m tools.connectors.gateway.receipts --preview FILE` on a JSON array of hosted calls with `name` and `arguments`. This local classification leaves payloads out of the output. Conventional read verbs are exempt. Unknown actions default to guarded.
 
-Stop the sender before reconciling. Run `python -m tools.connectors.gateway.receipts --all` in the affected profile. Use `--connector slack --release-unstarted` for reservations at least two minutes old that never reached dispatch. A delayed worker loses its reservation. For uncertain attempts, check the destination using the same account. Only after confirming the outcome, use `--connector slack --resolve ID sent` or `--connector slack --resolve ID not-sent` once the record is at least two minutes old. Leave inconclusive records unresolved. A new turn or tool-call ID can bypass replay protection.
+An authorized retry reclaims reservations at least two minutes old for its connector before checking replay identity. A stale worker cannot cross the dispatch fence. Stop the sender before reconciling. Run `python -m tools.connectors.gateway.receipts --all` in the affected profile. Use `--connector slack --release-unstarted` for reservations at least two minutes old that never reached dispatch. A delayed worker loses its reservation. For uncertain attempts, check the destination using the same account. Only after confirming the outcome, use `--connector slack --resolve ID sent` or `--connector slack --resolve ID not-sent` once the record is at least two minutes old. Leave inconclusive records unresolved. A new turn or tool-call ID can bypass replay protection.
 
 Skill rollback journals the directory exchange. The next approved mutation or explicit rollback can recover the previous tree or verify the published copy. Preserve the recovery directory if verification fails. Snapshots retain at most ten versions by default and support UTF-8 packages up to 2 MiB without links. File modes and empty directories are outside the snapshot format.
 
@@ -46,10 +46,18 @@ The restart case exits a subprocess from inside a fake transport before cleanup 
 
 ## Next integration check
 
-Compare `git diff --name-only f5d5b38ca3..upstream/main` with the files in the local patch before each sync. Check the actual merge result with the fork workflow. Retire fork code when upstream passes the same behavioral cases. Keep native import checks separate from fallback parity. Record token timing and traced allocation with `python -m evals.agent_runtime_benchmark`. Timing and total process memory depend on the machine.
+Compare `git diff --name-only 9f1c556a16..upstream/main` with the files in the local patch before each sync. Check the actual merge result with the fork workflow. Retire fork code when upstream passes the same behavioral cases. Keep native import checks separate from fallback parity. Record token timing and traced allocation with `python -m evals.agent_runtime_benchmark`. Timing and total process memory depend on the machine.
 
 A local SQLite probe measured medians of 41.75 ms for 20 individual inserts and 3.32 ms for one batch over five samples with readback. The turn writer already batches messages. Three schema probes previously loaded an absent credential pool six times. The shared absence cache now limits this to one load per profile per traversal.
 
+## December follow-up
+
+The upstream sync through 9f1c556a16 preserves weighted and health-based credential selection, then uses upstream selection for the remaining strategies. The plugin settings migration command previews explicit key moves, checks the installed schema and writes a backed-up change only with `--apply`. See the plugin user guide for recovery.
+
+Goal forecasts use observed turn costs. Use `--reserve-cost` with a total cost limit to leave a verification reserve and `--max-delegate-cost` for the child share of the total. They do not impose a profile-wide spending limit. Paired skill trials support evidence-bound approval and a digest-checked rollback. See `evals/evo_skills/README.md`.
+
+The workspace pins fixed glob, minimatch and tar versions. ASAR 3 and rimraf 2/3 need the patches in `patches/` because glob now returns promises. Retire each patch with its legacy consumer. Verify a frozen install, full and production pnpm audits, archive round trips and async and sync wildcard removal when updating these pins.
+
 ## Open verification and development
 
-The fault tests use controlled transports. Live provider reconciliation, the complete multi-session objective, cross-platform installation size and idle resource comparisons remain unverified. Extension migration tooling, predictive allocation, automatic skill promotion and distributed scheduling remain outside this integration. The existing plugin host, session lineage and persistence services remain authoritative.
+The fault tests use controlled transports. Live provider reconciliation, the complete multi-session objective, cross-platform installation size and idle resource comparisons remain unverified. Promotion requires operator-reviewed evidence. Distributed scheduling and unattended publication remain outside this integration. The existing plugin host, session lineage and persistence services remain authoritative.

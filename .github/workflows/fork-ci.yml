@@ -93,6 +93,8 @@ jobs:
             tests/tools/test_connectors_execute_status.py \
             tests/evals/test_evo_paired.py \
             tests/hermes_cli/test_project_memory.py \
+            tests/hermes_cli/test_plugin_settings_migration.py \
+            tests/hermes_cli/test_plugin_update_recovery.py \
             tests/hermes_cli/test_plugin_host_launcher.py \
             tests/hermes_cli/test_goal_autonomous_budget.py \
             tests/hermes_cli/test_goal_dispatch.py \
@@ -122,6 +124,8 @@ jobs:
       - name: Install workspace dependencies
         shell: bash
         run: pnpm --filter hermes... install --frozen-lockfile --ignore-scripts
+      - name: Audit locked workspace dependencies
+        run: pnpm audit
       - name: Run targeted Vitest suites
         shell: bash
         run: |

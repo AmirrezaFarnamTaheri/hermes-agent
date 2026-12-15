@@ -126,6 +126,10 @@ class GoalState:
     gates: list[GoalGate] = field(default_factory=list)
     max_cost_usd: Optional[float] = None
     spent_cost_usd: float = 0.0
+    max_delegate_cost_usd: float = 0.0
+    delegate_cost_usd: float = 0.0
+    reserve_cost_usd: float = 0.0
+    forecast_cost_usd: float = 0.0
     max_elapsed_seconds: Optional[int] = None
     max_repeated_failures: Optional[int] = None
     repeated_failure_count: int = 0
@@ -156,6 +160,10 @@ class GoalState:
                 GoalGate.from_dict(g) for g in (data.get("gates") or [])
                 if isinstance(g, dict) and str(g.get("command") or "").strip()
             ],
+            max_delegate_cost_usd=float(data.get("max_delegate_cost_usd") or 0.0),
+            delegate_cost_usd=float(data.get("delegate_cost_usd") or 0.0),
+            reserve_cost_usd=float(data.get("reserve_cost_usd") or 0.0),
+            forecast_cost_usd=float(data.get("forecast_cost_usd") or 0.0),
             max_cost_usd=float(data["max_cost_usd"]) if data.get("max_cost_usd") is not None else None,
             spent_cost_usd=float(data.get("spent_cost_usd") or 0.0),
             max_elapsed_seconds=int(data["max_elapsed_seconds"]) if data.get("max_elapsed_seconds") is not None else None,

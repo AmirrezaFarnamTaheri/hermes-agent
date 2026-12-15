@@ -192,3 +192,66 @@ def test_missing_reordered_and_unexpected_effects_are_distinct(tmp_path):
     }
     assert metrics["review_required"] == ["a", "b", "c"]
     assert metrics["duplicate_or_unauthorized_effects"] == 1
+
+
+def test_reviewed_promotion_binds_evidence_and_creates_skill_once(tmp_path, monkeypatch):
+    from approval import write_approval as wa
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    content = "---\nname: check-report\ndescription: Check a saved report for missing fields.\n---\n\nInspect each field."
+    proposal = wa.stage_write("skills", {"action": "create", "name": "check-report", "content": content},
+                              summary="Check saved reports", origin="foreground")
+    paths = [tmp_path / name for name in ("oracle", "baseline", "candidate")]
+    digest = wa.skill_candidate_digest(proposal)
+
+    def run(keys, latency=2, approval=None):
+        cases = [dict(case=k, fixture=k, expected="ok", effects=[]) for k in keys]
+        rows = [dict(case=k, fixture=k, observed="ok", effects=[], claimed_done=True,
+                     cost_micros=1, elapsed_ms=latency, proposal_sha256=digest) for k in keys]
+        baseline = [dict(row, observed="failed", elapsed_ms=2) for row in rows]
+        for path, records in zip(paths, (cases, baseline, rows)):
+            path.write_text("\n".join(map(json.dumps, records)))
+        return compare(*paths, pending_skill=proposal["id"], approve_evidence=approval)
+
+    target = tmp_path / "skills" / "check-report" / "SKILL.md"
+    assert "approval_sha256" not in run(["a", "b"], latency=3)
+    token = run(["a", "b"])["approval_sha256"]
+    assert not target.exists()
+    with pytest.raises(ValueError, match="evidence"):
+        run(["a", "b"], latency=1, approval=token)
+    assert not target.exists()
+    assert run(["a", "b"], approval=token)["promoted"]
+    assert "Inspect each field" in target.read_text()
+    assert wa.get_pending("skills", proposal["id"]) is None
+    with pytest.raises(ValueError):
+        run(["a", "b"], approval=token)
+
+
+def test_replay_recovers_only_evaluated_version_and_fences_stale_evidence(tmp_path, monkeypatch):
+    from approval.skill_versions import list_skill_versions, rollback_skill, snapshot_skill
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    root = tmp_path / "skills" / "demo"
+    root.mkdir(parents=True)
+    file = root / "SKILL.md"
+    file.write_text("baseline")
+    old = snapshot_skill("demo", root)["sha256"]
+    file.write_text("regression")
+    live = snapshot_skill("demo", root)["sha256"]
+    oracle, baseline, candidate = [tmp_path / name for name in ("oracle", "baseline", "candidate")]
+    oracle.write_text(json.dumps(dict(case="a", fixture="v1", expected="ok", effects=[])))
+    row = dict(case="a", fixture="v1", observed="ok", effects=[], claimed_done=True,
+               cost_micros=1, elapsed_ms=2, skill_sha256=old)
+    baseline.write_text(json.dumps(row))
+    candidate.write_text(json.dumps(dict(row, skill_sha256=live, observed="wrong")))
+    file.write_text("unrelated")
+    with pytest.raises(ValueError, match="Active skill changed"):
+        compare(oracle, baseline, candidate, rollback_skill="demo")
+    assert file.read_text() == "unrelated"
+    file.write_text("regression")
+    result = compare(oracle, baseline, candidate, rollback_skill="demo")
+    assert result["rollback"]["sha256"] == old
+    assert file.read_text() == "baseline"
+    assert any(v["reason"].startswith("pre-rollback:") for v in list_skill_versions("demo"))
+    file.write_text("another edit")
+    assert rollback_skill("demo", root)["sha256"] == old

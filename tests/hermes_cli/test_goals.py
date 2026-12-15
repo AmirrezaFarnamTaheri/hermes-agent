@@ -1197,3 +1197,33 @@ def test_late_child_charged_once_during_next_turn_and_never_to_replacement(herme
     mgr.refresh()
     assert mgr.state.spent_cost_usd == 0
     assert mgr.is_active()
+
+
+def test_delegated_cost_is_a_subset_across_late_results(hermes_home):
+    from types import SimpleNamespace
+
+    from agent.subagents.results import _finalize_child_results
+    from hermes_cli.goals import GoalManager
+    from hermes_cli.goals.accounting import meter_turn
+
+    mgr = GoalManager("subset")
+    mgr.set("verify", max_cost_usd=2, max_delegate_cost_usd=0.5, reserve_cost_usd=0.2)
+    parent = SimpleNamespace(session_estimated_cost_usd=1.0)
+    with meter_turn(parent, mgr.session_id):
+        original = parent._goal_turn_meter
+        parent.session_estimated_cost_usd += 0.25
+        _finalize_child_results([{"task_index": 0, "status": "timeout", "_child_cost_usd": 0.25}],
+                                [{"goal": "check"}], [], parent)
+    mgr.refresh()
+    assert "timeout" in mgr.next_continuation_prompt()
+    _finalize_child_results([{"task_index": 0, "status": "done", "_child_cost_usd": 0.25}],
+                            [{"goal": "review"}], [], parent, goal_meter=original)
+    mgr.refresh()
+    assert mgr.state.spent_cost_usd == 0.75
+    assert mgr.state.delegate_cost_usd == 0.5
+    assert mgr.state.forecast_cost_usd == 0.5
+    assert mgr.state.status == "paused"
+    for invalid in ({"reserve_cost_usd": 2}, {"max_delegate_cost_usd": 3}, {"reserve_cost_usd": float("nan")}):
+        with pytest.raises(ValueError):
+            mgr.set("invalid", max_cost_usd=2, **invalid)
+    assert mgr.state.goal == "verify"

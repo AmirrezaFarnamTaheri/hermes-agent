@@ -210,15 +210,21 @@ def rollback_skill(skill_name: str, skill_dir: Path, version_id: Optional[str] =
         return _rollback_locked(skill_name, skill_dir, version_id)
 
 
-def _rollback_locked(skill_name: str, skill_dir: Path, version_id: Optional[str] = None) -> dict[str, Any]:
+def _eligible_versions(versions):
+    # The same rejected bytes may also exist under an earlier ordinary snapshot ID.
+    rejected = {v["sha256"] for v in versions if v["reason"].startswith("pre-rollback:")}
+    return (v for v in versions if v["sha256"] not in rejected)
+
+
+def _rollback_locked(skill_name: str, skill_dir: Path, version_id: Optional[str] = None, *,
+                     baseline_sha256: str | None = None) -> dict[str, Any]:
     """Restore *skill_dir* from *version_id* (or newest snapshot), taking a safety snapshot first."""
     history_dir = _history_dir(skill_name)
     versions = list_skill_versions(skill_name)
     if not versions:
         raise FileNotFoundError(f"No snapshots found for skill {skill_name!r}")
     # Automatic recovery must never select the rejected package saved by an earlier rollback.
-    chosen_id = version_id or next((v["version_id"] for v in versions
-                                    if not v["reason"].startswith("pre-rollback:")), None)
+    chosen_id = version_id or next((v["version_id"] for v in _eligible_versions(versions)), None)
     if chosen_id is None:
         raise ValueError("Only quarantined snapshots remain. Review and select a version explicitly.")
     if not re.fullmatch(r"[a-zA-Z0-9._-]+", chosen_id):
@@ -233,6 +239,8 @@ def _rollback_locked(skill_name: str, skill_dir: Path, version_id: Optional[str]
     ).hexdigest()
     if expected != record.get("sha256"):
         raise ValueError(f"Snapshot integrity check failed for {chosen_id!r}")
+    if baseline_sha256 is not None and expected != baseline_sha256:
+        raise ValueError("Snapshot no longer matches the evaluated baseline")
 
     target_root = Path(skill_dir).resolve()
     populated = target_root.is_dir() and any(p.is_file() for p in target_root.rglob("*"))
@@ -265,3 +273,22 @@ def rollback_on_regression(report: dict[str, Any], skill_name: str, skill_dir: P
     if not regressions and not review_required:
         return None
     return rollback_skill(skill_name, skill_dir)
+
+
+def restore_evaluated_baseline(skill_name: str, current: str, baseline: str) -> dict[str, Any]:
+    """Recover an exact locally evaluated version, never an unrelated later edit."""
+    from tools.skill_manager_tool import _skill_mutation_lock
+
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", skill_name):
+        raise ValueError("Expected a top-level local skill name")
+    root = get_hermes_home().resolve() / "skills" / skill_name
+    with _skill_mutation_lock(skill_name):
+        if root.resolve() != root or root.is_symlink():
+            raise ValueError("Cannot recover a redirected skill")
+        recover_skill_restore(skill_name, target=root)
+        if _collect_skill_files(root)[1] != current or current == baseline:
+            raise ValueError("Active skill changed or already matches the evaluated baseline")
+        for version in _eligible_versions(list_skill_versions(skill_name)):
+            if version["sha256"] == baseline:
+                return _rollback_locked(skill_name, root, version["version_id"], baseline_sha256=baseline)
+        raise ValueError("No eligible snapshot matches the evaluated baseline")

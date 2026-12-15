@@ -1,3 +1,5 @@
+# Unified diffs encode blank context lines with one space. Keep patch hashes portable.
+/patches/*.patch text eol=lf whitespace=-blank-at-eol
 # Auto-generated files — collapse diffs and exclude from language stats
 pnpm-lock.yaml linguist-generated=true
 **/package-lock.json linguist-generated=true

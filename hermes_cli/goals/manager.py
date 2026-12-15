@@ -574,6 +574,10 @@ class GoalState:
     # Optional autonomous execution / recovery budget limits (§7B). Zero/None disables a dimension.
     max_cost_usd: Optional[float] = None
     spent_cost_usd: float = 0.0
+    max_delegate_cost_usd: float = 0.0
+    delegate_cost_usd: float = 0.0
+    reserve_cost_usd: float = 0.0
+    forecast_cost_usd: float = 0.0
     max_elapsed_seconds: Optional[int] = None
     max_repeated_failures: Optional[int] = None
     repeated_failure_count: int = 0
@@ -613,6 +617,10 @@ class GoalState:
                 GoalGate.from_dict(g) for g in (data.get("gates") or [])
                 if isinstance(g, dict) and str(g.get("command") or "").strip()
             ],
+            max_delegate_cost_usd=float(data.get("max_delegate_cost_usd") or 0.0),
+            delegate_cost_usd=float(data.get("delegate_cost_usd") or 0.0),
+            reserve_cost_usd=float(data.get("reserve_cost_usd") or 0.0),
+            forecast_cost_usd=float(data.get("forecast_cost_usd") or 0.0),
             max_cost_usd=(float(data["max_cost_usd"]) if data.get("max_cost_usd") is not None else None),
             max_elapsed_seconds=(int(data["max_elapsed_seconds"]) if data.get("max_elapsed_seconds") is not None else None),
             max_repeated_failures=(int(data["max_repeated_failures"]) if data.get("max_repeated_failures") is not None else None),
@@ -1370,12 +1378,14 @@ class GoalManager:
         self, goal: str, *, max_turns: Optional[int] = None, contract: Optional[GoalContract] = None,
         max_cost_usd: Optional[float] = None, max_elapsed_seconds: Optional[int] = None,
         max_repeated_failures: Optional[int] = None,
+        max_delegate_cost_usd: float = 0.0, reserve_cost_usd: float = 0.0,
     ) -> GoalState:
         """Cumulative limits are opt-in and span continuation rounds of this objective."""
         if max_cost_usd is not None and (
             type(max_cost_usd) not in (int, float) or not math.isfinite(max_cost_usd) or max_cost_usd < 0
         ):
             raise ValueError("Expected a finite nonnegative cost limit")
+        accounting.validate_allocation(max_cost_usd, max_delegate_cost_usd, reserve_cost_usd)
         for limit in (max_elapsed_seconds, max_repeated_failures):
             if limit is not None and (type(limit) is not int or limit < 0):
                 raise ValueError("Expected a nonnegative integer for elapsed seconds and repeated failures")
@@ -1388,6 +1398,7 @@ class GoalManager:
             contract=contract if contract is not None else GoalContract(),
             max_cost_usd=max_cost_usd, max_elapsed_seconds=max_elapsed_seconds,
             max_repeated_failures=max_repeated_failures,
+            max_delegate_cost_usd=max_delegate_cost_usd, reserve_cost_usd=reserve_cost_usd,
         )
         return self._save()
 
@@ -1949,15 +1960,16 @@ class GoalManager:
         s = self._state
         if not s or s.status != "active":
             return None
+        goal = s.goal + accounting.planning_hint(s)
         # Contract first (it carries the verification surface); subgoals fold in as extra criteria.
         if s.has_contract():
             contract_block = s.contract.render_block()
             if s.subgoals:
                 contract_block = f"{contract_block}\n{_render_extra_criteria(s.subgoals)}"
-            return CONTINUATION_PROMPT_WITH_CONTRACT_TEMPLATE.format(goal=s.goal, contract_block=contract_block)
+            return CONTINUATION_PROMPT_WITH_CONTRACT_TEMPLATE.format(goal=goal, contract_block=contract_block)
         if s.subgoals:
-            return CONTINUATION_PROMPT_WITH_SUBGOALS_TEMPLATE.format(goal=s.goal, subgoals_block=s.render_subgoals_block())
-        return CONTINUATION_PROMPT_TEMPLATE.format(goal=s.goal)
+            return CONTINUATION_PROMPT_WITH_SUBGOALS_TEMPLATE.format(goal=goal, subgoals_block=s.render_subgoals_block())
+        return CONTINUATION_PROMPT_TEMPLATE.format(goal=goal)
 
     def render_contract(self) -> str:
         """Public helper for the /goal show + /goal draft slash commands."""

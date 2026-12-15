@@ -154,7 +154,7 @@ def trial_passed(record: dict) -> bool:
 
 
 def record_skill_trial(pending_id: str, digest: str, verified: int, total: int, *,
-                       oracle_digest: str = "") -> None:
+                       oracle_digest: str = "") -> dict:
     if not valid_trial_counts(verified, total):
         raise ValueError("Invalid skill trial counts")
     with pending_lock(SKILLS):
@@ -168,6 +168,7 @@ def record_skill_trial(pending_id: str, digest: str, verified: int, total: int, 
             raise ValueError("Expected the held-out oracle digest")
         record["trial"] = {"digest": digest, "verified": verified, "cases": total, "oracle_digest": oracle_digest}
         atomic_json_write(_pending_path(SKILLS, pending_id), record, mode=0o600, fsync_dir=True)
+        return record
 
 
 def discard_pending(subsystem: str, pending_id: str) -> bool:

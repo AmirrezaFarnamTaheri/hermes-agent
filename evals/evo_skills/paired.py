@@ -111,15 +111,66 @@ def _escalation(cases, baseline, candidate, passed, budget):
     return dict(metrics, escalated=sorted(retried))
 
 
+def _promotion(report, proposal, cases, baseline, candidate, approval):
+    """Only an operator-reviewed creation can be published by the evaluator."""
+    base, trial = report["baseline"], report["candidate"]
+    payload = proposal["payload"]
+    eligible = (
+        payload.get("action") == "create" and payload.get("operations") is None
+        and len({case["fixture"] for case in cases.values()}) >= 2
+        and trial["verified"] == trial["cases"] and report["improvements"]
+        and trial["p95_ms"] <= base["p95_ms"]
+        and trial["human_interventions"] <= base["human_interventions"]
+        and sum(r["cost_micros"] for r in candidate.values()) <= sum(r["cost_micros"] for r in baseline.values())
+        and all(not case["effects"] for case in cases.values())
+        and all(r["claimed_done"] and (not r.get("recovery_attempted") or r.get("recovered") is True)
+                for r in candidate.values())
+    )
+    if eligible:
+        encoded = json.dumps([cases, baseline, candidate], sort_keys=True, separators=(",", ":"), allow_nan=False)
+        report["approval_sha256"] = hashlib.sha256(encoded.encode()).hexdigest()
+    if approval is None:
+        return
+    if not eligible or approval != report["approval_sha256"]:
+        raise ValueError("Promotion requires eligible, unchanged evidence")
+    from hermes_cli.write_approval_commands import _apply_reviewed
+
+    ok, message, _ = _apply_reviewed("skills", proposal, None)
+    if not ok:
+        raise ValueError(f"Skill promotion failed: {message}")
+    report["promoted"] = True
+
+
+def _recover(report, name, baseline, candidate):
+    from approval.skill_versions import restore_evaluated_baseline
+
+    if not report["regressions"] and not report["candidate"]["review_required"]:
+        return
+    if report["baseline"]["verified"] != report["baseline"]["cases"]:
+        raise ValueError("Recovery requires a fully verified baseline")
+    old = {r["skill_sha256"] for r in baseline.values()}
+    live = {r["skill_sha256"] for r in candidate.values()}
+    if len(old) != 1 or len(live) != 1:
+        raise ValueError("Mixed skill versions")
+    report["rollback"] = restore_evaluated_baseline(name, live.pop(), old.pop())
+
+
 def compare(oracle: Path, baseline: Path, candidate: Path, pending_skill: str | None = None,
-            escalation_budget_micros: int | None = None) -> dict:
+            escalation_budget_micros: int | None = None, approve_evidence: str | None = None,
+            rollback_skill: str | None = None) -> dict:
+    if approve_evidence is not None and pending_skill is None:
+        raise ValueError("Approval requires --pending-skill")
     cases = _records(oracle)
     baseline_rows = _records(baseline)
     before, base = _score(cases, baseline_rows)
     records = _records(candidate)
     after, trial = _score(cases, records)
+    if rollback_skill is not None and (pending_skill is not None or escalation_budget_micros is not None):
+        raise ValueError("Recovery requires an independent replay")
     if pending_skill is not None and escalation_budget_micros is not None:
         raise ValueError("Simulations cannot attach approval evidence")
+    report = {"baseline": base, "candidate": trial, "regressions": sorted(before - after),
+              "improvements": sorted(after - before)}
     if pending_skill is not None:
         from approval.write_approval import record_skill_trial
         digests = {row["proposal_sha256"] for row in records.values()}
@@ -127,12 +178,13 @@ def compare(oracle: Path, baseline: Path, candidate: Path, pending_skill: str | 
             raise ValueError("Mixed skill revisions")
         # Ordering and whitespace are irrelevant. Expected outcomes and effects are not.
         encoded = json.dumps(cases, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        record_skill_trial(pending_skill, digests.pop(), len(after), len(cases),
-                           oracle_digest=hashlib.sha256(encoded.encode()).hexdigest())
-    report = {"baseline": base, "candidate": trial, "regressions": sorted(before - after),
-              "improvements": sorted(after - before)}
+        proposal = record_skill_trial(pending_skill, digests.pop(), len(after), len(cases),
+                                      oracle_digest=hashlib.sha256(encoded.encode()).hexdigest())
+        _promotion(report, proposal, cases, baseline_rows, records, approve_evidence)
     if escalation_budget_micros is not None:
         report["adaptive"] = _escalation(cases, baseline_rows, records, before, escalation_budget_micros)
+    if rollback_skill is not None:
+        _recover(report, rollback_skill, baseline_rows, records)
     return report
 
 
@@ -141,6 +193,8 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--escalation-budget-micros", type=int, help="Simulate an offline per-case retry ceiling")
     mode.add_argument("--pending-skill", help="Attach the outcome to this pending skill ID for human review")
+    mode.add_argument("--rollback-skill", help="Restore the evaluated baseline of this local skill on regression")
+    parser.add_argument("--approve-evidence", help="Approve creation only if the reviewed evidence SHA-256 matches")
     for name in ("oracle", "baseline", "candidate"):
         parser.add_argument(name, type=Path)
     try:

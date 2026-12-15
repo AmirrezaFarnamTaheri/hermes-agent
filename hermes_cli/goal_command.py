@@ -269,7 +269,7 @@ def dispatch_goal_command(
     rest = tokens[1].strip() if len(tokens) > 1 else ""
     prefix = "Invalid goal"
     try:
-        if verb.startswith("--max-"):
+        if verb.startswith("--max-") or verb == "--reserve-cost":
             objective, limits = parse_limits(arg)
             return _set(mgr, objective, drafting=False, last_user_message=last_user_message,
                         render=render, progress=progress, limits=limits)

@@ -63,7 +63,7 @@ What you'll see:
 | `/goal show` | Print the active goal's completion contract. |
 | `/goal` or `/goal status` | Show the current goal, its status, and turns used. |
 | `/goal pause` | Stop the auto-continuation loop without clearing the goal. |
-| `/goal resume` | Resume the loop (resets the turn counter back to zero). |
+| `/goal resume [N]` or `/goal continue [N]` | Resume a paused goal with a fresh turn counter. Omit `N` to reuse its budget, or give a positive integer for the new round. |
 | `/goal clear` | Drop the goal entirely. |
 | `/goal wait <pid> [reason]` | Park the loop on a background process — it stops re-poking the agent every turn while the process runs, and auto-resumes when it exits. |
 | `/goal unwait` | Drop the wait barrier and resume the loop immediately. |
@@ -332,3 +332,11 @@ If you find a judge verdict unconvincing, the reason text in the `↻ Continuing
 Run `/goal --max-cost 2.50 --max-seconds 900 --max-failures 3 verify the release` to pause after reaching any of the three limits. Options precede the objective and can be used separately. Use `/goal status` to inspect usage.
 
 The estimated dollar amount includes child costs rolled into the parent during the turn. Elapsed time runs from goal creation. The failure count tracks consecutive turns reporting the same delegation failure class. An intervening successful turn clears the streak. Hermes checks usage at turn boundaries, including when an exception unwinds the turn. A turn can exceed the threshold. Work still running in the background and abrupt process termination can leave costs unrecorded. Resuming a goal preserves its cumulative usage.
+
+### Delegation and verification
+
+Run `/goal --max-cost 5 --max-delegate-cost 2 --reserve-cost 1 verify the release` to include up to $2 in estimated child work within the $5 goal and set aside $1 for review. Reaching the delegation threshold pauses the whole goal. A child finishing later in the same process still counts toward both totals when the original goal and profile match.
+
+A reserve turns on forecasting. The first positive turn estimate seeds the forecast. Each later positive estimate receives half the weight and the previous forecast receives the other half. Late child charges reduce the available balance without creating another turn sample. Hermes pauses if another estimated turn would cut into the reserve. The operator can use the remaining funds to review the checkpoint manually. Neither the reserve nor the child threshold can prevent a single expensive turn from overspending.
+
+Both options add guidance to subsequent continuation prompts. Near the reserve Hermes prioritizes verification. A timeout calls for checking side effects before retrying. Other delegation failures call for a change in strategy. These decisions use recorded outcomes without another model request.

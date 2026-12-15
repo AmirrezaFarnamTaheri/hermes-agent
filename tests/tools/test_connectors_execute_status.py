@@ -765,3 +765,22 @@ def test_project_goal_interruption_preserves_pause_privacy_and_replay_guard(tmp_
         retry.execute(calls)
     assert error.value.code == "OUTCOME_UNKNOWN"
     assert transport.requests == []
+
+def test_next_authorized_attempt_reclaims_only_undispatched_reservations(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    ref = CallRef(turn_id="turn", tool_call_id="recover")
+    plans = planned()
+    initial = receipts.reserve(ref, plans)
+    monkeypatch.setattr(receipts.time, "time", lambda: initial[2] + 121)
+    recovered = receipts.reserve(ref, plans)
+    with pytest.raises(ToolGatewayError):
+        receipts.mark_dispatch(initial, [0])
+    receipts.mark_dispatch(recovered, [0])
+    monkeypatch.setattr(receipts.time, "time", lambda: initial[2] + 365 * 86400)
+    with pytest.raises(ToolGatewayError):
+        receipts.reserve(ref, plans)
+    assert receipts.pending("gmail")[0]["phase"] == "dispatching"

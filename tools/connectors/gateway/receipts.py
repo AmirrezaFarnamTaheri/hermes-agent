@@ -159,6 +159,7 @@ def reserve(call, planned):
             target = "Gmail Sent" if conn == "gmail" else label
             with skill_file_lock(path.with_suffix(".lock")):
                 records = _read(path)
+                _discard_unstarted(records, now)
                 for key in cmap.values():
                     if key in records:
                         if len(planned) > 1 or records[key]["fingerprint"] != fingerprints[key]:
@@ -226,19 +227,24 @@ def mark_dispatch(reservation, positions):
                 atomic_json_write(path, records, mode=0o600, fsync_dir=True)
 
 
+def _discard_unstarted(records: dict, now: float) -> int:
+    """Only reclaim fenced reservations before transport, never uncertain attempts."""
+    stale = [key for key, row in records.items() if row.get("state") == "unknown"
+             and row.get("phase") == "reserved" and row.get("token") and row["at"] <= now - 120]
+    for key in stale:
+        del records[key]
+    return len(stale)
+
+
 def release_unstarted(connector: str) -> int:
     """Release only pre-transport records. Delayed writers must still match their token."""
     path = _path(connector)
     with skill_file_lock(path.with_suffix(".lock")):
         records = _read(path)
-        cutoff = time.time() - 120
-        stale = [key for key, row in records.items() if row.get("state") == "unknown"
-                 and row.get("phase") == "reserved" and row.get("token") and row["at"] <= cutoff]
-        if stale:
-            for key in stale:
-                del records[key]
+        count = _discard_unstarted(records, time.time())
+        if count:
             atomic_json_write(path, records, mode=0o600, fsync_dir=True)
-        return len(stale)
+        return count
 
 
 def pending(connector: str) -> list[dict]:

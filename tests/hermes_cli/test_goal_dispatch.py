@@ -196,9 +196,11 @@ def test_goal_limits_and_interruption_are_durable(surface, monkeypatch):
 
     mgr = goals.GoalManager("meter-" + surface)
     execute = _surface(surface, mgr, monkeypatch)
-    execute("--max-cost 0.5 --max-seconds 600 --max-failures 2 verify the change")
+    execute("--reserve-cost 0.1 --max-cost 0.5 --max-delegate-cost 0.3 --max-seconds 600 --max-failures 2 verify the change")
     mgr.refresh()
     assert mgr.state.goal == "verify the change"
+    assert mgr.state.reserve_cost_usd == 0.1
+    assert mgr.state.max_delegate_cost_usd == 0.3
     assert mgr.state.max_elapsed_seconds == 600
     assert mgr.state.max_repeated_failures == 2
     agent = SimpleNamespace(session_estimated_cost_usd=1.0)
