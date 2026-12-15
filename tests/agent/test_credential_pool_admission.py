@@ -442,3 +442,39 @@ def test_next_available_at_uses_max_deadline_per_entry_and_min_across_entries(mo
     )
     single.record_usage("single", tokens=100, output_tokens=50, cost_usd=1.25, duration_s=1.0, persist=False)
     assert single.next_available_at() == pytest.approx(next_utc_midnight(now[0]))
+
+
+def test_group_batch_preserves_private_headers_and_recomputes_after_changes():
+    from agent.credential_pool_admission import PoolAdmissionState
+
+    state = PoolAdmissionState()
+    entries = [_entry(k, k, extra={"quota_group": "org", "rpm_limit": 3}) for k in ("a", "b")]
+    header = SimpleNamespace(requests_min=SimpleNamespace(limit=1, remaining=0, reset_seconds=12))
+    state.record("a", rate_limit_state=header, now=100)
+    assert state.filter_admitted(entries, all_entries=entries, sole_credential=False, now=100) == entries[1:]
+    assert state.admission_next_available_at(entries, all_entries=entries, sole_credential=False, now=100) == [112]
+    state.reserve("b", quota_group="org", now=100)
+    entries[1].extra["rpm_limit"] = 1
+    assert state.admission_next_available_at(entries, all_entries=entries, sole_credential=False, now=100) == [160, 160]
+    assert not state.filter_admitted(entries, all_entries=entries, sole_credential=False, now=100)
+
+
+@pytest.mark.parametrize("limit, deadline", [("rpm_limit", 151), ("tpm_limit", 152)])
+def test_window_release_waits_for_sufficient_capacity(limit, deadline):
+    from agent.credential_pool_admission import PoolAdmissionState
+
+    state = PoolAdmissionState()
+    entry = _entry("a", "a", extra={limit: 3 if limit == "rpm_limit" else 10})
+    for timestamp, tokens in enumerate((0, 1, 7, 4), start=90):
+        state.record("a", tokens=tokens, now=timestamp)
+    assert state.admission_next_available_at([entry], now=100, all_entries=[entry], sole_credential=True) == [deadline]
+    assert not state.filter_admitted([entry], now=deadline - 0.1, all_entries=[entry], sole_credential=True)
+    assert state.filter_admitted([entry], now=deadline, all_entries=[entry], sole_credential=True) == [entry]
+
+
+def test_nonfinite_reset_does_not_permanently_disable_credential():
+    from agent.credential_pool_admission import PoolAdmissionState
+
+    state = PoolAdmissionState()
+    header = SimpleNamespace(requests_min=SimpleNamespace(limit=1, remaining=0, reset_seconds=float("inf")))
+    assert state.record("a", rate_limit_state=header, now=100) is None
