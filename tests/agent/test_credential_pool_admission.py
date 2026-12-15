@@ -478,3 +478,22 @@ def test_nonfinite_reset_does_not_permanently_disable_credential():
     state = PoolAdmissionState()
     header = SimpleNamespace(requests_min=SimpleNamespace(limit=1, remaining=0, reset_seconds=float("inf")))
     assert state.record("a", rate_limit_state=header, now=100) is None
+
+
+def test_out_of_order_timestamps_preserve_latest_window_deadline():
+    from agent.credential_pool_admission import PoolAdmissionState
+
+    state = PoolAdmissionState()
+    rpm_entry = _entry("a", "a", extra={"rpm_limit": 1})
+    state.record("a", tokens=10, now=101.0)
+    state.record("a", tokens=10, now=100.0)
+    assert not state.filter_admitted([rpm_entry], all_entries=[rpm_entry], sole_credential=True, now=160.5)
+    assert state.admission_next_available_at([rpm_entry], all_entries=[rpm_entry], sole_credential=True, now=160.5) == [161.0]
+    assert state.filter_admitted([rpm_entry], all_entries=[rpm_entry], sole_credential=True, now=161.0) == [rpm_entry]
+
+    tpm_state = PoolAdmissionState()
+    tpm_entry = _entry("b", "b", extra={"tpm_limit": 5})
+    tpm_state.record("b", tokens=10, now=101.0)
+    tpm_state.record("b", tokens=1, now=100.0)
+    assert not tpm_state.filter_admitted([tpm_entry], all_entries=[tpm_entry], sole_credential=True, now=160.5)
+    assert tpm_state.admission_next_available_at([tpm_entry], all_entries=[tpm_entry], sole_credential=True, now=160.5) == [161.0]

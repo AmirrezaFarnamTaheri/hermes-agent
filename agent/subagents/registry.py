@@ -317,6 +317,45 @@ def _list_payload(parent_agent: Any) -> dict[str, Any]:
         )
     return payload
 
+
+def list_task_snapshots(*, owner_session_id: Optional[str] = None) -> list[dict[str, Any]]:
+    """Read-only unified task snapshot across active and recently finished subagents for UI/CLI/gateway clients."""
+    with _active_subagents_lock:
+        active = list(_active_subagents.items())
+        recent = list(_recent_subagents.items())
+    snapshots: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    now = time.time()
+    for is_live, pairs in ((True, active), (False, recent)):
+        for sid, r in pairs:
+            if not is_live and sid in seen:
+                continue
+            owners = set(r.get("ancestor_owner_session_ids") or ())
+            if r.get("owner_agent_session_id"):
+                owners.add(str(r["owner_agent_session_id"]))
+            if owner_session_id is not None and owner_session_id not in owners:
+                continue
+            seen.add(sid)
+            started = r.get("started_at")
+            state = str(r.get("status") or "running") if is_live else str(r.get("state") or "resumable")
+            can_steer = bool(r.get("accepting_steer", False)) if is_live else False
+            can_resume = bool(r.get("resume")) and not is_live and state == "resumable"
+            controls = (["stop", "steer"] if can_steer else ["stop"]) if is_live else (["continue"] if can_resume else [])
+            snapshots.append({
+                "subagent_id": sid,
+                "goal": r.get("goal"),
+                "delegation_id": r.get("delegation_id"),
+                "owner_agent_session_id": r.get("owner_agent_session_id"),
+                "model": r.get("model"),
+                "state": state,
+                "live": is_live,
+                "running_seconds": round(now - started, 1) if is_live and isinstance(started, (int, float)) else None,
+                "accepting_steer": can_steer,
+                "can_resume": can_resume,
+                "controls": controls,
+            })
+    return snapshots
+
 def _handle_control_action(action: str, subagent_id: Optional[str], message: Optional[str], parent_agent: Any) -> str:
     """Synchronous control plane for delegate_task: list/steer/stop. Runs in-turn (never backgrounded) over the same
     registry the TUI overlay drives, scoped so a conversation can only control its own spawn tree."""

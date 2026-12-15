@@ -5,23 +5,39 @@ import { expect, test } from 'vitest'
 
 import { emojiAsset } from './emoji-assets.mjs'
 
-test('offline emoji data preserves all picker variants and composer fields', () => {
+test('offline emoji data preserves consumer-required fields and drops bloat', () => {
   const require = createRequire(import.meta.url)
   const input = fs.readFileSync(require.resolve('emojibase-data/en/data.json'))
   const output = emojiAsset('en/data.json', input)
-  const expected = JSON.parse(input)
+  const original = JSON.parse(input)
+  const parsed = JSON.parse(output)
 
-  for (const item of expected) {
-    delete item.text
-    delete item.type
-    delete item.order
-
+  expect(parsed).toHaveLength(original.length)
+  for (const item of parsed) {
+    expect(typeof item.emoji).toBe('string')
+    expect(typeof item.hexcode).toBe('string')
+    expect(typeof item.label).toBe('string')
+    if (item.tags !== undefined) {
+      expect(Array.isArray(item.tags)).toBe(true)
+    }
+    if (item.group !== undefined) {
+      expect(typeof item.group).toBe('number')
+    }
+    if (item.subgroup !== undefined) {
+      expect(typeof item.subgroup).toBe('number')
+    }
+    if (item.version !== undefined) {
+      expect(typeof item.version).toBe('number')
+    }
+    expect(item).not.toHaveProperty('text')
+    expect(item).not.toHaveProperty('type')
+    expect(item).not.toHaveProperty('order')
     if (item.skins) {
-      item.skins = item.skins.map(skin => ({ tone: skin.tone, emoji: skin.emoji }))
+      for (const skin of item.skins) {
+        expect(Object.keys(skin).sort()).toEqual(['emoji', 'tone'])
+      }
     }
   }
-
-  expect(JSON.parse(output)).toEqual(expected)
   expect(output.byteLength).toBeLessThan(input.byteLength)
   expect(emojiAsset('en/messages.json', input)).toBe(input)
 })

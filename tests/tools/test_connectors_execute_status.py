@@ -540,3 +540,87 @@ def test_interrupted_suffix_preserves_confirmed_prefix(tmp_path, monkeypatch):
         receipts._digest(["turn", "batch", 0]): "confirmed",
         receipts._digest(["turn", "batch", 1]): "unknown",
     }
+
+
+def test_slack_and_github_mutations_use_connector_scoped_replay_receipts(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    mixed_calls = [
+        {"name": "connectors__slack__LIST_CHANNELS", "arguments": {}},
+        {"name": "connectors__slack__POST_MESSAGE", "arguments": {"channel": "C1", "text": "hi"}},
+        {"name": "connectors__github__CREATE_ISSUE", "arguments": {"repo": "o/r", "title": "bug"}},
+    ]
+    plans = planned(mixed_calls)
+    transport = FakeTransport(
+        FakeResponse(200, {"result": {"connector": "slack", "tool": "LIST_CHANNELS", "data": {"ok": True}}}),
+        FakeResponse(200, {"result": {"connector": "slack", "tool": "POST_MESSAGE", "data": {"ts": "1.2"}}}),
+        FakeResponse(200, {"result": {"connector": "github", "tool": "CREATE_ISSUE", "data": {"number": 7}}}),
+    )
+    client = make_client(transport)
+    client._call = CallRef(turn_id="t-multi", tool_call_id="c-multi")
+    results = client.execute(plans)
+    assert all(r["error"] is None for r in results)
+
+    # Read-only Slack LIST_CHANNELS has no receipt; guarded mutations are confirmed in connector files.
+    slack_recs = receipts._read(receipts._path("slack"))
+    gh_recs = receipts._read(receipts._path("github"))
+    assert len(slack_recs) == 1 and next(iter(slack_recs.values()))["state"] == "confirmed"
+    assert len(gh_recs) == 1 and next(iter(gh_recs.values()))["state"] == "confirmed"
+
+    with pytest.raises(ToolGatewayError) as replay_err:
+        client.execute(plans)
+    assert replay_err.value.code == "OUTCOME_UNKNOWN"
+    assert "Slack" in str(replay_err.value)
+
+
+def test_connector_reconcile_and_five_state_batch_classification(tmp_path, monkeypatch):
+    from collections import Counter
+    from tools.connectors.gateway import receipts
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setattr(receipts.time, "time", lambda: 100.0)
+    slack_call = [{"name": "connectors__slack__SEND_MESSAGE", "arguments": {"channel": "C9", "text": "ping"}}]
+    client = make_client(FakeTransport(ConnectionError("drop")))
+    client._call = CallRef(turn_id="t-s", tool_call_id="c-s")
+    with pytest.raises(ToolGatewayError) as err:
+        client.execute(planned(slack_call))
+    assert err.value.code == "OUTCOME_UNKNOWN"
+    assert "Slack" in str(err.value)
+
+    digest = receipts._digest(["t-s", "c-s", 0])
+    monkeypatch.setattr(receipts.time, "time", lambda: 250.0)
+    receipts.reconcile(digest, "not-sent", connector="slack")
+    assert receipts._read(receipts._path("slack")) == {}
+
+    batch_plans = planned(slack_call * 4)
+    results = [
+        {"data": {"ts": "1"}, "error": None},
+        {"error": {"code": "PROVIDER_ERROR"}},
+        {"error": {"code": "OUTCOME_UNKNOWN"}},
+        {"error": {"code": "NOT_DISPATCHED"}},
+    ]
+    report = receipts.classify_batch_outcomes(batch_plans, results, Counter({0: 1, 1: 1, 2: 1}))
+    assert report["summary"] == "partial"
+    assert [c["state"] for c in report["calls"]] == ["confirmed", "failed", "unknown", "undispatched"]
+
+
+def test_non_gmail_disk_write_failure_preserves_result_and_surfaces_connector_warning(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    slack_call = [{"name": "connectors__slack__POST_MESSAGE", "arguments": {"channel": "C1", "text": "hello"}}]
+    client = make_client(FakeTransport(
+        FakeResponse(200, {"result": {"connector": "slack", "tool": "POST_MESSAGE", "data": {"ts": "9.1"}}})
+    ))
+    client._call = CallRef(turn_id="t-w", tool_call_id="c-w")
+    monkeypatch.setattr(receipts, "settle", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    out = client.execute(planned(slack_call))
+    assert out[0]["data"] == {"ts": "9.1"}
+    assert "Slack receipt" in out[0]["receipt_warning"]
+    assert receipts._read(receipts._path("slack"))[receipts._digest(["t-w", "c-w", 0])]["state"] == "unknown"

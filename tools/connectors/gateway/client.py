@@ -313,7 +313,8 @@ class ConnectorClient:
         except ToolGatewayError as exc:
             if (reservation and any(attempted[pos] for pos in reservation[1])
                     and exc.code in {"TRANSPORT_ERROR", "INVALID_RESPONSE", "NO_TOKEN", "NO_ORIGIN"}):
-                raise ToolGatewayError("Verify Gmail Sent before retrying.", code="OUTCOME_UNKNOWN") from exc
+                hint = receipts.verification_hint([p.connector for p in planned if p.position in reservation[1]])
+                raise ToolGatewayError(f"Verify {hint} before retrying.", code="OUTCOME_UNKNOWN") from exc
             raise
         finally:
             if reservation:
@@ -322,6 +323,7 @@ class ConnectorClient:
 
     def _finish_batch(self, reservation, planned, results, attempted):
         # Even cancellation can leave a confirmed prefix, an in-flight call and an unsent suffix.
+        hint = receipts.verification_hint([p.connector for p in planned if p.position in reservation[1]])
         outcomes = list(results)
         for plan in planned[len(results):]:
             code = "OUTCOME_UNKNOWN" if attempted[plan.position] else "NOT_DISPATCHED"
@@ -329,23 +331,25 @@ class ConnectorClient:
         for plan, result in zip(planned, outcomes):
             if (plan.position in reservation[1] and attempted[plan.position] > 1 and result.get("error")):
                 # A refusal from a retry cannot disprove the first attempt's effect.
-                result["error"] = {"code": "OUTCOME_UNKNOWN", "message": "Verify Gmail Sent before retrying."}
-        if not self._settle_receipts(reservation, planned, outcomes):
+                result["error"] = {"code": "OUTCOME_UNKNOWN", "message": f"Verify {hint} before retrying."}
+        if not self._settle_receipts(reservation, planned, outcomes, hint=hint):
             for plan, result in zip(planned, results):
                 if plan.position in reservation[1]:
                     result["receipt_warning"] = (
-                        "Local Gmail receipt could not be updated. Verify Gmail Sent before retrying."
+                        f"Local {hint.split(',')[0]} receipt could not be updated. Verify {hint} before retrying."
+                        if hint != "Gmail Sent"
+                        else "Local Gmail receipt could not be updated. Verify Gmail Sent before retrying."
                     )
 
     @staticmethod
-    def _settle_receipts(reservation, planned, results) -> bool:
+    def _settle_receipts(reservation, planned, results, *, hint: str = "Gmail Sent") -> bool:
         try:
             receipts.settle(reservation, planned, results)
         except Exception as exc:
             # Preserve the remote result. The original reservation remains a replay guard
             # unless an operator has explicitly reconciled it.
-            logger.warning("Connector receipt persistence failed (%s); verify Gmail Sent before retrying.",
-                           type(exc).__name__, exc_info=True)
+            logger.warning("Connector receipt persistence failed (%s); verify %s before retrying.",
+                           type(exc).__name__, hint, exc_info=True)
             return False
         return True
 

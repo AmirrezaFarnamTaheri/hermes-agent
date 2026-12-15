@@ -568,6 +568,13 @@ class GoalState:
     # Bumped by each fresh round (/goal resume|continue): a judge that read the previous round must not
     # save over it (``GoalManager._save``'s compare-and-set keys on it with created_at + goal).
     round: int = 0
+    # Optional autonomous execution / recovery budget limits (§7B). Zero/None disables a dimension.
+    max_cost_usd: Optional[float] = None
+    spent_cost_usd: float = 0.0
+    max_elapsed_seconds: Optional[int] = None
+    max_repeated_failures: Optional[int] = None
+    repeated_failure_count: int = 0
+    last_failure_fingerprint: Optional[str] = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -576,8 +583,16 @@ class GoalState:
     def from_json(cls, raw: str) -> GoalState:
         data = json.loads(raw)
         raw_subgoals = data.get("subgoals") or []
-        ints = {k: int(data.get(k) or 0) for k in ("turns_used", "consecutive_parse_failures", "consecutive_transport_failures", "waiting_on_delegations", "blocker_checks", "round")}
-        floats = {k: float(data.get(k) or 0.0) for k in ("created_at", "last_turn_at", "waiting_until", "waiting_since", "next_blocker_check_at")}
+        ints = {
+            k: int(data.get(k) or 0)
+            for k in ("turns_used", "consecutive_parse_failures", "consecutive_transport_failures",
+                      "waiting_on_delegations", "blocker_checks", "round", "repeated_failure_count")
+        }
+        floats = {
+            k: float(data.get(k) or 0.0)
+            for k in ("created_at", "last_turn_at", "waiting_until", "waiting_since",
+                      "next_blocker_check_at", "spent_cost_usd")
+        }
         return cls(
             goal=data.get("goal", ""),
             status=data.get("status", "active"),
@@ -595,8 +610,42 @@ class GoalState:
                 GoalGate.from_dict(g) for g in (data.get("gates") or [])
                 if isinstance(g, dict) and str(g.get("command") or "").strip()
             ],
+            max_cost_usd=(float(data["max_cost_usd"]) if data.get("max_cost_usd") is not None else None),
+            max_elapsed_seconds=(int(data["max_elapsed_seconds"]) if data.get("max_elapsed_seconds") is not None else None),
+            max_repeated_failures=(int(data["max_repeated_failures"]) if data.get("max_repeated_failures") is not None else None),
+            last_failure_fingerprint=(str(data["last_failure_fingerprint"]) if data.get("last_failure_fingerprint") else None),
             **ints, **floats,
         )
+
+    def record_turn_outcome(self, *, cost_usd: float = 0.0, failure_signature: Optional[str] = None) -> None:
+        """Update accumulated turn cost and consecutive identical-failure tallies."""
+        if isinstance(cost_usd, (int, float)) and not isinstance(cost_usd, bool) and cost_usd > 0.0:
+            self.spent_cost_usd = round(self.spent_cost_usd + float(cost_usd), 8)
+        sig = (failure_signature or "").strip()
+        if not sig:
+            self.repeated_failure_count = 0
+            self.last_failure_fingerprint = None
+        elif sig == self.last_failure_fingerprint:
+            self.repeated_failure_count += 1
+        else:
+            self.last_failure_fingerprint = sig
+            self.repeated_failure_count = 1
+
+    def autonomous_budget_exceeded(self, *, now: Optional[float] = None) -> Optional[str]:
+        """Return an escalation reason when any configured cost, wall-clock, or repeat-failure budget is spent."""
+        if self.max_cost_usd is not None and self.max_cost_usd > 0.0 and self.spent_cost_usd >= self.max_cost_usd:
+            return f"cost budget reached (${self.spent_cost_usd:.4f} >= ${self.max_cost_usd:.4f})"
+        if self.max_elapsed_seconds is not None and self.max_elapsed_seconds > 0 and self.created_at > 0.0:
+            cur = time.time() if now is None else float(now)
+            if cur - self.created_at >= self.max_elapsed_seconds:
+                return f"elapsed budget reached ({int(cur - self.created_at)}s >= {self.max_elapsed_seconds}s)"
+        if (
+            self.max_repeated_failures is not None
+            and self.max_repeated_failures > 0
+            and self.repeated_failure_count >= self.max_repeated_failures
+        ):
+            return f"repeated failure limit reached ({self.repeated_failure_count}x on {self.last_failure_fingerprint})"
+        return None
 
     def has_contract(self) -> bool:
         return self.contract is not None and not self.contract.is_empty()
