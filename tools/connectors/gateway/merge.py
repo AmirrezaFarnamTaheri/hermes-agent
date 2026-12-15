@@ -89,12 +89,15 @@ def render_remote_entry(planned: PlannedCall, remote: Mapping[str, Any]) -> dict
     gateway classified the failure. Transport details (status, request id) stay in the logs."""
     error = remote.get("error") if isinstance(remote, Mapping) else None
     account = _opt_str(remote.get("account")) if isinstance(remote, Mapping) else None
+    warning = _opt_str(remote.get("receipt_warning")) if isinstance(remote, Mapping) else None
     if not isinstance(error, Mapping):
         data = remote.get("data") if isinstance(remote, Mapping) else None
         entry = _with_account({"index": planned.position, "name": planned.name, "response": data}, account)
         # Message metadata, never model content: dispatch lifts it off before the result is rendered.
         if isinstance(remote, Mapping) and remote.get("data_use"):
             entry["data_use"] = list(remote["data_use"])
+        if warning:
+            entry["receipt_warning"] = warning
         return entry
 
     code = str(error.get("code") or "PROVIDER_ERROR")
@@ -126,7 +129,10 @@ def render_remote_entry(planned: PlannedCall, remote: Mapping[str, Any]) -> dict
     family = _opt_str(error.get("family"))
     if family:
         payload["family"] = family
-    return _with_account({"index": planned.position, "name": planned.name, "error": payload}, account)
+    entry = _with_account({"index": planned.position, "name": planned.name, "error": payload}, account)
+    if warning:
+        entry["receipt_warning"] = warning
+    return entry
 
 
 def _with_account(entry: dict[str, Any], account: Optional[str]) -> dict[str, Any]:
