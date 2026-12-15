@@ -266,7 +266,7 @@ def test_envelope_parser_reads_nested_envelope_and_is_total_on_garbage():
         ({"enabled": "false"}, False),
         ({"enabled": "yes"}, True),
         ({}, True),
-        ("garbage", True),  # unknown shape -> default, never raises
+        ("garbage", False),  # malformed policy cannot grant access
     ],
 )
 def test_connector_config_from_raw(raw, expected):

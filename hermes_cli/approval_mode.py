@@ -8,6 +8,7 @@ prefix.
 
 from __future__ import annotations
 
+import json
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from io import StringIO
@@ -64,3 +65,23 @@ def run_approval_mode_command(requested_mode: Optional[str]) -> ApprovalModeResu
     return ApprovalModeResult(
         True, effective, effective != current, f"Approval mode: {effective} (persistent profile setting).",
     )
+
+
+def session_approval_command(session_id: str, args: str) -> str:
+    """The controlling local CLI can inspect or reduce its own temporary permissions."""
+    from approval.gate import restrict_session_grant, session_grants
+
+    words = args.split(None, 2)
+    if words == ["grants"]:
+        return json.dumps(session_grants(session_id), ensure_ascii=True, sort_keys=True)
+    if words and words[0] == "revoke" and len(words) >= 2:
+        changed = restrict_session_grant(session_id, args.split(None, 1)[1])
+    elif len(words) == 3 and words[0] == "expire" and words[1].isascii() and words[1].isdigit():
+        try:
+            changed = restrict_session_grant(session_id, words[2], int(words[1]))
+        except ValueError:
+            return "Use a lifetime between 1 and 86400 seconds."
+    else:
+        return "Use /approvals grants, /approvals revoke PATTERN or /approvals expire SECONDS PATTERN."
+    return ("Session grant updated. Persistent approvals are unchanged." if changed
+            else "No matching temporary grant for this session.")

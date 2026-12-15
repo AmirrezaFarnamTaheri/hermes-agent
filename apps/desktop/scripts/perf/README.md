@@ -125,3 +125,24 @@ on a clean production build. Use the same build stage on both sides. The default
 manifest's static import graph, including referenced CSS and assets once.
 It excludes dynamic imports and public assets absent from the graph. Measure
 runtime loading separately with the cold-start scenario.
+
+## Bundle, installation and idle measurements
+
+Run from `apps/desktop` after `pnpm run build`. The default reads only the build output.
+
+```sh
+node scripts/desktop-resources.mjs
+node scripts/desktop-resources.mjs --install "/path/to/unpacked/Hermes" --spawn
+```
+
+Supply a dedicated unpacked installation root, including the launcher and resources.
+The install count sums regular file lengths, skips symbolic links and counts hard-linked
+names separately. It excludes per-user data outside the root. For macOS use the .app directory.
+
+The optional spawn needs the Electron runtime, an available display and a free debug port
+9222. It uses the isolated production renderer without copying profile settings. Leave
+the renderer untouched during the ten-second sample. Task percentage measures renderer
+task time divided by elapsed time. Heap values are the renderer JavaScript heap at each
+endpoint. Neither metric represents whole-app CPU or resident memory. Compare like builds,
+platforms and hardware across several runs. The last stdout line contains JSON. Omitted
+measurements are unavailable. Requested measurements that fail also set a nonzero exit code.

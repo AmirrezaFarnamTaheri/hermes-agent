@@ -72,3 +72,20 @@ def test_ttl_grants_are_isolated_per_profile_and_cleaned_on_clear(tmp_path, monk
 def test_invalid_ttl_raises(bad_ttl):
     with pytest.raises(ValueError, match="ttl_seconds"):
         approval.approve_session("ttl-sess", "git status", ttl_seconds=bad_ttl)
+
+
+def test_inspection_and_revocation_only_reduce_session_authority(monkeypatch):
+    from hermes_cli.approval_mode import session_approval_command
+
+    monkeypatch.setattr(approval.time, "monotonic", lambda: 100.0)
+    approval.approve_session("ttl-sess", "deploy project", ttl_seconds=15)
+    assert session_approval_command("other", "grants") == "{}"
+    session_approval_command("ttl-sess", "expire 60 deploy project")
+    assert approval.session_grants("ttl-sess") == {"deploy project": 15}
+    session_approval_command("ttl-sess", "expire 3 deploy project")
+    assert approval.session_grants("ttl-sess") == {"deploy project": 3}
+    session_approval_command("other", "revoke deploy project")
+    assert approval.is_approved("ttl-sess", "deploy project")
+    session_approval_command("ttl-sess", "revoke deploy project")
+    assert not approval.is_approved("ttl-sess", "deploy project")
+    assert not approval.restrict_session_grant("ttl-sess", "deploy project", 5)

@@ -1414,3 +1414,22 @@ Granting `mcp_allowlist` gives the plugin the same access to that MCP server as 
 :::
 
 See the **[full guide](../../developer-guide/plugins/index.md)** for handler contracts, schema format, hook behavior, error handling, and common mistakes.
+
+## Move settings after a plugin update
+
+For an installed native user plugin, preview the migration from the legacy
+`plugins.entries.demo.config` section to `plugins.entries.demo.settings`.
+Optionally rename top-level keys. An existing settings section can also be
+updated using explicit renames.
+
+```sh
+python -m hermes_cli.plugin_settings.migration demo --rename url=endpoint
+python -m hermes_cli.plugin_settings.migration demo --rename url=endpoint --apply
+```
+
+The command checks the installed version requirement and declared settings schema
+without importing the plugin. It refuses collisions and ambiguous entries. Review
+key names before applying. The write uses a fresh profile config backup and stops
+if the file changed during review within that invocation. The command prints the
+backup path. To revert, stop writers and restore the affected entry from that
+backup, preserving unrelated edits. Restart the plugin host to load the settings.

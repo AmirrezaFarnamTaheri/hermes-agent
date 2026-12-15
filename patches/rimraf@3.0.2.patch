@@ -1,0 +1,8 @@
+diff --git a/rimraf.js b/rimraf.js
+--- a/rimraf.js
++++ b/rimraf.js
+@@ -112,3 +112,3 @@
+ 
+-    glob(p, options.glob, afterGlob)
++    glob.glob(p, options.glob).then(matches => afterGlob(null, matches), afterGlob)
+   })

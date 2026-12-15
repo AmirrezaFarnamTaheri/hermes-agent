@@ -44,7 +44,7 @@ An example oracle row and the corresponding run row follow.
 
 Exit 2 indicates invalid input. Exit 1 flags regressions, mismatched effects,
 false completion or zero verified cases. Exit 0 still requires review of remaining
-failures, cost and latency before promotion. The command never changes active skills.
+failures, cost and latency before promotion. By default the command leaves active skills unchanged.
 
 ### Review a staged skill
 
@@ -63,6 +63,31 @@ and bulk approval refuse partial results or a changed proposal. Rerun the evalua
 after a correction. Passing still requires human approval and the usual skill checks.
 The digest binds the proposed operation, not the underlying workspace. The operator
 is responsible for independent fixtures and trustworthy recorded results.
+
+### Approve a conditional creation
+
+Inspect the staged content and both recordings yourself. For a new single skill,
+the report includes `approval_sha256` only when at least two distinct fixtures
+pass, a baseline failure improves, all cases are effect-free, and total spend,
+p95 latency and interventions do not increase. Each candidate must claim
+completion and recover from any attempted recovery. To authorize publication
+on a repeat run, add `--approve-evidence SHA256` to the same pending command.
+The digest covers the oracle and both recordings, including the proposal digest.
+This is an explicit approval, valid only for that pending operation. A digest
+cannot prove that recordings are genuine. Never pipe unreviewed output into
+this option. Edits and batches still use the normal approval workflow.
+
+### Recover a regressed local skill
+
+Record the `sha256` from `approval.skill_versions.snapshot_skill` as
+`skill_sha256` in each arm's rows when capturing that version. Review the
+recordings, then run the comparison with `--rollback-skill NAME` instead of
+`--pending-skill`. This authorizes recovery of a top-level local skill on
+regression or unsafe effects. The entire baseline must pass, its snapshot
+must still be eligible and the active tree must still match the candidate.
+The rejected tree is saved for manual inspection. Matching copies are excluded
+from automatic selection while the safety snapshot is retained. A regression
+still produces a nonzero exit even if the report confirms recovery.
 
 For an offline routing experiment, replace the pending skill option with
 `--escalation-budget-micros 10000`. Set `escalation_allowed: true` only for

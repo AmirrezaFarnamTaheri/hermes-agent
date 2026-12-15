@@ -1694,8 +1694,11 @@ class CLICommandsMixin(CLICommandsSessionToolsMixin, CLIHandoffMixin):
     # ---- persisted display toggles: /approvals, /footer, /timestamps ----------------------
     def _handle_approvals_command(self, cmd_original: str) -> None:
         """Show or persist the profile-wide dangerous-command approval mode."""
-        from hermes_cli.approval_mode import run_approval_mode_command
+        from hermes_cli.approval_mode import run_approval_mode_command, session_approval_command
         parts = (cmd_original or "").strip().split(None, 1)
+        if len(parts) > 1 and parts[1].split()[0] in {"grants", "revoke", "expire"}:
+            _cp(session_approval_command(self.session_id or "default", parts[1]))
+            return
         result = run_approval_mode_command(parts[1] if len(parts) > 1 else None)
         _cp(f"  {result.message}")
 
