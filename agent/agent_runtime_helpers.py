@@ -1957,6 +1957,12 @@ def switch_model(
     # short-circuiting the freshly selected healthy provider.
     from agent.chat_completion_helpers import _reset_stale_streak
     _reset_stale_streak(agent)
+    # The old primary snapshot is still installed. A deliberate switch must not carry
+    # either its deadline or its exponential backoff onto a different model/endpoint.
+    from agent.fallback_cooldown import _on_primary_route
+    if not _on_primary_route(agent):
+        agent._rate_limited_until = 0
+        agent._rate_limit_backoff_count = 0
     agent._primary_runtime = _build_primary_runtime_snapshot(agent, api_mode)
     _finish_switch(agent, new_provider, old_norm, new_norm)
     agent._reconcile_credits_after_switch()  # Nous credits lines leave with the Nous route

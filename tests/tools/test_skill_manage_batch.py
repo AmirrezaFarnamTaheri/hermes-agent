@@ -74,9 +74,25 @@ class TestSkillManageBatch(unittest.TestCase):
         ])
         self.assertFalse(r["success"])
         self.assertEqual(r["failed_index"], 1)
+        self.assertIs(r["rollback_completed"], True)
         content = open(os.path.join(self.home, "skills", "probe", "SKILL.md")).read()
         self.assertIn("Step 1.", content)       # patch undone
         self.assertNotIn("Step ONE.", content)
+
+    def test_failed_rollback_reports_uncertain_effect(self):
+        from tools import skill_manager_batch
+
+        self._call("probe", [{"action": "create", "content": SK.format(n="probe")}])
+        with patch.object(skill_manager_batch, "_restore_snapshot", side_effect=OSError("disk full")):
+            r = self._call("probe", [
+                {"action": "patch", "old_string": "Step 1.", "new_string": "Step ONE."},
+                {"action": "write_file", "file_path": "bad/nope.md", "file_content": "x"},
+            ])
+        self.assertFalse(r["success"])
+        self.assertIs(r["rollback_completed"], False)
+        self.assertIn("ROLLBACK FAILED", r["error"])
+        content = open(os.path.join(self.home, "skills", "probe", "SKILL.md")).read()
+        self.assertIn("Step ONE.", content)
 
     def test_failed_create_batch_removes_partial_skill(self):
         r = self._call("fresh", [

@@ -153,9 +153,16 @@ def _apply_reviewed(subsystem, rec, memory_store):
         ok, msg, result = _apply_one(subsystem, rec, memory_store)
         if ok:
             wa.discard_pending(subsystem, rec["id"])
-        elif result:
-            # Only a structured refusal is safe to put back. Exceptions may follow a write.
-            wa.atomic_json_write(path, current)
+        elif result and (
+            subsystem != wa.SKILLS
+            or result.get("no_effect") is True
+            or result.get("rollback_completed") is True
+            or (current.get("payload", {}).get("operations") is None
+                and result.get("rollback_completed") is not False)
+        ):
+            # A batch must explicitly establish no effect or successful rollback.
+            # An exception or failed rollback stays fenced.
+            wa.atomic_json_write(path, current, mode=0o600, fsync_dir=True)
         return ok, msg, result
 
 

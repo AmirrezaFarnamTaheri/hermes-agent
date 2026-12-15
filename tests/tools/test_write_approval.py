@@ -462,3 +462,44 @@ def test_unavailable_store_does_not_claim_unattempted_write(hermes_home):
     out = handle_pending_subcommand("memory", ["approve", rec["id"]])
     assert out and "store unavailable" in out
     assert wa.get_pending("memory", rec["id"]) == rec
+
+
+@pytest.mark.parametrize(("rollback_completed", "expected_applying"), [(False, True), (True, False)])
+def test_skill_batch_approval_retains_fence_only_for_failed_rollback(
+        hermes_home, monkeypatch, rollback_completed, expected_applying):
+    from approval import write_approval as wa
+    from hermes_cli import write_approval_commands as cmd
+    from tools import skill_manager_tool
+
+    rec = wa.stage_write(
+        "skills", {"action": "batch", "operations": [{"action": "patch", "name": "sample"}]},
+        summary="sample", origin="foreground",
+    )
+    calls = []
+
+    def apply(*args, **kwargs):
+        calls.append(args)
+        return json.dumps({"success": False, "error": "batch failed", "failed_index": 1,
+                           "rollback_completed": rollback_completed})
+
+    monkeypatch.setattr(skill_manager_tool, "apply_skill_pending", apply)
+    assert "Approved 0" in cmd.handle_pending_subcommand("skills", ["approve", rec["id"]])
+    assert bool(wa.get_pending("skills", rec["id"]).get("applying")) is expected_applying
+    if expected_applying:
+        assert "unknown" in cmd.handle_pending_subcommand("skills", ["pending"])
+        assert "Approved 0" in cmd.handle_pending_subcommand("skills", ["approve", "all"])
+        assert len(calls) == 1
+        assert "Rejected 0" in cmd.handle_pending_subcommand("skills", ["reject", "all"])
+        assert wa.get_pending("skills", rec["id"])["applying"]
+    else:
+        assert wa.get_pending("skills", rec["id"]) == rec
+
+
+def test_skill_batch_validation_refusal_remains_reviewable(hermes_home):
+    from approval import write_approval as wa
+    from hermes_cli import write_approval_commands as cmd
+
+    rec = wa.stage_write("skills", {"action": "batch", "operations": []},
+                         summary="invalid batch", origin="foreground")
+    assert "Approved 0" in cmd.handle_pending_subcommand("skills", ["approve", rec["id"]])
+    assert wa.get_pending("skills", rec["id"]) == rec
