@@ -11,6 +11,7 @@ import re
 from typing import Callable
 
 from hermes_cli import goals
+from hermes_cli.goals.accounting import budget_summary, parse_limits
 
 logger = logging.getLogger(__name__)
 
@@ -198,7 +199,7 @@ def _gate(mgr, arg, authorize_gate):
         return GoalCommandResult(f"/goal gate {operation}: {exc}", error=True)
 
 
-def _set(mgr, arg, *, drafting, last_user_message, render, progress):
+def _set(mgr, arg, *, drafting, last_user_message, render, progress, limits=None):
     if drafting:
         if not arg:
             return GoalCommandResult("Usage: /goal draft <objective in plain language>", error=True)
@@ -214,9 +215,11 @@ def _set(mgr, arg, *, drafting, last_user_message, render, progress):
         headline, contract = goals.parse_contract(arg)
         contract = contract if not contract.is_empty() else None
     previous = mgr.state.goal if mgr.has_goal() else ""
-    state = mgr.set(headline or arg, contract=contract)
+    state = mgr.set(headline or arg, contract=contract, **(limits or {}))
     output = render("gateway.goal.set", "⊙ Goal set ({budget}-turn budget): {goal}",
                     budget=state.max_turns, goal=state.goal)
+    if limits:
+        output += "\nLimits and usage" + budget_summary(state)
     if previous and previous != state.goal:
         output += f"\n(replaced the previous goal)\n  was: {previous}"
     if state.has_contract():
@@ -266,6 +269,10 @@ def dispatch_goal_command(
     rest = tokens[1].strip() if len(tokens) > 1 else ""
     prefix = "Invalid goal"
     try:
+        if verb.startswith("--max-") or verb == "--reserve-cost":
+            objective, limits = parse_limits(arg)
+            return _set(mgr, objective, drafting=False, last_user_message=last_user_message,
+                        render=render, progress=progress, limits=limits)
         if verb == "--":
             # Verbatim goal text for goals that start with a control word (`/goal -- pause the cron`).
             return _set(mgr, rest, drafting=False, last_user_message=last_user_message,

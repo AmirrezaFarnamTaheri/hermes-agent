@@ -124,6 +124,16 @@ class GoalState:
     contract: GoalContract = field(default_factory=GoalContract)
     # /goal gate add <cmd>: ALL must pass before the judge may declare done.
     gates: list[GoalGate] = field(default_factory=list)
+    max_cost_usd: Optional[float] = None
+    spent_cost_usd: float = 0.0
+    max_delegate_cost_usd: float = 0.0
+    delegate_cost_usd: float = 0.0
+    reserve_cost_usd: float = 0.0
+    forecast_cost_usd: float = 0.0
+    max_elapsed_seconds: Optional[int] = None
+    max_repeated_failures: Optional[int] = None
+    repeated_failure_count: int = 0
+    last_failure_fingerprint: Optional[str] = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -150,6 +160,16 @@ class GoalState:
                 GoalGate.from_dict(g) for g in (data.get("gates") or [])
                 if isinstance(g, dict) and str(g.get("command") or "").strip()
             ],
+            max_delegate_cost_usd=float(data.get("max_delegate_cost_usd") or 0.0),
+            delegate_cost_usd=float(data.get("delegate_cost_usd") or 0.0),
+            reserve_cost_usd=float(data.get("reserve_cost_usd") or 0.0),
+            forecast_cost_usd=float(data.get("forecast_cost_usd") or 0.0),
+            max_cost_usd=float(data["max_cost_usd"]) if data.get("max_cost_usd") is not None else None,
+            spent_cost_usd=float(data.get("spent_cost_usd") or 0.0),
+            max_elapsed_seconds=int(data["max_elapsed_seconds"]) if data.get("max_elapsed_seconds") is not None else None,
+            max_repeated_failures=int(data["max_repeated_failures"]) if data.get("max_repeated_failures") is not None else None,
+            repeated_failure_count=int(data.get("repeated_failure_count") or 0),
+            last_failure_fingerprint=data.get("last_failure_fingerprint"),
             **ints, **floats,
         )
 

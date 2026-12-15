@@ -711,6 +711,11 @@ all refuse to change it, in every kind of session; your own edits still work. Se
 > (dangerous-pattern heuristics), not an approval gate — the two are
 > independent. See [Guard on agent-created skill writes](../configuration.mdx#guard-on-agent-created-skill-writes).
 
+Before applying an approved change to an existing package, Hermes saves a snapshot under
+the active profile's `skills-history` directory. History keeps ten versions by default.
+Packages with links or more than 2 MiB of content cannot be snapshotted.
+Snapshots preserve binary assets, paths and executable bits on supported filesystems. They omit empty directories.
+
 ## Skills Hub
 
 Browse, search, install, and manage skills from online registries, `skills.sh`, direct well-known skill endpoints, and official optional skills.

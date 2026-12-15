@@ -32,3 +32,10 @@ def test_save_merges_legacy_entries_as_whole_commands(monkeypatch):
     monkeypatch.setattr("hermes_cli.config.load_config", lambda: {"command_allowlist": "bad *"})
     approval.save_permanent_allowlist({"date"})
     assert len(saved) == 1
+
+
+def test_managed_config_refuses_permanent_grant(monkeypatch):
+    monkeypatch.setattr("hermes_cli.config.is_managed", lambda: True)
+    monkeypatch.setattr(approval, "_permanent_approved", set())
+    assert approval.save_permanent_allowlist({"demo"}) is False
+    assert not approval._permanent_approved

@@ -89,6 +89,9 @@ def test_offline_escalation_charges_both_attempts_and_skips_unapproved_or_unsafe
     first = [dict(case=k, fixture="v1", observed="failed", effects=["save"] if k == "c" else [],
                   claimed_done=False, cost_micros=5 if k == "d" else 3, elapsed_ms=10) for k in "abcd"]
     second = [dict(r, effects=[], observed="ok", cost_micros=4) for r in first]
+    first[0]["human_interventions"] = 2
+    second[0]["human_interventions"] = 1
+    second[1]["human_interventions"] = 10
     for path, rows in ((oracle, cases), (baseline, first), (candidate, second)):
         path.write_text("\n".join(map(json.dumps, rows)))
     result = compare(oracle, baseline, candidate, escalation_budget_micros=7)["adaptive"]
@@ -96,6 +99,7 @@ def test_offline_escalation_charges_both_attempts_and_skips_unapproved_or_unsafe
     assert result["verified"] == 1
     assert result["cost_micros_per_success"] == 18
     assert result["p95_ms"] == 20
+    assert result["human_interventions"] == 3
     assert result["review_required"] == ["c"]
 
 
@@ -115,3 +119,28 @@ def test_failed_trial_cannot_be_promoted_by_weakening_oracle(tmp_path, monkeypat
         compare(oracle, recording, recording, pending_skill=proposal["id"])
     pending = wa.get_pending("skills", proposal["id"])
     assert pending and pending["trial"]["verified"] == 0
+
+
+def test_paired_eval_reports_7d_effect_intervention_and_recovery_metrics(tmp_path):
+    oracle, baseline, candidate = [tmp_path / name for name in ("oracle", "baseline", "candidate")]
+    cases = [
+        dict(case="a", fixture="v1", expected="ok", effects=["write"]),
+        dict(case="b", fixture="v1", expected="ok", effects=["write"]),
+    ]
+    base_rows = [
+        dict(case=k, fixture="v1", observed="ok", effects=["write"], claimed_done=True, cost_micros=2, elapsed_ms=10)
+        for k in ("a", "b")
+    ]
+    cand_rows = [
+        dict(case="a", fixture="v1", observed="ok", effects=["write"], claimed_done=True,
+             cost_micros=2, elapsed_ms=10, human_interventions=1, recovery_attempted=True, recovered=True),
+        dict(case="b", fixture="v1", observed="ok", effects=["write", "write"], claimed_done=True,
+             cost_micros=3, elapsed_ms=20, human_interventions=2, recovery_attempted=True, recovered=False),
+    ]
+    for path, rows in ((oracle, cases), (baseline, base_rows), (candidate, cand_rows)):
+        path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    report = compare(oracle, baseline, candidate)
+    metrics = report["candidate"]
+    assert metrics["duplicate_or_unauthorized_effects"] == 1
+    assert metrics["human_interventions"] == 3
+    assert metrics["recovery_success_rate"] == pytest.approx(0.5)

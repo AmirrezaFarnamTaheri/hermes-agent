@@ -26,6 +26,8 @@ def _fmt_pending_list(subsystem: str) -> str:
             trial = r["trial"]
             if isinstance(trial, dict) and wa.valid_trial_counts(trial.get("verified"), trial.get("cases")):
                 tag += f" [offline trial {trial['verified']}/{trial['cases']}]"
+                if not wa.trial_passed(r):
+                    tag += " [quarantined]"
             else:
                 tag += " [invalid trial — re-evaluate]"
         if r.get("applying"):
@@ -142,12 +144,8 @@ def _apply_reviewed(subsystem, rec, memory_store):
             return False, "memory store unavailable", {}
         if current.get("applying"):
             return False, "Outcome unknown. Check the target before rejecting and recreating.", {}
-        if subsystem == wa.SKILLS and "trial" in current:
-            trial = current["trial"]
-            if (not isinstance(trial, dict) or not wa.valid_trial_counts(trial.get("verified"), trial.get("cases"))
-                    or trial.get("digest") != wa.skill_candidate_digest(current)
-                    or not trial.get("cases") or trial.get("verified") != trial["cases"]):
-                return False, "Re-evaluate the exact skill proposal. All recorded cases must pass.", {}
+        if subsystem == wa.SKILLS and "trial" in current and not wa.trial_passed(current):
+            return False, "Re-evaluate the exact skill proposal. All recorded cases must pass.", {}
         path = wa._pending_path(subsystem, rec["id"])
         wa.atomic_json_write(path, {**rec, "applying": True}, mode=0o600, fsync_dir=True)
         ok, msg, result = _apply_one(subsystem, rec, memory_store)

@@ -24,6 +24,8 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from hermes_cli.goals import accounting
+
 from hermes_cli.goals.gate_runner import capture_gate
 from hermes_cli._subprocess_compat import noninteractive_git_env
 from hermes_time import safe_strftime
@@ -568,6 +570,17 @@ class GoalState:
     # Bumped by each fresh round (/goal resume|continue): a judge that read the previous round must not
     # save over it (``GoalManager._save``'s compare-and-set keys on it with created_at + goal).
     round: int = 0
+    # Optional autonomous execution / recovery budget limits (§7B). Zero/None disables a dimension.
+    max_cost_usd: Optional[float] = None
+    spent_cost_usd: float = 0.0
+    max_delegate_cost_usd: float = 0.0
+    delegate_cost_usd: float = 0.0
+    reserve_cost_usd: float = 0.0
+    forecast_cost_usd: float = 0.0
+    max_elapsed_seconds: Optional[int] = None
+    max_repeated_failures: Optional[int] = None
+    repeated_failure_count: int = 0
+    last_failure_fingerprint: Optional[str] = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -576,8 +589,16 @@ class GoalState:
     def from_json(cls, raw: str) -> GoalState:
         data = json.loads(raw)
         raw_subgoals = data.get("subgoals") or []
-        ints = {k: int(data.get(k) or 0) for k in ("turns_used", "consecutive_parse_failures", "consecutive_transport_failures", "waiting_on_delegations", "blocker_checks", "round")}
-        floats = {k: float(data.get(k) or 0.0) for k in ("created_at", "last_turn_at", "waiting_until", "waiting_since", "next_blocker_check_at")}
+        ints = {
+            k: int(data.get(k) or 0)
+            for k in ("turns_used", "consecutive_parse_failures", "consecutive_transport_failures",
+                      "waiting_on_delegations", "blocker_checks", "round", "repeated_failure_count")
+        }
+        floats = {
+            k: float(data.get(k) or 0.0)
+            for k in ("created_at", "last_turn_at", "waiting_until", "waiting_since",
+                      "next_blocker_check_at", "spent_cost_usd")
+        }
         return cls(
             goal=data.get("goal", ""),
             status=data.get("status", "active"),
@@ -595,8 +616,15 @@ class GoalState:
                 GoalGate.from_dict(g) for g in (data.get("gates") or [])
                 if isinstance(g, dict) and str(g.get("command") or "").strip()
             ],
+            **accounting.restore_limits(data),
             **ints, **floats,
         )
+
+    def record_turn_outcome(self, *, cost_usd: float = 0.0, failure_signature: Optional[str] = None) -> None:
+        accounting.record_turn_outcome(self, cost_usd=cost_usd, failure_signature=failure_signature)
+
+    def autonomous_budget_exceeded(self, *, now: Optional[float] = None) -> Optional[str]:
+        return accounting.autonomous_budget_exceeded(self, now=now)
 
     def has_contract(self) -> bool:
         return self.contract is not None and not self.contract.is_empty()
@@ -1275,7 +1303,7 @@ class GoalManager:
         sub = f", {len(s.subgoals)} subgoal{'s' if len(s.subgoals) != 1 else ''}" if s.subgoals else ""
         con = ", contract" if self.has_contract() else ""
         gat = f", {len(s.gates)} gate{'s' if len(s.gates) != 1 else ''}" if s.gates else ""
-        meta = f"{turns}{sub}{con}{gat}"
+        meta = f"{turns}{sub}{con}{gat}{accounting.budget_summary(s)}"
         if s.status == "active":
             if s.waiting_on_session and _session_waiting(s.waiting_on_session):
                 return f"⏳ Goal (parked on {s.waiting_reason or f'session {s.waiting_on_session}'}, {meta}): {s.goal}"
@@ -1338,7 +1366,15 @@ class GoalManager:
         self._pause_state(paused_reason)
         return _decision("paused", False, None, verdict, reason, message)
 
-    def set(self, goal: str, *, max_turns: Optional[int] = None, contract: Optional[GoalContract] = None) -> GoalState:
+    def set(
+        self, goal: str, *, max_turns: Optional[int] = None, contract: Optional[GoalContract] = None,
+        max_cost_usd: Optional[float] = None, max_elapsed_seconds: Optional[int] = None,
+        max_repeated_failures: Optional[int] = None,
+        max_delegate_cost_usd: float = 0.0, reserve_cost_usd: float = 0.0,
+    ) -> GoalState:
+        """Cumulative limits are opt-in and span continuation rounds of this objective."""
+        accounting.validate_limits(max_cost_usd, max_delegate_cost_usd, reserve_cost_usd,
+                                   max_elapsed_seconds, max_repeated_failures)
         goal = (goal or "").strip()
         if not goal:
             raise ValueError("goal text is empty")
@@ -1346,6 +1382,9 @@ class GoalManager:
             goal=goal, status="active", turns_used=0, created_at=time.time(), last_turn_at=0.0,
             max_turns=int(max_turns) if max_turns else self.default_max_turns,
             contract=contract if contract is not None else GoalContract(),
+            max_cost_usd=max_cost_usd, max_elapsed_seconds=max_elapsed_seconds,
+            max_repeated_failures=max_repeated_failures,
+            max_delegate_cost_usd=max_delegate_cost_usd, reserve_cost_usd=reserve_cost_usd,
         )
         return self._save()
 
@@ -1792,6 +1831,7 @@ class GoalManager:
         self, last_response: str, *, user_initiated: bool = True,
         background_processes: Optional[list[dict[str, Any]]] = None,
         active_delegations: int = 0, count_reply_misses: bool = True,
+        turn_cost_usd: Optional[float] = None, failure_signature: Optional[str] = None,
     ) -> dict[str, Any]:
         """Run gates + judge and update state. Return a decision dict (``status``, ``should_continue``,
         ``continuation_prompt``, ``verdict``, ``reason``, ``message``). Both real user prompts and our
@@ -1810,6 +1850,11 @@ class GoalManager:
 
         state.turns_used += 1
         state.last_turn_at = time.time()
+
+        if turn_cost_usd is not None or failure_signature:
+            state.record_turn_outcome(cost_usd=turn_cost_usd or 0.0, failure_signature=failure_signature)
+        if limit := state.autonomous_budget_exceeded(now=state.last_turn_at):
+            return self._pause_decision(limit, "budget_exhausted", limit, f"Goal paused because {limit}.")
 
         # Gates run BEFORE the judge: a failing gate is deterministic evidence the goal is not done,
         # so the judge is skipped and the gate's output drives the next turn (same turn budget).
@@ -1901,15 +1946,16 @@ class GoalManager:
         s = self._state
         if not s or s.status != "active":
             return None
+        goal = s.goal + accounting.planning_hint(s)
         # Contract first (it carries the verification surface); subgoals fold in as extra criteria.
         if s.has_contract():
             contract_block = s.contract.render_block()
             if s.subgoals:
                 contract_block = f"{contract_block}\n{_render_extra_criteria(s.subgoals)}"
-            return CONTINUATION_PROMPT_WITH_CONTRACT_TEMPLATE.format(goal=s.goal, contract_block=contract_block)
+            return CONTINUATION_PROMPT_WITH_CONTRACT_TEMPLATE.format(goal=goal, contract_block=contract_block)
         if s.subgoals:
-            return CONTINUATION_PROMPT_WITH_SUBGOALS_TEMPLATE.format(goal=s.goal, subgoals_block=s.render_subgoals_block())
-        return CONTINUATION_PROMPT_TEMPLATE.format(goal=s.goal)
+            return CONTINUATION_PROMPT_WITH_SUBGOALS_TEMPLATE.format(goal=goal, subgoals_block=s.render_subgoals_block())
+        return CONTINUATION_PROMPT_TEMPLATE.format(goal=goal)
 
     def render_contract(self) -> str:
         """Public helper for the /goal show + /goal draft slash commands."""

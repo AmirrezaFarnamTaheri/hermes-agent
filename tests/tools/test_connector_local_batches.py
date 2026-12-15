@@ -115,3 +115,24 @@ def test_dispatch_connector_batch_guard_echoes_first_entry(monkeypatch):
         middleware_trace=[], enabled_toolsets=None, disabled_toolsets=None))
     assert 'Retry with only: {"calls":[{"name":"session_search","arguments":{"query":"alpha"}}]}' in result["error"]
     assert invoked == []
+
+
+def test_registered_dispatch_retains_receipt_warning_for_each_result(monkeypatch):
+    from tools.calls import handle_function_call
+    from tools.connectors.gateway import bridge, config
+
+    monkeypatch.setattr(config, "connectors_available", lambda: True)
+    monkeypatch.setattr(bridge, "connectors_available", lambda: True)
+    calls = [{"name": "connectors__gmail__SEND_EMAIL", "arguments": {"n": i}} for i in range(2)]
+
+    def remote(planned, *args, **kwargs):
+        n = planned[0].arguments["n"]
+        result = {"response": {"id": "m"}} if n == 0 else {"error": {"code": "OUTCOME_UNKNOWN"}}
+        return [{**result, "receipt_warning": f"verify {n}"}]
+
+    monkeypatch.setattr(bridge, "run_remote", remote)
+    result = json.loads(handle_function_call("tool_call", {"calls": calls}, enabled_toolsets=["connections"]))
+    first, second = result["results"]
+    assert first["response"] == {"id": "m"}
+    assert second["error"]["code"] == "OUTCOME_UNKNOWN"
+    assert [first["receipt_warning"], second["receipt_warning"]] == ["verify 0", "verify 1"]

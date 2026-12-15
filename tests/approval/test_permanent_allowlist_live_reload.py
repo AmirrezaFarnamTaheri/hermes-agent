@@ -114,3 +114,29 @@ def test_disk_grants_are_suspended_during_failed_reload(allowlist_file, monkeypa
         patch.setattr(approval, "_read_permanent_allowlist", unreadable)
         assert not approval.is_approved("s1", "git status")
     assert approval.is_approved("s1", "git status")
+
+
+def test_real_invalid_yaml_config_suspends_disk_grants_until_repaired(allowlist_file):
+    allowlist_file(["git status"])
+    approval.load_permanent_allowlist()
+    assert approval.is_approved("s1", "git status")
+
+    path = get_config_path()
+    path.write_text("command_allowlist: [unterminated\n", encoding="utf-8")
+    assert not approval.is_approved("s1", "git status")
+
+    allowlist_file(["git status"])
+    assert approval.is_approved("s1", "git status")
+
+
+def test_suggest_apply_rejects_malformed_allowlist_without_reporting_success(tmp_path):
+    from types import SimpleNamespace
+    from hermes_cli import approvals_suggest as suggest
+
+    path = get_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('command_allowlist: "bad *"\n', encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="persist command_allowlist"):
+        suggest.apply_proposals([SimpleNamespace(pattern="git status")], [0])
+    assert path.read_text(encoding="utf-8") == before

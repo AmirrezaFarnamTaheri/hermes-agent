@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import json
 import threading
 from typing import Any, Dict, List, Optional
@@ -388,8 +389,9 @@ def _fire_subagent_stop_hooks(results, child_by_index, parent_agent) -> float:
         child_role = entry.pop("_child_role", None)
         child_cost = entry.pop("_child_cost_usd", 0.0)
         try:
-            if child_cost:
-                children_cost_total += float(child_cost)
+            amount = float(child_cost)
+            if math.isfinite(amount) and amount > 0:
+                children_cost_total += amount
         except (TypeError, ValueError):
             pass
         if invoke_hook is None:
@@ -429,7 +431,7 @@ def _rollup_children_cost(parent_agent, children_cost_total: float) -> None:
 
 def _finalize_child_results(
     results: list[dict[str, Any]], task_list: list[dict[str, Any]], children: list[tuple[int, dict[str, Any], Any]],
-    parent_agent,
+    parent_agent, *, goal_meter=None,
 ) -> None:
     """Apply host-owned summary, memory, hook, and cost contracts once."""
     with _parent_finalization_lock(parent_agent):
@@ -446,7 +448,21 @@ def _finalize_child_results(
                 entry["summary"] = parent_copy(entry["summary"], forced)
         _apply_summary_budget(results, parent_agent)
         _notify_memory_manager(results, task_list, child_by_index, parent_agent)
-        _rollup_children_cost(parent_agent, _fire_subagent_stop_hooks(results, child_by_index, parent_agent))
+        cost = _fire_subagent_stop_hooks(results, child_by_index, parent_agent)
+        _rollup_children_cost(parent_agent, cost)
+        failures = sorted({entry["status"] for entry in results
+                           if entry.get("status") in ("error", "failed", "timeout")})
+        signature = "delegation:" + ",".join(failures) if failures else None
+        if goal_meter is not None and goal_meter.late_charge(cost, signature):
+            # A later turn may overlap this completion. Exclude the separate charge from its delta.
+            parent_agent._detached_goal_cost = getattr(parent_agent, "_detached_goal_cost", 0.0) + cost
+        elif hasattr(parent_agent, "__dict__"):
+            active_meter = vars(parent_agent).get("_goal_turn_meter")
+            if active_meter is not None:
+                active_meter.delegated += cost
+            if signature:
+                parent_agent._last_delegation_failure = (object(), signature)
+
 
 def _run_child_lifecycle(task_index: int, goal: str, child=None, parent_agent=None) -> dict[str, Any]:
     """Run one child and apply the same host lifecycle used by delegate_task."""
