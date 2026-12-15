@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: fork-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/sync/') }}
 
 jobs:
   rust-native:
@@ -148,6 +148,7 @@ jobs:
             electron/gateway-auth-providers.test.ts \
             src/lib/execution-authority.test.ts \
             scripts/emoji-assets.test.mjs \
+            scripts/native-header-stream.test.mjs \
             scripts/desktop-resources.test.mjs \
             electron/source-migration-guard.test.ts \
             src/app/gateway/hooks/use-gateway-boot-reroute.test.tsx \
