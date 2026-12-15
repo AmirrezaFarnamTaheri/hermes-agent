@@ -350,3 +350,156 @@ def test_reconcile_requires_stale_unknown_and_replay_checks_arguments(tmp_path, 
             receipts.reserve(ref, planned(calls))
         assert error.value.code == "OUTCOME_UNKNOWN"
     assert "arguments" not in path.read_text()
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_no_token_releases_undispatched_reservations(tmp_path, monkeypatch, legacy):
+    from tools.connectors.gateway import receipts
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    if legacy:
+        client_module._LEGACY_EXECUTE_ORIGINS.add("https://tool-gateway.test")
+    success = (envelope({"data": {"id": "m1"}}, {"data": {"id": "m2"}}) if legacy else
+               FakeResponse(200, {"result": {"connector": "gmail", "tool": "SEND_EMAIL",
+                                            "data": {"id": "m1"}}}))
+    transport = FakeTransport(success, success)
+    client = make_client(transport)
+    client._call = CallRef(turn_id="turn", tool_call_id="no-token")
+    client._header_provider = lambda url: {}
+    with pytest.raises(GatewayAuthError) as error:
+        client.execute(planned(CALL * 2))
+    assert error.value.code == "NO_TOKEN"
+    assert transport.requests == []
+    assert receipts._read(receipts._path()) == {}
+    client._header_provider = lambda url: {"Authorization": "Bearer t"}
+    assert all(result["error"] is None for result in client.execute(planned(CALL * 2)))
+
+
+def test_no_origin_releases_undispatched_reservations(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.connectors.gateway.errors import GatewayUnavailable
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    transport = FakeTransport()
+    client = make_client(transport)
+    client._call = CallRef(turn_id="turn", tool_call_id="no-origin")
+    client._endpoint_resolver = lambda: None
+    with pytest.raises(GatewayUnavailable) as error:
+        client.execute(planned(CALL * 2))
+    assert error.value.code == "NO_ORIGIN"
+    assert transport.requests == []
+    assert receipts._read(receipts._path()) == {}
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_lost_token_after_transport_retains_attempted_receipts(tmp_path, monkeypatch, legacy):
+    from tools.connectors.gateway import receipts
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    if legacy:
+        client_module._LEGACY_EXECUTE_ORIGINS.add("https://tool-gateway.test")
+    transport = FakeTransport(ConnectionError("response lost"))
+    client = make_client(transport)
+    client._call = CallRef(turn_id="turn", tool_call_id="lost-token")
+    headers = iter([{"Authorization": "Bearer t"}, {}])
+    client._header_provider = lambda url: next(headers)
+    with pytest.raises(ToolGatewayError) as error:
+        client.execute(planned(CALL * 3))
+    assert error.value.code == "OUTCOME_UNKNOWN"
+    assert len(transport.requests) == 1
+    records = receipts._read(receipts._path())
+    positions = range(3) if legacy else range(1)
+    assert set(records) == {receipts._digest(["turn", "lost-token", p]) for p in positions}
+    assert all(record["state"] == "unknown" for record in records.values())
+
+
+def test_mid_batch_no_token_preserves_success_and_releases_suffix(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    success = FakeResponse(200, {"result": {"connector": "gmail", "tool": "SEND_EMAIL",
+                                         "data": {"id": "m1"}}})
+    transport = FakeTransport(success)
+    client = make_client(transport)
+    client._call = CallRef(turn_id="turn", tool_call_id="partial")
+    headers = iter([{"Authorization": "Bearer t"}, {}])
+    client._header_provider = lambda url: next(headers)
+    results = client.execute(planned(CALL * 3))
+    assert results[0]["data"] == {"id": "m1"}
+    assert [r["error"]["code"] for r in results[1:]] == ["NOT_DISPATCHED", "NOT_DISPATCHED"]
+    assert len(transport.requests) == 1
+    records = receipts._read(receipts._path())
+    assert list(records) == [receipts._digest(["turn", "partial", 0])]
+    assert next(iter(records.values()))["state"] == "confirmed"
+
+
+def test_legacy_rejection_then_no_token_releases_reservations(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    transport = FakeTransport(OLD_GATEWAY_400)
+    client = make_client(transport)
+    client._call = CallRef(turn_id="turn", tool_call_id="legacy-token")
+    headers = iter([{"Authorization": "Bearer t"}, {}])
+    client._header_provider = lambda url: next(headers)
+    with pytest.raises(GatewayAuthError) as error:
+        client.execute(planned(CALL * 2))
+    assert error.value.code == "NO_TOKEN"
+    assert len(transport.requests) == 1
+    assert receipts._read(receipts._path()) == {}
+
+
+def test_interrupted_batch_releases_only_undispatched_suffix(tmp_path, monkeypatch):
+    from tools.connectors.gateway import receipts
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    transport = FakeTransport(KeyboardInterrupt())
+    client = make_client(transport)
+    client._call = CallRef(turn_id="turn", tool_call_id="interrupted")
+    with pytest.raises(KeyboardInterrupt):
+        client.execute(planned(CALL * 3))
+    records = receipts._read(receipts._path())
+    assert list(records) == [receipts._digest(["turn", "interrupted", 0])]
+    assert next(iter(records.values()))["state"] == "unknown"
+
+
+def test_receipt_write_failure_retains_result_and_replay_guard(tmp_path, monkeypatch, caplog):
+    from tools.connectors.gateway import receipts
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    success = FakeResponse(200, {"result": {"connector": "gmail", "tool": "SEND_EMAIL",
+                                         "data": {"id": "m1"}}})
+    transport = FakeTransport(success)
+    client = make_client(transport)
+    client._call = CallRef(turn_id="turn", tool_call_id="disk-full")
+    write = receipts.atomic_json_write
+
+    def fail_settlement(path, records, **kwargs):
+        if any(record["state"] == "confirmed" for record in records.values()):
+            raise OSError("disk full")
+        return write(path, records, **kwargs)
+
+    monkeypatch.setattr(receipts, "atomic_json_write", fail_settlement)
+    plans = planned()
+    results = client.execute(plans)
+    assert results[0]["data"] == {"id": "m1"}
+    assert results[0]["error"] is None
+    assert "Verify Gmail Sent" in results[0]["receipt_warning"]
+    entry = splice_remote_results(plans, results)[0]
+    assert entry["response"] == {"id": "m1"}
+    assert "error" not in entry
+    assert entry["receipt_warning"] == results[0]["receipt_warning"]
+    assert "receipt persistence failed" in caplog.text
+    assert next(iter(receipts._read(receipts._path()).values()))["state"] == "unknown"
+    with pytest.raises(ToolGatewayError) as error:
+        client.execute(plans)
+    assert error.value.code == "OUTCOME_UNKNOWN"
+    assert len(transport.requests) == 1

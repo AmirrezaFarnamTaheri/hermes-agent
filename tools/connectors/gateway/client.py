@@ -305,47 +305,84 @@ class ConnectorClient:
         error entry. A gateway that predates the single-call form gets the legacy array once and is
         remembered for the process."""
         reservation = receipts.reserve(self._call, planned)
+        attempted: set[int] = set()
         try:
-            results = self._dispatch(planned, return_to, op)
-        except ToolGatewayError as exc:
-            if reservation and exc.code in {"TRANSPORT_ERROR", "INVALID_RESPONSE"}:
-                raise ToolGatewayError("Verify Gmail Sent before retrying.", code="OUTCOME_UNKNOWN") from exc
+            results = self._dispatch(planned, return_to, op, attempted)
+        except BaseException as exc:
+            if reservation:
+                undispatched = [plan for plan in planned if plan.position not in attempted]
+                if undispatched:
+                    self._settle_receipts(reservation, undispatched, [
+                        {"error": {"code": "NOT_DISPATCHED"}} for _ in undispatched
+                    ])
+                if (isinstance(exc, ToolGatewayError) and attempted.intersection(reservation[1])
+                        and exc.code in {"TRANSPORT_ERROR", "INVALID_RESPONSE", "NO_TOKEN", "NO_ORIGIN"}):
+                    raise ToolGatewayError("Verify Gmail Sent before retrying.", code="OUTCOME_UNKNOWN") from exc
             raise
-        receipts.settle(reservation, planned, results)
+        if not self._settle_receipts(reservation, planned, results) and reservation:
+            for plan, result in zip(planned, results):
+                if plan.position in reservation[1]:
+                    result["receipt_warning"] = (
+                        "Local Gmail receipt could not be updated. Verify Gmail Sent before retrying."
+                    )
         return results
 
-    def _dispatch(self, planned, return_to, op):
+    @staticmethod
+    def _settle_receipts(reservation, planned, results) -> bool:
+        try:
+            receipts.settle(reservation, planned, results)
+        except Exception as exc:
+            # Preserve the remote result. The original reservation remains a replay guard
+            # unless an operator has explicitly reconciled it.
+            logger.warning("Connector receipt persistence failed (%s); verify Gmail Sent before retrying.",
+                           type(exc).__name__)
+            return False
+        return True
+
+    def _dispatch(self, planned, return_to, op, attempted: set[int]):
         origin = self._endpoint_resolver()
         if origin and origin in _LEGACY_EXECUTE_ORIGINS:
-            return self._execute_legacy(planned, return_to=return_to, op=op)
+            return self._execute_legacy(
+                planned, return_to=return_to, op=op,
+                on_dispatch=lambda: attempted.update(p.position for p in planned),
+            )
         results: list[dict[str, Any]] = []
         for index, plan in enumerate(planned):
-            legacy = False
             try:
-                result = self._execute_one(plan, return_to=return_to, op=op)
-                legacy = result is None
+                result = self._execute_one(
+                    plan, return_to=return_to, op=op,
+                    on_dispatch=lambda: attempted.add(plan.position),
+                )
                 if result is None:
                     if origin:
                         _LEGACY_EXECUTE_ORIGINS.add(origin)
                     logger.info("Connector gateway predates single-call execute; using the array form")
-                    return results + self._execute_legacy(planned[index:], return_to=return_to, op=op)
-            except ToolGatewayError as exc:
+                    # A definitive first-attempt schema rejection proves no execution.
+                    attempted.discard(plan.position)
+                    return results + self._execute_legacy(
+                        planned[index:], return_to=return_to, op=op,
+                        on_dispatch=lambda: attempted.update(p.position for p in planned[index:]),
+                    )
+            except Exception as exc:
                 if not results:
                     raise
-                # A later transport error cannot erase a sibling's confirmed write.
-                results.append({"data": None, "error": {"code": "OUTCOME_UNKNOWN",
-                                "message": f"Verify this operation before retrying ({exc.code})."}})
-                if legacy:
-                    results.extend(dict(results[-1]) for _ in planned[index + 1:])
-                    return results
-                results.extend({"data": None, "error": {"code": "NOT_DISPATCHED",
-                                "message": "Stopped after a previous gateway failure."}} for _ in planned[index + 1:])
+                # Preserve earlier responses and classify the suffix by actual transport entry.
+                code = exc.code if isinstance(exc, ToolGatewayError) else type(exc).__name__
+                for pending in planned[index:]:
+                    if pending.position in attempted:
+                        error = {"code": "OUTCOME_UNKNOWN",
+                                 "message": f"Verify this operation before retrying ({code})."}
+                    else:
+                        error = {"code": "NOT_DISPATCHED",
+                                 "message": "Stopped before transport dispatch."}
+                    results.append({"data": None, "error": error})
                 return results
             results.append(result)
         return results
 
     def _execute_one(
         self, plan: PlannedCall, *, return_to: Optional[wire.ConnectorReturnTarget], op: Optional[str],
+        on_dispatch: Optional[Callable[[], None]] = None,
     ) -> Optional[dict[str, Any]]:
         """``None`` when the gateway rejected the single-call form itself (an older gateway)."""
         body = wire.ConnectorExecuteSingleRequest(
@@ -356,7 +393,7 @@ class ConnectorClient:
         idempotency_key = str(uuid.uuid4())
         for attempt in range(1 + _MAX_RETRIES):
             response = self._send("POST", url, body, timeout=EXECUTE_TIMEOUT_SECONDS, idempotency_key=idempotency_key,
-                                  retry_transport=attempt < _MAX_RETRIES)
+                                  retry_transport=attempt < _MAX_RETRIES, on_dispatch=on_dispatch)
             if response is None:
                 continue
             status = int(getattr(response, "status_code", 0))
@@ -393,6 +430,7 @@ class ConnectorClient:
 
     def _execute_legacy(
         self, planned: Sequence[PlannedCall], *, return_to: Optional[wire.ConnectorReturnTarget] = None, op: Optional[str] = None,
+        on_dispatch: Optional[Callable[[], None]] = None,
     ) -> list[dict[str, Any]]:
         """The array form an older gateway accepts: a 200 envelope with per-call errors inside."""
         body = wire.ConnectorExecuteRequest(
@@ -411,6 +449,7 @@ class ConnectorClient:
             body,
             timeout=EXECUTE_TIMEOUT_SECONDS,
             idempotency_key=idempotency_key,
+            on_dispatch=on_dispatch,
         )
         parsed = self._checked(wire.ConnectorExecuteResponse, reply, "connector execute response")
         return [_result_dict(result) for result in parsed.results]
@@ -423,10 +462,11 @@ class ConnectorClient:
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         idempotency_key: Optional[str] = None,
         retries: int = _MAX_RETRIES,
+        on_dispatch: Optional[Callable[[], None]] = None,
     ) -> _Reply:
         return self._request(
             "POST", path, body,
-            timeout=timeout, idempotency_key=idempotency_key, retries=retries,
+            timeout=timeout, idempotency_key=idempotency_key, retries=retries, on_dispatch=on_dispatch,
         )
 
     def _url(self, path: str) -> str:
@@ -440,9 +480,12 @@ class ConnectorClient:
     def _send(
         self, method: str, url: str, body: Optional[dict[str, Any]], *,
         timeout: float, idempotency_key: Optional[str], retry_transport: bool,
+        on_dispatch: Optional[Callable[[], None]] = None,
     ) -> Any:
         """One HTTP attempt. A transport failure returns ``None`` when the caller may retry, else raises."""
         headers = self._attempt_headers(url, idempotency_key)
+        if on_dispatch is not None:
+            on_dispatch()
         try:
             return self._transport.request(method, url, headers=headers, json=body, timeout=timeout)
         except Exception as exc:
@@ -462,6 +505,7 @@ class ConnectorClient:
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         idempotency_key: Optional[str] = None,
         retries: int = _MAX_RETRIES,
+        on_dispatch: Optional[Callable[[], None]] = None,
     ) -> _Reply:
         """The 2xx reply, unchecked; the caller logs its outcome once the body is read. A failed
         status is logged and raised here."""
@@ -469,7 +513,7 @@ class ConnectorClient:
         route = _route_key(path)
         for attempt in range(1 + retries):
             response = self._send(method, url, body, timeout=timeout, idempotency_key=idempotency_key,
-                                  retry_transport=attempt < retries)
+                                  retry_transport=attempt < retries, on_dispatch=on_dispatch)
             if response is None:
                 continue
             status = int(getattr(response, "status_code", 0))
