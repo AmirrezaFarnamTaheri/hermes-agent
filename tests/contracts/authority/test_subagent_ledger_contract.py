@@ -111,6 +111,17 @@ def test_pinned_read_filters_orders_and_caps(coord):
     assert [r.subagent_id for r in coord.list_pinned_subagents(max_resumable=2, now=T0 + 60)] == ["b", "c"]
 
 
+def test_recent_resumable_children_include_unpinned_and_exclude_expired(coord):
+    seed(coord, "old", S.RESUMABLE, now=T0)
+    seed(coord, "manual", S.RESUMABLE, now=T0 + 1, pinned=False)
+    seed(coord, "expired", S.RESUMABLE, now=T0 + 2, expires_at=T0 + 5)
+    seed(coord, "cancelled", S.STOPPED, now=T0 + 3)
+    seed(coord, "waiting", S.RESUMABLE, now=T0 + 4, auto_promised=True)
+    rows = coord.list_recent_resumable_subagents(limit=2, now=T0 + 5)
+    assert [row.subagent_id for row in rows] == ["waiting", "manual"]
+    assert not coord.list_recent_resumable_subagents(limit=-1, now=T0 + 5)
+
+
 def test_owed_reads(coord):
     seed(coord, "owed", S.RESUMABLE, now=T0 + 2, auto_promised=True)
     seed(coord, "given-up", S.RESUMABLE, now=T0 + 1, auto_promised=True, auto_gave_up="x")

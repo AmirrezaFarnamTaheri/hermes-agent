@@ -1431,5 +1431,18 @@ The command checks the installed version requirement and declared settings schem
 without importing the plugin. It refuses collisions and ambiguous entries. Review
 key names before applying. The write uses a fresh profile config backup and stops
 if the file changed during review within that invocation. The command prints the
-backup path. To revert, stop writers and restore the affected entry from that
-backup, preserving unrelated edits. Restart the plugin host to load the settings.
+backup path. To undo the move, pass that path to `--rollback` with the same
+original renames. Preview first, then repeat with `--apply`.
+
+```sh
+python -m hermes_cli.plugin_settings.migration demo --rename url=endpoint --rollback BACKUP
+python -m hermes_cli.plugin_settings.migration demo --rename url=endpoint --rollback BACKUP --apply
+```
+
+Rollback checks the active profile's migration backup against the current settings.
+It refuses to overwrite intervening settings edits and preserves unrelated preferences,
+including plugin enablement. It saves a separate pre-rollback backup. Use the restored
+settings with the compatible plugin version before restarting the plugin host.
+This command changes only settings. A plugin update separately checks Python entrypoint
+syntax before publication, and interrupted publication uses the existing startup recovery
+journal to keep plugin code and its dependency selection consistent.

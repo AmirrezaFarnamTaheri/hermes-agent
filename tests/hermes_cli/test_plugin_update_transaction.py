@@ -170,7 +170,7 @@ def test_update_rebuilds_an_accepted_node_sidecar_when_its_manifest_moves(instal
 
 
 @pytest.mark.parametrize("installed", ["catalog", "custom"], indirect=True)
-@pytest.mark.parametrize("failure", ["dependencies", "version", "publication", "manifest"])
+@pytest.mark.parametrize("failure", ["dependencies", "version", "publication", "manifest", "syntax"])
 def test_failed_update_keeps_code_metadata_config_and_environment(installed, monkeypatch, failure):
     from hermes_cli import plugins_cmd
     from pm.environments import selected_venv
@@ -191,6 +191,9 @@ def test_failed_update_keeps_code_metadata_config_and_environment(installed, mon
         # which the gate deliberately treats as permissive; pin a real one so it can refuse.
         from hermes_cli import plugins_manifest
         monkeypatch.setattr(plugins_manifest, "running_hermes_version", lambda: "1.0.0")
+    if failure == "syntax":
+        (repo / "__init__.py").write_text("def register(ctx):\n", encoding="utf-8")
+        state["sha"] = _commit(repo, "invalid entrypoint")
     if failure == "manifest":
         (repo / "plugin.yaml").write_text("name: [broken", encoding="utf-8")
         state["sha"] = _commit(repo, "invalid manifest")

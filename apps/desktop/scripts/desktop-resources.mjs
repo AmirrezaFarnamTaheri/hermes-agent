@@ -36,17 +36,28 @@ async function snapshot(cdp) {
   return values
 }
 
+async function readiness(cdp) {
+  return cdp.eval(`({
+    composer: !!document.querySelector('[data-slot="composer-rich-input"]'),
+    connected: window.__PERF_DRIVE__?.connected?.() ?? null
+  })`)
+}
+
 export async function sampleIdle({ cdp, teardown }, wait = sleep) {
   try {
     await cdp.send('Performance.enable')
+    const start = await readiness(cdp)
     const before = await snapshot(cdp)
     await wait(10000)
     const after = await snapshot(cdp)
+    const end = await readiness(cdp)
     const seconds = after.Timestamp - before.Timestamp
     const busy = after.TaskDuration - before.TaskDuration
     if (seconds <= 0 || busy < 0) throw new Error('Renderer counters reset during sampling')
     return {
-      status: 'measured',
+      status: start.composer && end.composer && start.connected && end.connected ? 'measured' : 'unverified',
+      start,
+      end,
       elapsedMs: seconds * 1000,
       taskMs: busy * 1000,
       taskPercent: busy / seconds * 100,
@@ -71,7 +82,7 @@ async function measure(run) {
 async function idle(spawn) {
   if (!spawn) return { status: 'unavailable', reason: 'spawn-not-requested' }
   const { startIsolatedInstance } = await import('./perf/lib/launch.mjs')
-  return sampleIdle(await startIsolatedInstance({ prod: true, seedConfig: false }))
+  return sampleIdle(await startIsolatedInstance({ prod: true, seedConfig: false, passive: true, settleMs: 15000 }))
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

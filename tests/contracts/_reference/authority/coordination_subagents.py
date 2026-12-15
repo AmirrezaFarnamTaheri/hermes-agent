@@ -127,6 +127,13 @@ class SubagentRecords:
     def has_owed_subagents(self) -> bool:
         return any(row["state"] in (S.RESUMABLE, S.EXPIRED) and _owed(row) for row in self._peek_subagents().values())
 
+    def list_recent_resumable_subagents(self, *, limit: int, now: Optional[float] = None) -> tuple[SubagentRecord, ...]:
+        at = time.time() if now is None else now
+        rows = (row for row in self._subagents().values() if row["state"] == S.RESUMABLE
+                and (row["expires_at"] is None or row["expires_at"] > at))
+        ordered = sorted(rows, key=lambda row: (-row["updated_at"], row["subagent_id"]))
+        return tuple(_record(row) for row in ordered[:max(0, limit)])
+
     def list_waiting_subagents(self, *, now: Optional[float] = None) -> tuple[SubagentRecord, ...]:
         at = time.time() if now is None else now
         return tuple(_record(row) for row in self._listed(

@@ -97,6 +97,16 @@ def _refresh_declared_dependencies(target: Path, staged: Path, manifest: dict, *
             f"Update declined: {reason}. The installed plugin and active environment are unchanged.")
 
 
+def _validate_entrypoint(staged: Path) -> None:
+    """Check syntax before rebuilding dependencies without executing plugin code."""
+    entrypoint = staged / "__init__.py"
+    if entrypoint.is_file() and not entrypoint.is_symlink():
+        try:
+            compile(entrypoint.read_bytes(), str(entrypoint), "exec", dont_inherit=True)
+        except SyntaxError as exc:
+            raise ValueError(f"Invalid plugin entrypoint at __init__.py line {exc.lineno}: {exc.msg}") from exc
+
+
 def update_plugin(
     target: Path,
     *,
@@ -214,6 +224,7 @@ def update_plugin(
                                  reviewed_pin=catalog_entry is not None,
                                  reviewed=catalog_entry.reviewed_scan_findings if catalog_entry else (),
                                  notes=scan_notes)
+            _validate_entrypoint(staged)
             pc._copy_example_files(staged, pc._console())
             _refresh_declared_dependencies(target, staged, manifest, interactive=interactive)
             if tree_digest(target) != before:

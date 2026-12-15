@@ -70,6 +70,14 @@ def test_a_limit_stopped_child_is_continued_after_a_restart_on_its_own_transcrip
         assert record["usage_limit"] == {"window": "5h"}
 
         _forget_process_state()
+        with patch("agent.subagents.auto_resume.enabled", return_value=False):
+            listing = json.loads(delegate_task(action="list", parent_agent=parent))
+            row = next(item for item in listing["resumable"] if item["subagent_id"] == sid)
+            assert row["goal"] == "write the parser" and row["available_actions"] == ["continue"]
+            assert row["failure_resets_at"] == resets and row["resume_mode"] == "AUTO_AT"
+            assert "context" not in row and "endpoint" not in row
+            other = _parent("other-conversation", db=parent.persistence)
+            assert not json.loads(delegate_task(action="list", parent_agent=other)).get("resumable")
         cont = json.loads(delegate_task(action="continue", subagent_id=sid, message="the limit reset, go on",
                                         background=True, parent_agent=parent))
         assert cont.get("status") == "dispatched", cont

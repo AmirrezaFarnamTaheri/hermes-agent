@@ -140,7 +140,10 @@ The install count sums regular file lengths, skips symbolic links and counts har
 names separately. It excludes per-user data outside the root. For macOS use the .app directory.
 
 The optional spawn needs the Electron runtime, an available display and a free debug port
-9222. It uses the isolated production renderer without copying profile settings. Leave
+9222. It uses the built renderer without copying profile settings and allows 15 seconds
+to settle. A normal release omits the connection probe. A sample is marked unverified
+unless the composer and gateway connection are present at both endpoints. Build with
+`VITE_PERF_PROBE=1` for connection evidence. Leave
 the renderer untouched during the ten-second sample. Task percentage measures renderer
 task time divided by elapsed time. Heap values are the renderer JavaScript heap at each
 endpoint. Neither metric represents whole-app CPU or resident memory. Compare like builds,

@@ -580,3 +580,34 @@ def test_rate_limited_retry_is_not_a_replay_but_stays_bounded(result, throttled,
             break
     else:
         raise AssertionError("a permanently failing endpoint must still halt or block")
+
+
+def test_uncertain_connector_refuses_replay_across_wrapper_and_mutation():
+    guard = ToolCallGuardrailController()
+    name = "connectors__gmail__SEND_EMAIL"
+    args = {"to": "private@example.org"}
+    result = json.dumps({"error": {"code": "OUTCOME_UNKNOWN"}})
+    warning = guard.after_call(name, args, result, failed=True)
+    assert warning.action == "warn" and "verify" in warning.message.lower()
+    guard.after_call("write_file", {"path": "log"}, '{"success":true}', failed=False)
+    retry = guard.before_call("tool_call", {"calls": [{"name": name, "arguments": json.dumps(args)}]})
+    assert retry.action == "steer" and not retry.should_halt
+    assert "private@example.org" not in retry.message
+    assert guard.before_call(name, {"to": "other@example.org"}).allows_execution
+    guard.reset_for_turn()
+    assert guard.before_call(name, args).allows_execution
+
+
+def test_partial_batch_recovery_preserves_successes_and_allows_unsent_calls():
+    guard = ToolCallGuardrailController()
+    name = "connectors__gmail__SEND_EMAIL"
+    calls = [{"name": name, "arguments": {"id": i}} for i in range(3)]
+    rows = [{"index": 0, "name": name, "response": {"id": "sent"}},
+            {"index": 1, "name": name, "error": {"code": "OUTCOME_UNKNOWN"}},
+            {"index": 2, "name": name, "error": {"code": "NOT_DISPATCHED"}}]
+    guard.after_call("tool_call", {"calls": calls}, json.dumps({"results": rows}), failed=False)
+    assert guard.before_call("tool_call", {"calls": calls}).action == "steer"
+    for call in calls[:2]:
+        assert guard.before_call(name, call["arguments"]).action == "steer"
+    assert guard.before_call("tool_call", calls[2]).allows_execution
+    assert guard.before_call("connectors__gmail__LIST_MESSAGES", {}).allows_execution

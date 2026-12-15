@@ -55,3 +55,53 @@ def test_concurrent_settings_edit_wins_over_migration(hermes_home, monkeypatch):
     with pytest.raises(ConfigVersionConflictError):
         migration.migrate("demo", ["url=endpoint"], apply=True)
     assert read_user_config_raw()["plugins"]["entries"]["demo"] == {"config": {"url": "newer"}}
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_rollback_preserves_other_preferences_and_refuses_drift(hermes_home, legacy):
+    from hermes_cli.plugin_settings.migration import migrate
+
+    store = _install()
+    if not legacy:
+        store.set_key("plugins.entries.demo", {"settings": {"url": "${DEMO_URL}"}})
+    backup = migrate("demo", ["url=endpoint"], apply=True)
+    store.set_key("plugins.entries.demo.enabled", False)
+    assert migrate("demo", ["url=endpoint"], rollback=backup) is None
+    store.set_key("plugins.entries.demo.settings.endpoint", "operator edit")
+    with pytest.raises(ValueError, match="changed"):
+        migrate("demo", ["url=endpoint"], rollback=backup, apply=True)
+    store.set_key("plugins.entries.demo.settings.endpoint", "${DEMO_URL}")
+    safety = migrate("demo", ["url=endpoint"], rollback=backup, apply=True)
+    assert safety.exists()
+    assert read_user_config_raw()["plugins"]["entries"]["demo"] == {
+        "enabled": False, "config" if legacy else "settings": {"url": "${DEMO_URL}"},
+    }
+
+
+def test_rollback_requires_local_migration_backup(hermes_home, tmp_path):
+    from hermes_cli.plugin_settings.migration import migrate
+
+    store = _install()
+    backup = migrate("demo", ["url=endpoint"], apply=True)
+    copy = tmp_path / backup.name
+    copy.write_bytes(backup.read_bytes())
+    before = store.config_path.read_bytes()
+    with pytest.raises(ValueError, match="backup"):
+        migrate("demo", ["url=endpoint"], rollback=copy, apply=True)
+    assert store.config_path.read_bytes() == before
+
+
+def test_cli_rollback_refuses_type_changed_since_migration(hermes_home, monkeypatch, capsys):
+    import sys
+    from hermes_cli.plugin_settings.migration import main, migrate
+
+    store = _install()
+    store.set_key("plugins.entries.demo.config.enabled", True)
+    backup = migrate("demo", ["url=endpoint"], apply=True)
+    store.set_key("plugins.entries.demo.settings.enabled", 1)
+    monkeypatch.setattr(sys, "argv", ["migration", "demo", "--rollback", str(backup), "--rename", "url=endpoint", "--apply"])
+    with pytest.raises(SystemExit) as rejected:
+        main()
+    assert rejected.value.code == 2
+    assert "changed since migration" in capsys.readouterr().err
+    assert type(read_user_config_raw()["plugins"]["entries"]["demo"]["settings"]["enabled"]) is int

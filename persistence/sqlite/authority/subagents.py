@@ -286,6 +286,12 @@ class SubagentLedgerVerbs:
         except sqlite3.Error:  # unreadable here: the caller's writer pass decides
             return True
 
+    def list_recent_resumable_subagents(self, *, limit: int, now: Optional[float] = None) -> tuple[SubagentRecord, ...]:
+        return self._subagent_read(lambda conn: _rows(
+            conn, f"SELECT {_COLUMNS} FROM resumable_subagents WHERE state='resumable' "
+                  "AND (expires_at IS NULL OR expires_at > ?) ORDER BY updated_at DESC, subagent_id LIMIT ?",
+            (_at(now), max(0, limit))), ())
+
     def list_waiting_subagents(self, *, now: Optional[float] = None) -> tuple[SubagentRecord, ...]:
         return self._subagent_read(lambda conn: _rows(
             conn, f"SELECT {_COLUMNS} FROM resumable_subagents WHERE state='resumable' AND {OWED_SQL} "
