@@ -84,6 +84,103 @@ fn match_escape_seq(rest_str: &str) -> Option<(usize, usize)> {
     }
 }
 
+/// Zero-allocation single-pass multi-pattern byte dispatcher using a 256-bit first-byte filter.
+#[derive(Clone, Debug)]
+pub struct ByteDispatchMatcher {
+    first_byte_bits: [u64; 4],
+    buckets: Vec<Vec<Vec<u8>>>,
+    min_len: usize,
+    has_empty: bool,
+    ascii_case_insensitive: bool,
+}
+
+impl ByteDispatchMatcher {
+    pub fn new<I, S>(patterns: I, ascii_case_insensitive: bool) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut first_byte_bits = [0u64; 4];
+        let mut buckets: Vec<Vec<Vec<u8>>> = vec![Vec::new(); 256];
+        let mut has_empty = false;
+        let mut min_len = usize::MAX;
+
+        for raw in patterns {
+            let s = raw.as_ref();
+            if s.is_empty() {
+                has_empty = true;
+                min_len = 0;
+                continue;
+            }
+            let bytes: Vec<u8> = if ascii_case_insensitive {
+                s.bytes().map(|b| b.to_ascii_lowercase()).collect()
+            } else {
+                s.as_bytes().to_vec()
+            };
+            let first = bytes[0];
+            if !buckets[first as usize]
+                .iter()
+                .any(|existing| existing == &bytes)
+            {
+                min_len = min_len.min(bytes.len());
+                first_byte_bits[(first >> 6) as usize] |= 1u64 << (first & 63);
+                buckets[first as usize].push(bytes);
+            }
+        }
+
+        if min_len == usize::MAX {
+            min_len = 0;
+        }
+
+        Self {
+            first_byte_bits,
+            buckets,
+            min_len,
+            has_empty,
+            ascii_case_insensitive,
+        }
+    }
+
+    pub fn matches(&self, text: &str) -> bool {
+        if self.has_empty {
+            return true;
+        }
+        let hay = text.as_bytes();
+        let n = hay.len();
+        if n < self.min_len || self.min_len == 0 {
+            return false;
+        }
+        let limit = n - self.min_len + 1;
+        if self.ascii_case_insensitive {
+            for (i, &raw_b) in hay[..limit].iter().enumerate() {
+                let b = raw_b.to_ascii_lowercase();
+                if (self.first_byte_bits[(b >> 6) as usize] & (1u64 << (b & 63))) == 0 {
+                    continue;
+                }
+                for pat in &self.buckets[b as usize] {
+                    let end = i + pat.len();
+                    if end <= n && hay[i..end].eq_ignore_ascii_case(pat) {
+                        return true;
+                    }
+                }
+            }
+        } else {
+            for (i, &b) in hay[..limit].iter().enumerate() {
+                if (self.first_byte_bits[(b >> 6) as usize] & (1u64 << (b & 63))) == 0 {
+                    continue;
+                }
+                for pat in &self.buckets[b as usize] {
+                    let end = i + pat.len();
+                    if end <= n && &hay[i..end] == pat.as_slice() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
 /// Port of `strip_shadow` (`agent/redact_control_split.py`).
 /// Returns `(shadow, noise_bytes, orig_idx)` matching Python `str` Unicode code-point indexing.
 pub fn strip_shadow(text: String) -> Result<(String, Vec<u8>, Vec<i64>), String> {
@@ -159,7 +256,7 @@ pub fn strip_shadow(text: String) -> Result<(String, Vec<u8>, Vec<i64>), String>
 
 #[cfg(test)]
 mod tests {
-    use super::strip_shadow;
+    use super::{ByteDispatchMatcher, strip_shadow};
 
     #[test]
     fn clean_ascii() {
@@ -201,5 +298,25 @@ mod tests {
         assert_eq!(s, "boma");
         assert_eq!(noise, vec![1, 0, 0, 0, 0]);
         assert_eq!(idx, vec![1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn byte_dispatch_matcher_exact_and_ascii_ci() {
+        let exact = ByteDispatchMatcher::new(["sk-", "ghp_", "AIza"], false);
+        assert!(exact.matches("Authorization: Bearer sk-1234"));
+        assert!(!exact.matches("Authorization: Bearer SK-1234"));
+        assert!(!exact.matches("ordinary text with no secrets"));
+        assert!(!exact.matches(""));
+
+        let ci = ByteDispatchMatcher::new(["secret", "cookie", "Authorization"], true);
+        assert!(ci.matches("HEADER authorization: x"));
+        assert!(ci.matches("my_SeCrEt=1"));
+        assert!(!ci.matches("ordinary safe text"));
+
+        let with_empty = ByteDispatchMatcher::new([""], false);
+        assert!(with_empty.matches(""));
+
+        let empty_set = ByteDispatchMatcher::new(Vec::<&str>::new(), false);
+        assert!(!empty_set.matches("sk-1234"));
     }
 }

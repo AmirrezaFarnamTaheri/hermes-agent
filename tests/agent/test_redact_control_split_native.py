@@ -1,6 +1,8 @@
 """Boundary, fallback, and lone-surrogate tests for ``agent.redact_control_split``."""
 
 import random
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import agent.redact_control_split as rcs
@@ -55,3 +57,54 @@ def test_differential_fuzz_strip_shadow_and_incomplete_native():
         assert rs_shadow == py_shadow
         assert bytes(rs_noise) == bytes(py_noise)
         assert rs_idx == py_idx
+
+
+def test_prefix_and_ascii_matchers_and_swallowed_inner_prefix():
+    import agent.redact as r
+
+    assert r._has_known_prefix_substring("Bearer sk-abc") is True
+    assert r._has_known_prefix_substring("\udce2sk-abc") is True
+    assert r._has_known_prefix_substring("clean log line") is False
+
+    pm = rcs.make_prefix_matcher(["sk-", "ghp_"])
+    if rcs._RUST_PREFIX_MATCHER_CLS is None:
+        assert pm is None
+    else:
+        assert pm is not None
+        assert pm.matches("Bearer sk-abc") is True
+        assert pm.matches("Bearer SK-abc") is False
+        assert pm.matches("clean log line") is False
+
+        am = rcs.make_ascii_keyword_matcher(["cookie", "authorization"])
+        assert am is not None
+        assert am.matches("X-Header Authorization: x") is True
+        assert am.matches("normal text") is False
+
+    # Swallowed match inside a glued identifier still triggers when has_inner_prefix is passed.
+    glued = "1//0something-sk-ant-api03-abcdefghijklmnop1234567890"
+    masked = redact_sensitive_text(glued, force=True)
+    assert "abcdefghijklmnop" not in masked
+    assert rcs.make_prefix_matcher(["a"]) is not None or rcs._RUST_PREFIX_MATCHER_CLS is None
+
+
+def test_strip_only_native_package_remains_importable(monkeypatch):
+    # Simulate a checkout updated while its in-tree extension still has the older ABI.
+    package = "redact_control_split_rs"
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.syspath_prepend(str(root / "rust" / "redact-control-split-rs" / "python"))
+    monkeypatch.setitem(sys.modules, package, None)
+    del sys.modules[package]
+    native = SimpleNamespace(strip_shadow=rcs._py_strip_shadow)
+    monkeypatch.setitem(sys.modules, package + "._native", native)
+    loaded = rcs._load_rust_module()
+    assert loaded.strip_shadow is native.strip_shadow
+    assert loaded.PrefixMatcher is None
+    assert loaded.AsciiKeywordMatcher is None
+
+
+def test_overlapping_prefix_can_extend_beyond_first_match():
+    for separator in ("", "\u200b"):
+        text = "1//0" + "A" * 20 + "-1/" + separator + "/0" + "B" * 20
+        masked = redact_sensitive_text(text, force=True)
+        assert "A" * 20 not in masked
+        assert "B" * 20 not in masked

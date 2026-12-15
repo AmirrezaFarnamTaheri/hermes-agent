@@ -7,6 +7,8 @@ mid-line log text and JSON-serialized request dumps.
 
 import re
 
+from agent.redact_control_split import make_ascii_keyword_matcher
+
 # A header value that only names where the credential lives (a shell or env reference, a
 # template expression, a docs placeholder) holds no secret bytes. Masking it corrupts the
 # command or config the agent reads back and then copies (#96529, #133402, #141960). A full
@@ -91,11 +93,20 @@ _AUTH_HEADER_RE = re.compile(
 # name (aUtHoRiZaTiOn) contains neither the all-lower nor the all-upper run, so
 # plain substring checks would never reach the IGNORECASE regex (issue #108807).
 _AUTH_GATE_RE = re.compile(r"uthorization", re.IGNORECASE)
+_RUST_AUTH_GATE = make_ascii_keyword_matcher(("uthorization",))
 
 
 def redact_authorization_headers(text: str, mask) -> str:
     """Mask Authorization credentials with ``mask``; references and placeholders stay."""
-    if not _AUTH_GATE_RE.search(text):  # cheapest gate over every casing
+    if ":" not in text:
+        return text
+    if text.isascii():
+        if _RUST_AUTH_GATE is not None:
+            if not _RUST_AUTH_GATE.matches(text):
+                return text
+        elif "uthorization" not in text.lower():
+            return text
+    elif not _AUTH_GATE_RE.search(text):  # cheapest gate over every casing
         return text
 
     def sub(m: re.Match) -> str:
@@ -113,6 +124,8 @@ SECRET_HEADER_NAME_LIST = ("x-api-key", "x-goog-api-key", "api-key", "apikey", "
 _SECRET_HEADER_NAMES = rf"(?:{'|'.join(SECRET_HEADER_NAME_LIST)})"
 _SECRET_HEADER_GATE_RE = re.compile("|".join(SECRET_HEADER_NAME_LIST), re.IGNORECASE)
 _COOKIE_GATE_RE = re.compile(r"cookie", re.IGNORECASE)
+_RUST_SECRET_HEADER_GATE = make_ascii_keyword_matcher(SECRET_HEADER_NAME_LIST)
+_RUST_COOKIE_GATE = make_ascii_keyword_matcher(("cookie",))
 _SECRET_HEADER_LINE_RE = re.compile(
     rf"(^[ \t]*(?:[<>][ \t]+)?{_SECRET_HEADER_NAMES}[ \t]*:[ \t]*)([^\r\n]+)",
     re.IGNORECASE | re.MULTILINE,
@@ -291,7 +304,19 @@ def _mask_unquoted_curl_header_value(m: re.Match) -> str:
 def redact_header_credentials(text: str) -> str:
     """Mask secret-header and cookie-header values in raw, curl and inline forms; the JSON
     forms run with the assignment passes in agent/redact.py."""
-    if _SECRET_HEADER_GATE_RE.search(text):
+    if text.isascii():
+        if _RUST_SECRET_HEADER_GATE is not None and _RUST_COOKIE_GATE is not None:
+            has_secret_header = _RUST_SECRET_HEADER_GATE.matches(text)
+            has_cookie = _RUST_COOKIE_GATE.matches(text)
+        else:
+            lower = text.lower()
+            has_secret_header = any(name in lower for name in SECRET_HEADER_NAME_LIST)
+            has_cookie = "cookie" in lower
+    else:
+        has_secret_header = bool(_SECRET_HEADER_GATE_RE.search(text))
+        has_cookie = bool(_COOKIE_GATE_RE.search(text))
+
+    if has_secret_header:
         text = _SECRET_HEADER_LINE_RE.sub(
             _redact_header_line_value,
             text,
@@ -309,7 +334,7 @@ def redact_header_credentials(text: str) -> str:
     # code_file=True, and a raw ``Cookie: name=value`` line is a credential wherever it
     # appears, like the secret headers above. The JSON-fixture exemption lives in the
     # assignment passes. IGNORECASE is the filter, so ``CoOkie:`` cannot slip past.
-    if _COOKIE_GATE_RE.search(text):
+    if has_cookie:
         text = _COOKIE_HEADER_LINE_RE.sub(_redact_header_line_value, text)
         for pattern in (_COOKIE_HEADER_DOUBLE_QUOTED_RE, _COOKIE_HEADER_SINGLE_QUOTED_RE):
             text = pattern.sub(lambda m: m.group(1) + m.group(2) + "***" + m.group(4), text)
@@ -372,6 +397,12 @@ def _redact_cookie_assignment(m: "re.Match[str]", mask) -> str:
 def redact_cookie_assignments(text: str, mask) -> str:
     """``cookie=`` / ``*_COOKIE=`` assignment values (an ``=`` gated assignment pass in
     agent/redact.py)."""
-    if not _COOKIE_GATE_RE.search(text):
+    if text.isascii():
+        if _RUST_COOKIE_GATE is not None:
+            if not _RUST_COOKIE_GATE.matches(text):
+                return text
+        elif "cookie" not in text.lower():
+            return text
+    elif not _COOKIE_GATE_RE.search(text):
         return text
     return _COOKIE_ASSIGN_RE.sub(lambda m: _redact_cookie_assignment(m, mask), text)

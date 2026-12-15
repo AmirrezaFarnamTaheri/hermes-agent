@@ -3,5 +3,7 @@
 from . import _native
 
 strip_shadow = _native.strip_shadow
+PrefixMatcher = getattr(_native, "PrefixMatcher", None)
+AsciiKeywordMatcher = getattr(_native, "AsciiKeywordMatcher", None)
 
-__all__ = ["strip_shadow"]
+__all__ = ["AsciiKeywordMatcher", "PrefixMatcher", "strip_shadow"]

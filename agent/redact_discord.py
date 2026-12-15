@@ -23,6 +23,7 @@ import re
 # The right boundary admits a dot that ends the run (``<tok>.`` / ``<tok>...`` at a sentence
 # end) but not one that continues a dotted identifier (``<tok>.foo``).
 _TAIL = r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])"
+_DISCORD_MID_RE = re.compile(r"\.[A-Za-z0-9_-]{6,7}\.[A-Za-z0-9_-]{27}")
 _DISCORD_TOKEN_RE = re.compile(
     rf"(?=(mfa\.[A-Za-z0-9_-]{{84}}){_TAIL})"
     rf"|(?=([MNO][A-Za-z0-9_-]{{22,27}}\.[A-Za-z0-9_-]{{6,7}}\.[A-Za-z0-9_-]{{27,}}){_TAIL})"
@@ -52,7 +53,7 @@ def _is_discord_token(candidate: str) -> bool:
 
 
 def _redact_discord_tokens(text: str, mask_fn) -> str:
-    if "mfa." not in text and "M" not in text and "N" not in text and "O" not in text:
+    if "mfa." not in text and _DISCORD_MID_RE.search(text) is None:
         return text
     parts, pos = [], 0
     for m in _DISCORD_TOKEN_RE.finditer(text):
