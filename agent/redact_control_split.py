@@ -222,7 +222,7 @@ def _iter_with_swallowed(pattern: re.Pattern, text: str, has_inner_prefix=None):
         yield m
         pos = m.start(1) + 1
         end = m.end(1)
-        if has_inner_prefix is not None and not has_inner_prefix(text[pos:end]):
+        if has_inner_prefix is not None and not has_inner_prefix(text, pos, end):
             continue
         while (inner := pattern.search(text, pos)) is not None and inner.start(1) < end:
             if inner.end(1) > end:

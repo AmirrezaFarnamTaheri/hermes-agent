@@ -50,9 +50,9 @@ def _bench(name: str, fn, *, rounds: int = 11) -> dict:
 
 def run_all() -> list[dict]:
     return [
-        _bench("redact_clean_no_colon_180kb", lambda: [redact_sensitive_text(_CLEAN_NO_COLON) for _ in range(5)]),
-        _bench("redact_clean_with_colon_180kb", lambda: [redact_sensitive_text(_CLEAN_WITH_COLON) for _ in range(5)]),
-        _bench("redact_dirty_75kb", lambda: [redact_sensitive_text(_DIRTY_SECRET) for _ in range(5)]),
+        _bench("redact_clean_no_colon_180kb", lambda: [redact_sensitive_text(_CLEAN_NO_COLON, force=True) for _ in range(5)]),
+        _bench("redact_clean_with_colon_180kb", lambda: [redact_sensitive_text(_CLEAN_WITH_COLON, force=True) for _ in range(5)]),
+        _bench("redact_dirty_75kb", lambda: [redact_sensitive_text(_DIRTY_SECRET, force=True) for _ in range(5)]),
         _bench("strip_ansi_120kb", lambda: [strip_ansi(_ANSI_HEAVY) for _ in range(10)]),
         _bench("apply_anthropic_cache_control", lambda: [apply_anthropic_cache_control(_MESSAGES) for _ in range(100)]),
     ]
