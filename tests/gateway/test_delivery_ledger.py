@@ -939,3 +939,36 @@ def test_delivered_receipt_survives_late_failure_and_replay(monkeypatch):
     monkeypatch.setattr(dl, "_owner_alive", lambda *_: False)
     assert dl.sweep_recoverable() == []
     assert _row("ob-1") == receipt
+
+
+def test_recurring_cron_obligations_are_independent_but_same_run_is_terminal(monkeypatch):
+    from types import SimpleNamespace
+    from cron.scheduler_delivery_standalone import _queue_for_live_reconnect
+
+    monkeypatch.setattr(dl, "ledger_enabled", lambda: True)
+
+    def queue(execution_id):
+        target = SimpleNamespace(
+            job={"id": "daily", "execution_id": execution_id},
+            platform_name="slack", chat_id="C1", thread_id=None,
+            live_error="send_path_degraded", live_retryable=True,
+            transport=None, loop=None, where="slack:C1",
+        )
+        _queue_for_live_reconnect(target, "identical report", [], [])
+
+    def rows():
+        with _holder()._read_ctx() as conn:
+            return dict(conn.execute(
+                "SELECT obligation_id, state FROM delivery_obligations"
+            ).fetchall())
+
+    queue("occurrence-1")
+    first = next(iter(rows()))
+    dl.mark_delivered(first)
+    queue("occurrence-1")
+    assert rows() == {first: "delivered"}
+    queue("occurrence-2")
+    states = rows()
+    assert len(states) == 2
+    assert states[first] == "delivered"
+    assert list(states.values()).count("failed") == 1
