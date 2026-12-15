@@ -21,17 +21,6 @@ _DIRTY_SECRET = (
 ) * 80
 _ANSI_HEAVY = ("\x1b[38;5;196mERROR\x1b[0m normal line with text and \x1b]0;title\x07 end\n") * 2000
 _MESSAGES = [{"role": "user", "content": "hello world " * 150} for _ in range(40)]
-_TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": f"tool_{i}",
-            "description": "tool description " * 15,
-            "parameters": {"type": "object", "properties": {"a": {"type": "string"}}},
-        },
-    }
-    for i in range(60)
-]
 
 
 def _bench(name: str, fn, *, rounds: int = 11) -> dict:
@@ -65,7 +54,7 @@ def run_all() -> list[dict]:
         _bench("redact_clean_with_colon_180kb", lambda: [redact_sensitive_text(_CLEAN_WITH_COLON) for _ in range(5)]),
         _bench("redact_dirty_75kb", lambda: [redact_sensitive_text(_DIRTY_SECRET) for _ in range(5)]),
         _bench("strip_ansi_120kb", lambda: [strip_ansi(_ANSI_HEAVY) for _ in range(10)]),
-        _bench("apply_anthropic_cache_control", lambda: [apply_anthropic_cache_control(_MESSAGES, _TOOLS) for _ in range(100)]),
+        _bench("apply_anthropic_cache_control", lambda: [apply_anthropic_cache_control(_MESSAGES) for _ in range(100)]),
     ]
 
 

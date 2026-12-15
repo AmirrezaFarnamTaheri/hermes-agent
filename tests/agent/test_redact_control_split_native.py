@@ -1,6 +1,8 @@
 """Boundary, fallback, and lone-surrogate tests for ``agent.redact_control_split``."""
 
 import random
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import agent.redact_control_split as rcs
@@ -83,3 +85,18 @@ def test_prefix_and_ascii_matchers_and_swallowed_inner_prefix():
     masked = redact_sensitive_text(glued, force=True)
     assert "abcdefghijklmnop" not in masked
     assert rcs.make_prefix_matcher(["a"]) is not None or rcs._RUST_PREFIX_MATCHER_CLS is None
+
+
+def test_strip_only_native_package_remains_importable(monkeypatch):
+    # Simulate a checkout updated while its in-tree extension still has the older ABI.
+    package = "redact_control_split_rs"
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.syspath_prepend(str(root / "rust" / "redact-control-split-rs" / "python"))
+    monkeypatch.setitem(sys.modules, package, None)
+    del sys.modules[package]
+    native = SimpleNamespace(strip_shadow=rcs._py_strip_shadow)
+    monkeypatch.setitem(sys.modules, package + "._native", native)
+    loaded = rcs._load_rust_module()
+    assert loaded.strip_shadow is native.strip_shadow
+    assert loaded.PrefixMatcher is None
+    assert loaded.AsciiKeywordMatcher is None
