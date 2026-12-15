@@ -13,8 +13,6 @@ from typing import Any, Callable, Optional
 from tools.connectors.catalog_tool import MANAGE_CATALOG_SCHEMA, manage_catalog
 from tools.connectors.gateway import config as gateway_config
 from tools.connectors.managed import run_managed_action
-from tools.connectors.mcp import run_mcp_operation
-from tools.connectors.mcp_ops import build_mcp_status_rows
 from tools.connectors.targets import (
     ALIAS_PATTERN,
     ALL_ACTIONS,
@@ -29,6 +27,24 @@ from tools.connectors.targets import (
     validate_action,
 )
 from tools.registry import registry, tool_error
+
+# Test/monkeypatch seams for lazy-loaded MCP handlers (keeps FastAPI/MCP off startup import).
+run_mcp_operation: Optional[Callable[..., str]] = None
+build_mcp_status_rows: Optional[Callable[..., list[dict[str, Any]]]] = None
+
+
+def _get_run_mcp_operation() -> Callable[..., str]:
+    if run_mcp_operation is not None:
+        return run_mcp_operation
+    from tools.connectors.mcp import run_mcp_operation as impl  # health: allow PLC0415 -- defer heavy MCP/OAuth/FastAPI imports until manage_connections runs
+    return impl
+
+
+def _get_build_mcp_status_rows() -> Callable[..., list[dict[str, Any]]]:
+    if build_mcp_status_rows is not None:
+        return build_mcp_status_rows
+    from tools.connectors.mcp_ops import build_mcp_status_rows as impl  # health: allow PLC0415 -- defer heavy MCP/OAuth/FastAPI imports until status checks MCP servers
+    return impl
 
 
 def _filter_hosted_rows(rows: list[dict[str, Any]], *, state: Optional[str], query: Optional[str]) -> list[dict[str, Any]]:
@@ -102,7 +118,7 @@ def _unified_status(
 
     if want_mcp:
         mcp_filter_names = [t.name for t in mcp_targets] or ([t.name for t in managed] if flt.kind == "mcp" else [])
-        payload["mcp_servers"] = build_mcp_status_rows(mcp_filter_names, flt)
+        payload["mcp_servers"] = _get_build_mcp_status_rows()(mcp_filter_names, flt)
         payload.setdefault(
             "hint",
             "Use action 'install' with url or command to add a plain MCP server, "
@@ -142,7 +158,7 @@ def manage_connections(
         )
 
     if action in MCP_ACTIONS:
-        return run_mcp_operation(
+        return _get_run_mcp_operation()(
             mcp_targets, action, backend=mcp_backend,
             connection_callback=connection_callback, session_id=session_id, tool_call_id=tool_call_id,
             client_redirect_uri=client_redirect_uri,

@@ -77,19 +77,96 @@ def _fix_str_field(container: Any, key: Any, fix: Callable[[str], str]) -> bool:
     return True
 
 
+def _maybe_fix_leaf(container: Any, key: Any, value: str, fix: Callable[[str], str], ascii_safe: bool) -> bool:
+    if ascii_safe and type(value) is str and value.isascii():
+        return False
+    fixed = fix(value)
+    if fixed == value:
+        return False
+    container[key] = fixed
+    return True
+
+
 def _sanitize_structure(payload: Any, fix: Callable[[str], str]) -> bool:
     """Apply ``fix`` to every str inside nested dict/list ``payload`` in-place."""
     found = False
+    ascii_safe = fix is _sanitize_surrogates or fix is _strip_non_ascii
     stack = [payload]
     while stack:
         node = stack.pop()
-        items = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
-        for key, value in list(items):
-            if isinstance(value, str):
-                found |= _fix_str_field(node, key, fix)
-            elif isinstance(value, (dict, list)):
-                stack.append(value)
+        t = type(node)
+        if t is dict or isinstance(node, dict):
+            for key, value in node.items():
+                vt = type(value)
+                if vt is str:
+                    if not (ascii_safe and value.isascii()):
+                        fixed = fix(value)
+                        if fixed != value:
+                            node[key] = fixed
+                            found = True
+                elif vt is dict or vt is list:
+                    stack.append(value)
+                elif isinstance(value, str):
+                    found |= _maybe_fix_leaf(node, key, value, fix, ascii_safe)
+                elif isinstance(value, (dict, list)):
+                    stack.append(value)
+        elif t is list or isinstance(node, list):
+            for idx, value in enumerate(node):
+                vt = type(value)
+                if vt is str:
+                    if not (ascii_safe and value.isascii()):
+                        fixed = fix(value)
+                        if fixed != value:
+                            node[idx] = fixed
+                            found = True
+                elif vt is dict or vt is list:
+                    stack.append(value)
+                elif isinstance(value, str):
+                    found |= _maybe_fix_leaf(node, idx, value, fix, ascii_safe)
+                elif isinstance(value, (dict, list)):
+                    stack.append(value)
     return found
+
+
+def _sanitize_tool_calls(tool_calls: Any, fix: Callable[[str], str], ascii_safe: bool, *, deep: bool) -> bool:
+    if not isinstance(tool_calls, list):
+        return False
+    msg_found = False
+    for tc in tool_calls:
+        if not isinstance(tc, dict):
+            continue
+        if deep and isinstance(tc_id := tc.get("id"), str):
+            msg_found |= _maybe_fix_leaf(tc, "id", tc_id, fix, ascii_safe)
+        fn = tc.get("function")
+        if isinstance(fn, dict):
+            if deep and isinstance(fn_name := fn.get("name"), str):
+                msg_found |= _maybe_fix_leaf(fn, "name", fn_name, fix, ascii_safe)
+            if isinstance(fn_args := fn.get("arguments"), str):
+                msg_found |= _maybe_fix_leaf(fn, "arguments", fn_args, fix, ascii_safe)
+    return msg_found
+
+
+def _sanitize_single_message(msg: dict[str, Any], fix: Callable[[str], str], ascii_safe: bool, *, deep: bool) -> bool:
+    msg_found = False
+    content = msg.get("content")
+    if isinstance(content, str):
+        msg_found |= _maybe_fix_leaf(msg, "content", content, fix, ascii_safe)
+    elif isinstance(content, list):
+        for part in content:
+            if isinstance(part, dict) and isinstance(part_text := part.get("text"), str):
+                msg_found |= _maybe_fix_leaf(part, "text", part_text, fix, ascii_safe)
+    if isinstance(name_val := msg.get("name"), str):
+        msg_found |= _maybe_fix_leaf(msg, "name", name_val, fix, ascii_safe)
+    msg_found |= _sanitize_tool_calls(msg.get("tool_calls"), fix, ascii_safe, deep=deep)
+    core_keys = _MESSAGE_CORE_KEYS
+    for key, value in msg.items():
+        if key in core_keys:
+            continue
+        if isinstance(value, str):
+            msg_found |= _maybe_fix_leaf(msg, key, value, fix, ascii_safe)
+        elif deep and isinstance(value, (dict, list)):
+            msg_found |= _sanitize_structure(value, fix)
+    return msg_found
 
 
 def _sanitize_messages(messages: list, fix: Callable[[str], str], *, deep: bool) -> bool:
@@ -99,27 +176,9 @@ def _sanitize_messages(messages: list, fix: Callable[[str], str], *, deep: bool)
     from agent.context_compressor import _DB_PERSISTED_MARKER
 
     found = False
+    ascii_safe = fix is _sanitize_surrogates or fix is _strip_non_ascii
     for msg in messages:
-        if not isinstance(msg, dict):
-            continue
-        msg_found = False
-        content = msg.get("content")
-        parts = [(p, "text") for p in content if isinstance(p, dict)] if isinstance(content, list) else None
-        fields = parts if parts is not None else [(msg, "content")]
-        fields.append((msg, "name"))
-        tool_calls = msg.get("tool_calls")
-        for tc in tool_calls if isinstance(tool_calls, list) else ():
-            fn = tc.get("function") if isinstance(tc, dict) else None
-            fields += [(tc, "id")] if deep and isinstance(tc, dict) else []
-            fields += ([(fn, "name")] if deep else []) + [(fn, "arguments")] if isinstance(fn, dict) else []
-        for container, key in fields:
-            msg_found |= _fix_str_field(container, key, fix)
-        for key, value in [kv for kv in msg.items() if kv[0] not in _MESSAGE_CORE_KEYS]:
-            if isinstance(value, str):
-                msg_found |= _fix_str_field(msg, key, fix)
-            elif deep and isinstance(value, (dict, list)):
-                msg_found |= _sanitize_structure(value, fix)
-        if msg_found:
+        if isinstance(msg, dict) and _sanitize_single_message(msg, fix, ascii_safe, deep=deep):
             # In-place repair of a live dict stales its persisted row; pop the marker so the
             # flush rewrites it (no-op on api_messages wire copies).
             msg.pop(_DB_PERSISTED_MARKER, None)

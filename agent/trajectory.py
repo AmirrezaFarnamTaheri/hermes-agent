@@ -18,6 +18,8 @@ _EMBEDDED_JSON_RE = re.compile(r"(<(tool_call|tool_response)>\s*)(.*?)(\s*</\2>)
 
 
 def _redact_text(text: str) -> str:
+    if "<tool_" not in text:
+        return redact_sensitive_text(text, force=True)
     parts, pos = [], 0
     for m in _EMBEDDED_JSON_RE.finditer(text):
         try:

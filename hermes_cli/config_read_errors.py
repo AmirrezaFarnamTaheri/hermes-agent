@@ -8,6 +8,7 @@ remembers the failure for :func:`get_active_config_parse_failure`, and marks eve
 
 from __future__ import annotations
 
+import copy
 import logging
 import sys
 from pathlib import Path
@@ -266,3 +267,27 @@ def _refuse_overwrite(config_path: Path, reason: str, exc: Exception, fix: str) 
 def _backups_dir_display() -> str:
     from hermes_constants import display_hermes_home
     return f"{display_hermes_home()}/backups/config/"
+
+
+_IMMUTABLE_CONFIG_TYPES = (str, int, float, bool, type(None))
+
+
+def clone_config_data(value: Any) -> Any:
+    """Fast deep clone for plain YAML/JSON config trees, preserving read-error wrappers."""
+    t = type(value)
+    if t in _IMMUTABLE_CONFIG_TYPES:
+        return value
+    if t is dict:
+        return {k: clone_config_data(v) for k, v in value.items()}
+    if t is list:
+        return [clone_config_data(v) for v in value]
+    if t is EmptyConfigRead:
+        return EmptyConfigRead({k: clone_config_data(v) for k, v in value.items()}, empty=value._empty)
+    if t is FailedConfigRead:
+        return FailedConfigRead(
+            {k: clone_config_data(v) for k, v in value.items()},
+            error=value.read_error,
+            fallback=value.fallback,
+            cache_key=value.cache_key,
+        )
+    return copy.deepcopy(value)

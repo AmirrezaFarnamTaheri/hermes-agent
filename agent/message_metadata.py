@@ -179,13 +179,23 @@ _UNPRICED_CORE_FIELDS = frozenset({"_anthropic_content_blocks", "reasoning_detai
                                    "bedrock_content_blocks", DATA_USE, REQUEST_REASONING_TOKENS})
 
 
+_UNPRICED_FIELDS_CACHE: Optional[tuple[tuple[tuple[str, ...], tuple[str, ...]], frozenset[str]]] = None
+
+
 def unpriced_replay_fields() -> frozenset[str]:
     """The core unpriced carriers plus every message carrier key a registered profile declares
     (``ProviderProfile.message_carrier_*``). Resolve once per message, never per key."""
+    global _UNPRICED_FIELDS_CACHE
     from agent.reasoning_carriers import declared_carrier_keys
 
-    opaque, text = declared_carrier_keys()
-    return _UNPRICED_CORE_FIELDS.union(opaque, text)
+    carrier_keys = declared_carrier_keys()
+    cached = _UNPRICED_FIELDS_CACHE
+    if cached is not None and cached[0] == carrier_keys:
+        return cached[1]
+    opaque, text = carrier_keys
+    result = _UNPRICED_CORE_FIELDS if not (opaque or text) else _UNPRICED_CORE_FIELDS.union(opaque, text)
+    _UNPRICED_FIELDS_CACHE = (carrier_keys, result)
+    return result
 
 
 @overload
