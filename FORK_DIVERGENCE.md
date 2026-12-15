@@ -2,7 +2,7 @@
 
 The original integration combines fork main `d0121b63be` with the 15 commits through upstream `f5d5b38ca3`. The branch includes changes from #10 (`daba036c88`), #11 (`aff096cbd8`) and #12 (`b89ba1ff29`).
 
-The follow-up through upstream `1987c06f77` includes the review fixes for #10 (`2d266bc602`), #11 (`9d45e690b8`) and #12 (`34fb954ee6`). Credential strategy selection, health metadata and environment seeding now follow the upstream split under `agent/credential_pool/`.
+The follow-up through upstream `ba1da9d8af` includes the review fixes for #10 (`2d266bc602`), #11 (`9d45e690b8`) and #12 (`34fb954ee6`). Credential strategy selection, health metadata and environment seeding now follow the upstream split under `agent/credential_pool/`.
 
 ## Ownership and retirement criteria
 
@@ -48,7 +48,7 @@ The restart case exits a subprocess from inside a fake transport before cleanup 
 
 ## Next integration check
 
-Compare `git diff --name-only 1987c06f77..upstream/main` with the files in the local patch before each sync. Check the actual merge result with the fork workflow. Retire fork code when upstream passes the same behavioral cases. Keep native import checks separate from fallback parity. Record token timing and traced allocation with `python -m evals.agent_runtime_benchmark`. Timing and total process memory depend on the machine.
+Compare `git diff --name-only ba1da9d8af..upstream/main` with the files in the local patch before each sync. Check the actual merge result with the fork workflow. Retire fork code when upstream passes the same behavioral cases. Keep native import checks separate from fallback parity. Record token timing and traced allocation with `python -m evals.agent_runtime_benchmark`. Timing and total process memory depend on the machine.
 
 A local SQLite probe measured medians of 41.75 ms for 20 individual inserts and 3.32 ms for one batch over five samples with readback. The turn writer already batches messages. Three schema probes previously loaded an absent credential pool six times. The shared absence cache now limits this to one load per profile per traversal.
 

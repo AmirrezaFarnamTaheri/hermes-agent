@@ -10,7 +10,7 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional, cast
 
 import hermes_cli.auth as auth_mod
 from agent.credential_persistence import is_borrowed_credential_source
@@ -1153,11 +1153,11 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 # it here emptied the pool for ~120 sessions. The caller's retry re-syncs once the winner persisted.
                 logger.debug("Nous refresh skipped: auth store lock busy; not benching entry")
                 return entry
-            if isinstance(exc, auth_mod.AuthError) and auth_mod._is_terminal_nous_refresh_error(exc):
+            if auth_mod._is_terminal_nous_refresh_error(exc):
                 logger.warning(
                     "Nous refresh token is terminally invalid (%s); clearing local token state. "
                     "Re-run 'hermes auth add nous' to sign in again.", exc)
-                self._clear_terminal_nous_state(entry, exc)
+                self._clear_terminal_nous_state(entry, cast(auth_mod.AuthError, exc))
                 self._quarantine_sources(
                     entry,
                     {auth_mod.NOUS_DEVICE_CODE_SOURCE, f"manual:{auth_mod.NOUS_DEVICE_CODE_SOURCE}"},
