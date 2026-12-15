@@ -53,7 +53,9 @@ def switch_deferred_by_reset(agent, reason: FailoverReason | None, reset_at) -> 
         threshold = FallbackSection.from_config(load_config()).min_switch_reset_seconds
     except Exception:
         return False
-    if threshold <= 0:
+    if getattr(agent, "_primary_runtime", None) and not _on_primary_route(agent):
+        return False
+    if not math.isfinite(threshold) or threshold <= 0:
         return False
     delay = _provider_reset_delay(reset_at)
     if delay is None or delay >= threshold:
@@ -100,9 +102,13 @@ def _arm_rate_limit_cooldown(
         backoff_seconds = math.ceil(provider_delay)
         source = "provider reset"
     else:
-        backoff_seconds = min(60 * (2 ** backoff_count), 14400)
+        backoff_seconds = min(60 * (2 ** min(8, backoff_count)), 14400)
         source = "exponential fallback"
-    agent._rate_limited_until = hermes_time.deadline_clock() + backoff_seconds
+    now = hermes_time.deadline_clock()
+    existing = getattr(agent, "_rate_limited_until", 0) or 0
+    if isinstance(existing, (float, int)) and existing > now + backoff_seconds:
+        return math.ceil(existing - now)
+    agent._rate_limited_until = now + backoff_seconds
     logging.info(
         "Rate-limit backoff level %d: cooldown %d s (%.1f min, backoff#%d, %s)",
         backoff_count, backoff_seconds, backoff_seconds / 60, backoff_count + 1, source,

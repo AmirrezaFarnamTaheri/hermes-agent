@@ -65,3 +65,39 @@ def test_primary_429_still_benches_the_primary():
 
     assert getattr(agent, "_rate_limited_until", 0) > 0
     assert agent._restore_primary_runtime() is False
+
+
+def test_later_failure_cannot_shorten_existing_provider_cooldown():
+    from types import SimpleNamespace
+    from agent.fallback_cooldown import _arm_rate_limit_cooldown
+
+    agent = SimpleNamespace(_rate_limited_until=50000, _rate_limit_backoff_count=100000)
+    with patch("hermes_time.deadline_clock", return_value=100):
+        assert _arm_rate_limit_cooldown(agent, FailoverReason.rate_limit) == 49900
+    assert agent._rate_limited_until == 50000
+
+
+@pytest.mark.parametrize(("model", "url", "same_route"), [
+    ("primary-model", _PRIMARY_URL, True),
+    ("other-model", _PRIMARY_URL, False),
+    ("primary-model", _FALLBACK_URL, False),
+])
+def test_persistent_model_switch_scopes_cooldown(model, url, same_route):
+    from agent.fallback_cooldown import _arm_rate_limit_cooldown
+
+    agent = _agent([])
+    with (
+        patch("hermes_time.deadline_clock", return_value=100),
+        patch("agent.fallback_cooldown._provider_reset_delay", side_effect=[14400, 120]),
+        patch("agent.model_metadata.get_model_context_length", return_value=200_000),
+        patch.object(agent, "_create_openai_client", return_value=MagicMock()),
+    ):
+        assert _arm_rate_limit_cooldown(agent, FailoverReason.rate_limit) == 14400
+        agent.switch_model(model, "custom", api_key="sk-test", base_url=url,
+                           api_mode="chat_completions")
+        if not same_route:
+            assert agent._rate_limited_until == 0
+            assert agent._rate_limit_backoff_count == 0
+        expected = 14400 if same_route else 120
+        assert _arm_rate_limit_cooldown(agent, FailoverReason.rate_limit) == expected
+        assert agent._rate_limited_until == 100 + expected

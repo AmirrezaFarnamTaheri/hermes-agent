@@ -272,6 +272,11 @@ export function currentShellWording(): ShellWording {
  *  the redesign overlay when asked, then every registration layered on.
  *  Memoized per (locale, shell) and registry version. */
 export function resolveTranslations(locale: Locale, shell: ShellWording = currentShellWording()): Translations {
+  // Unknown ids share the fallback, even when requested by transient plugin packs.
+  if (!isBundledLocale(locale) && !entries.has(locale)) {
+    return shell === 'redesign' ? redesignCatalog('en', TRANSLATIONS.en) : TRANSLATIONS.en
+  }
+
   const version = $appLocaleVersion.get()
   const cacheKey = `${shell}:${locale}`
   const cached = resolved.get(cacheKey)
@@ -280,7 +285,10 @@ export function resolveTranslations(locale: Locale, shell: ShellWording = curren
     return cached.value
   }
 
-  let value = shell === 'redesign' ? redesignCatalog(locale, baseCatalog(locale)) : baseCatalog(locale)
+  let value =
+    shell === 'redesign'
+      ? redesignCatalog(isBundledLocale(locale) ? locale : 'en', baseCatalog(locale))
+      : baseCatalog(locale)
 
   for (const entry of entries.get(locale) ?? []) {
     if (entry.translations) {
@@ -305,5 +313,7 @@ export function resetAppLocaleRegistry(): void {
 /** The string trees every source registered for `locale`, in arrival order (last wins). For layers
  *  that resolve their own slice of a pack, such as the redesigned shell's copy modules. */
 export function registeredTranslations(locale: string): Record<string, unknown>[] {
-  return (entries.get(normalizeLocaleId(locale)) ?? []).flatMap(entry => (entry.translations ? [entry.translations] : []))
+  return (entries.get(normalizeLocaleId(locale)) ?? []).flatMap(entry =>
+    entry.translations ? [entry.translations] : []
+  )
 }

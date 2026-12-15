@@ -64,6 +64,8 @@ class GoalGate:
     # Add-time digests of ``/goal gate add --freeze`` paths; compression must carry them or the
     # child session's gate would silently stop guarding its tests.
     frozen: dict[str, str] = field(default_factory=dict)
+    last_checked_turn: Optional[int] = None
+    last_checked_round: Optional[int] = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -81,6 +83,8 @@ class GoalGate:
             attempts=int(data.get("attempts") or 0),
             last_exit_code=(int(data["last_exit_code"]) if data.get("last_exit_code") is not None else None),
             last_output_tail=str(data.get("last_output_tail") or ""),
+            last_checked_round=(int(data["last_checked_round"]) if data.get("last_checked_round") is not None else None),
+            last_checked_turn=(int(data["last_checked_turn"]) if data.get("last_checked_turn") is not None else None),
         )
 
 
@@ -90,10 +94,11 @@ class GoalState:
     goal: str
     status: str = "active"          # active | paused | done | cleared
     turns_used: int = 0
+    round: int = 0
     max_turns: int = DEFAULT_MAX_TURNS
     created_at: float = 0.0
     last_turn_at: float = 0.0
-    last_verdict: Optional[str] = None        # "done" | "blocked" | "continue" | "wait" | "skipped"
+    last_verdict: Optional[str] = None        # "done" | "blocked" | "continue" | "wait" | "skipped" | "gate_failed"
     last_reason: Optional[str] = None
     paused_reason: Optional[str] = None       # why we auto-paused (budget, etc.)
     consecutive_parse_failures: int = 0       # judge-output parse failures in a row
@@ -127,7 +132,7 @@ class GoalState:
     def from_json(cls, raw: str) -> GoalState:
         data = json.loads(raw)
         raw_subgoals = data.get("subgoals") or []
-        ints = {k: int(data.get(k) or 0) for k in ("turns_used", "consecutive_parse_failures", "consecutive_transport_failures", "waiting_on_delegations")}
+        ints = {k: int(data.get(k) or 0) for k in ("turns_used", "round", "consecutive_parse_failures", "consecutive_transport_failures", "waiting_on_delegations")}
         floats = {k: float(data.get(k) or 0.0) for k in ("created_at", "last_turn_at", "waiting_until", "waiting_since")}
         return cls(
             goal=data.get("goal", ""),

@@ -65,10 +65,12 @@ def apply_launch_yolo(session_key: str) -> None:
     if not session_key or approval._YOLO_MODE_FROZEN:
         return
     with approval._lock:
-        if session_key in approval._launch_yolo_applied:
+        key = approval._session_grant_key(session_key)
+        if key in approval._launch_yolo_applied:
             return
-        approval._launch_yolo_applied.add(session_key)
-    approval.enable_session_yolo(session_key)
+        approval._launch_yolo_applied.add(key)
+        approval._session_yolo.add(key)
+    approval._release_permission_mode_dependents(session_key)
 
 
 def restore_gateway_yolo(session_key: str, persisted: Optional[bool], *, launch: bool = False) -> None:
@@ -84,10 +86,14 @@ def restore_gateway_yolo(session_key: str, persisted: Optional[bool], *, launch:
             apply_launch_yolo(session_key)
         return
     with approval._lock:
-        if session_key in approval._launch_yolo_applied:
+        key = approval._session_grant_key(session_key)
+        if key in approval._launch_yolo_applied:
             return  # after restoration, the live toggle remains authoritative in this process
-        approval._launch_yolo_applied.add(session_key)
-        (approval._session_yolo.add if persisted else approval._session_yolo.discard)(session_key)
+        approval._launch_yolo_applied.add(key)
+        changed = (key in approval._session_yolo) != persisted
+        (approval._session_yolo.add if persisted else approval._session_yolo.discard)(key)
+    if changed:
+        approval._release_permission_mode_dependents(session_key)
 
 
 def transfer_session_yolo(old_key: str, new_key: str) -> None:

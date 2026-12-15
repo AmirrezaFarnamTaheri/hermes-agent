@@ -523,6 +523,7 @@ def portable_plugin_manifest(child: Path, source: str, prefix: str) -> PluginMan
     return PluginManifest(
         name=data["name"], version=data.get("version", ""), description=data.get("description", ""),
         author=_display_author(data.get("author", "")), source=source, path=str(child), key=key,
+        requires_hermes=str(manifest_hermes_extension(data).get("requires_hermes") or "").strip(),
         portable=True, data_namespace=_portable_data_namespace(key),
         config_schema=_config_schema_entries(key, manifest_config_schema(data)),
         config_keys=manifest_config_keys(manifest_hermes_extension(data), key),

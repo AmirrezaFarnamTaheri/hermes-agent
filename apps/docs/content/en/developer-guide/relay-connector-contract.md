@@ -822,3 +822,20 @@ Changes take effect on gateway restart; no connector involvement.
   coordinated update of both repos and a version bump.
 - The connector's first PR references the commit SHA of this file it implements
   against.
+
+## Interrupted managed Gmail sends
+
+For SEND_EMAIL and GMAIL_SEND_EMAIL with both turn and tool call IDs, Hermes
+reserves a profile-local receipt before dispatch. A replay of the same call
+and position is blocked while the outcome is uncertain. A fresh call ID has
+no such protection. Check Gmail Sent before submitting another call.
+
+Stop the original sender. In the same profile run
+`python -m tools.connectors.gateway.receipts` to list outstanding IDs and
+local reservation times. If the operation can be identified and independently
+verified, after at least two minutes run
+`python -m tools.connectors.gateway.receipts --resolve ID sent` or
+`python -m tools.connectors.gateway.receipts --resolve ID not-sent`.
+The latter releases the reservation without dispatching anything. Leave
+ambiguous records unresolved. The store holds up to 1024 records. Confirmed
+records become eligible for removal after seven days.

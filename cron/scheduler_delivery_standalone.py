@@ -13,6 +13,7 @@ import concurrent.futures
 import contextvars
 import functools
 import logging
+import uuid
 from typing import TYPE_CHECKING, Any, Optional
 
 from gateway.session_context import mask_session_context
@@ -132,7 +133,11 @@ def _queue_for_live_reconnect(t: _TargetDelivery, content: str, media_files: lis
         if not retryable_live_rejection or not ledger_enabled():
             return
         session_key = f"cron:{t.platform_name}:{t.chat_id}" + (f":{t.thread_id}" if t.thread_id else "")
-        obligation_id = compute_obligation_id(session_key, f"job:{t.job.get('id', '?')}", content)
+        # The durable execution identity survives queue handoff and distinguishes
+        # recurring runs with identical output. Direct callers reuse a per-run dict ID.
+        run_id = t.job.get("execution_id") or t.job.setdefault("_delivery_run_id", uuid.uuid4().hex)
+        obligation_id = compute_obligation_id(
+            session_key, f"job:{t.job.get('id', '?')}:execution:{run_id}", content)
         record_obligation(
             obligation_id=obligation_id, session_key=session_key, platform=t.platform_name,
             chat_id=str(t.chat_id), thread_id=t.thread_id, content=content,

@@ -11,6 +11,9 @@ untouched; f-string interpolation does not re-parse them, so braces in them are 
 UNVERIFIED_SECTION_HEADING = "## Unverified / Working Hypotheses"
 
 EPISTEMIC_STANCE_RULE = (
+    "Preserve the latest constraints, revoked permissions and unresolved external actions. "
+    "Keep verification results linked to the checked revision and artifact references. "
+    "Label unknown outcomes for reconciliation before retrying. "
     "Never restate an uncertain claim (suspicion, hypothesis, unverified inference) as fact: list "
     f'each under {UNVERIFIED_SECTION_HEADING} as "UNVERIFIED: <claim> — <basis>". '
 )

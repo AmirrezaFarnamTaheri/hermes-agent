@@ -123,10 +123,12 @@ class DeliveryObligationVerbs:
                    (obligation_id, session_key, platform, chat_id, thread_id,
                     content, state, attempts, created_at, updated_at,
                     owner_pid, owner_started_at, adapter_profile, routing_metadata)
-                   VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?)""",
+                   SELECT ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?
+                   WHERE NOT EXISTS (SELECT 1 FROM delivery_obligations
+                                     WHERE obligation_id=? AND state='delivered')""",
                 (obligation_id, session_key, platform, str(chat_id), str(thread_id) if thread_id else None,
                  content, now, now, pid, started, str(adapter_profile).strip() if adapter_profile else "default",
-                 routing_metadata))
+                 routing_metadata, obligation_id))
             _prune_unlocked(conn, now)
         with translated():
             self._obligation_write(_do)
@@ -158,7 +160,7 @@ class DeliveryObligationVerbs:
             conn.execute(
                 """UPDATE delivery_obligations
                    SET state=?, updated_at=?, last_error=?
-                   WHERE obligation_id=?""",
+                   WHERE obligation_id=? AND state <> 'delivered'""",
                 (state, time.time(), error[:500] if error else None, obligation_id))
         with translated():
             self._obligation_write(_do)

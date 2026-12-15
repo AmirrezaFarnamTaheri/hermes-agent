@@ -112,3 +112,11 @@ def test_ensure_panel_skipped_off_macos(status_file, tmp_path, monkeypatch):
 
     assert called == []
     assert update_stage.UI_SPAWNED_ENV not in os.environ
+
+
+def test_panel_detection_reads_the_last_decoded_characters(tmp_path):
+    log = tmp_path / "desktop.log"
+    log.write_bytes(b"status panel pid=123\n" + "界".encode() * 20000 + b"\r\ndone")
+    tail = update_stage._log_tail(log)
+    assert tail == "界" * 7995 + "\ndone"
+    assert not update_stage._ui_present_in_log(tail)

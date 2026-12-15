@@ -1124,8 +1124,20 @@ def _memory_turn_start_and_prefetch(
     """Notify memory providers of the new turn, then prefetch external memory once
     before the tool loop (skipped on trivial prompts with no semantic signal).
     Returns the prefetch text (``""`` when nothing was injected)."""
+    project = ""
+    if (getattr(agent, "platform", None) == "cli" and getattr(agent, "_memory_enabled", False)
+            and getattr(agent, "_memory_store", None) and not getattr(agent, "_delegate_depth", 0)):
+        from agent.runtime_cwd import resolve_agent_cwd
+        from agent.system_prompt import _agent_home
+        from hermes_cli.project_memory import project_recall
+        from hermes_constants import get_hermes_home
+        from tools.context import host_feature_enabled
+
+        if host_feature_enabled("builtin_memory") and _agent_home(agent) in (None, get_hermes_home()):
+            with suppress(OSError, ValueError):
+                project = project_recall(resolve_agent_cwd())
     if not agent._memory_manager:
-        return ""
+        return project
     _query = _memory_query_text(original_user_message)
     # The author rides along so a provider can attribute THIS turn, not whoever opened the session.
     _author = turn_author if isinstance(turn_author, dict) else {}
@@ -1148,7 +1160,7 @@ def _memory_turn_start_and_prefetch(
             _recall_indicator = agent._memory_manager.describe_recall()
             if _recall_indicator:
                 agent._emit_status(_recall_indicator)
-    return ext_prefetch_cache
+    return "\n".join(filter(None, (ext_prefetch_cache, project)))
 
 
 def _stamp_api_content_sidecar(

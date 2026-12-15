@@ -1,0 +1,99 @@
+import json
+
+import pytest
+
+from evals.evo_skills.paired import compare
+
+
+def test_replay_flags_duplicates_and_counts_failed_attempt_cost(tmp_path):
+    def write(name, rows):
+        path = tmp_path / name
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        return path
+
+    cases = [dict(case=k, fixture="v1", expected="ok", effects=["save"]) for k in ("a", "b", "c")]
+    oracle = write("oracle", cases)
+    runs = [dict(case=k, fixture="v1", observed="ok", effects=["save"], claimed_done=True,
+                 cost_micros=3, elapsed_ms=10) for k in ("a", "b", "c")]
+    base = write("base", runs)
+    trial = write("trial", [runs[0], dict(runs[1], effects=["save", "save"]),
+                            dict(runs[2], observed="missing", elapsed_ms=100)])
+    report = compare(oracle, base, trial)
+    assert report["regressions"] == ["b", "c"]
+    assert report["candidate"]["review_required"] == ["b", "c"]
+    assert report["candidate"]["cost_micros_per_success"] == 9
+    assert report["candidate"]["p95_ms"] == 100
+    for invalid in (runs[:1], runs + runs, [dict(r, effects=[True]) for r in runs], [dict(r, fixture="v2") for r in runs]):
+        with pytest.raises(ValueError):
+            compare(oracle, base, write("bad", invalid))
+
+
+def test_staged_trial_prevents_failed_and_changed_promotions(tmp_path, monkeypatch):
+    from approval import write_approval as wa
+    from hermes_cli import write_approval_commands as cmd
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    proposal = wa.stage_write("skills", {"action": "create", "name": "demo"}, summary="trial", origin="foreground")
+    pid = proposal["id"]
+    oracle, baseline, candidate = [tmp_path / name for name in ("oracle", "baseline", "candidate")]
+    oracle.write_text(json.dumps(dict(case="a", fixture="v1", expected="ok", effects=[])))
+    row = dict(case="a", fixture="v1", observed="ok", effects=[], claimed_done=True,
+               cost_micros=1, elapsed_ms=2, proposal_sha256=wa.skill_candidate_digest(proposal))
+    baseline.write_text(json.dumps(row))
+    applied = []
+
+    def apply(*args):
+        applied.append(args)
+        return True, "", {"success": True}
+
+    monkeypatch.setattr(cmd, "_apply_one", apply)
+    for outcome in ("failed", "ok"):
+        candidate.write_text(json.dumps(dict(row, observed=outcome)))
+        compare(oracle, baseline, candidate, pending_skill=pid)
+        if outcome == "failed":
+            assert "Approved 0" in (cmd.handle_pending_subcommand("skills", ["approve", "all"]) or "")
+    assert "1/1" in (cmd.handle_pending_subcommand("skills", ["pending"]) or "")
+    path = wa._pending_path("skills", pid)
+    original = path.read_bytes()
+    changed = json.loads(original)
+    changed["payload"]["name"] = "other"
+    path.write_text(json.dumps(changed))
+    assert "Approved 0" in (cmd.handle_pending_subcommand("skills", ["approve", pid]) or "")
+    assert not applied
+    path.write_bytes(original)
+    assert "Approved 1" in (cmd.handle_pending_subcommand("skills", ["approve", pid]) or "")
+    assert len(applied) == 1
+
+
+def test_interrupted_trial_survives_bulk_rejection(tmp_path, monkeypatch):
+    from approval import write_approval as wa
+    from hermes_cli import write_approval_commands as cmd
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    record = wa.stage_write("skills", {"action": "create"}, summary="trial", origin="foreground")
+    for count in (True, -1, 2):
+        with pytest.raises(ValueError, match="counts"):
+            wa.record_skill_trial(record["id"], wa.skill_candidate_digest(record), count, 1)
+    path = wa._pending_path("skills", record["id"])
+    record["trial"] = True
+    wa.atomic_json_write(path, record)
+    assert not cmd._apply_reviewed("skills", record, None)[0]
+    wa.atomic_json_write(path, dict(record, applying=True))
+    assert "by ID" in cmd._reject("skills", ["all"])
+    assert path.exists()
+
+
+def test_offline_escalation_charges_both_attempts_and_skips_unapproved_or_unsafe(tmp_path):
+    oracle, baseline, candidate = [tmp_path / name for name in ("oracle", "baseline", "candidate")]
+    cases = [dict(case=k, fixture="v1", expected="ok", effects=[], escalation_allowed=k != "b") for k in "abcd"]
+    first = [dict(case=k, fixture="v1", observed="failed", effects=["save"] if k == "c" else [],
+                  claimed_done=False, cost_micros=5 if k == "d" else 3, elapsed_ms=10) for k in "abcd"]
+    second = [dict(r, effects=[], observed="ok", cost_micros=4) for r in first]
+    for path, rows in ((oracle, cases), (baseline, first), (candidate, second)):
+        path.write_text("\n".join(map(json.dumps, rows)))
+    result = compare(oracle, baseline, candidate, escalation_budget_micros=7)["adaptive"]
+    assert result["escalated"] == ["a"]
+    assert result["verified"] == 1
+    assert result["cost_micros_per_success"] == 18
+    assert result["p95_ms"] == 20
+    assert result["review_required"] == ["c"]

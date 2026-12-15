@@ -396,9 +396,10 @@ def _memoized_search(provider, query: str, limit: int) -> dict:
             # Re-check inside the lock: a concurrent identical call may have stored.
             response_data = search_memo.lookup(provider.name, query, limit)
             if response_data is None:
+                generation = search_memo.generation()
                 response_data, was_rescued = _paid_search()
                 if not was_rescued:
-                    search_memo.store(provider.name, query, limit, response_data)
+                    search_memo.store(provider.name, query, limit, response_data, generation=generation)
     return slice_search_response(response_data, limit)
 
 

@@ -26,3 +26,44 @@ Scope limits: single-process warm path; the system-prompt skill index
 (`agent/prompt_builder.py`) and the legacy flat-`<name>.md` `rglob` walk inside
 `_collect_skill_candidates` are unchanged (the rglob is now the largest remaining cost on
 the stress tree).
+
+## Compare recorded task outcomes
+
+Run `python -m evals.evo_skills.paired oracle.jsonl baseline.jsonl candidate.jsonl`
+on sanitized, held-out fixtures. Freeze the inputs and expected results independently
+of the model. Record one row per case per arm including all retries. Use fixture
+digests for identity, normalized artifact hashes for observations and ordered
+effect IDs from a simulated tool recorder. Never replay live writes.
+
+An example oracle row and the corresponding run row follow.
+
+```jsonl
+{"case":"resume","fixture":"v1","expected":"saved","effects":["commit-A"]}
+{"case":"resume","fixture":"v1","observed":"saved","effects":["commit-A"],"claimed_done":true,"cost_micros":20,"elapsed_ms":50}
+```
+
+Exit 2 indicates invalid input. Exit 1 flags regressions, mismatched effects,
+false completion or zero verified cases. Exit 0 still requires review of remaining
+failures, cost and latency before promotion. The command never changes active skills.
+
+### Review a staged skill
+
+An operator can attach offline evidence to an existing pending change with
+`python -m evals.evo_skills.paired oracle.jsonl baseline.jsonl candidate.jsonl --pending-skill ID`.
+Before the trial, use `approval.write_approval.skill_candidate_digest(record)` on
+the staged record from `get_pending("skills", ID)`. Record that digest in each
+candidate row as `proposal_sha256`. Keep the same profile for recording and review.
+
+Once a trial is attached, `/skills pending` shows the verified count. Both individual
+and bulk approval refuse partial results or a changed proposal. Rerun the evaluation
+after a correction. Passing still requires human approval and the usual skill checks.
+The digest binds the proposed operation, not the underlying workspace. The operator
+is responsible for independent fixtures and trustworthy recorded results.
+
+For an offline routing experiment, replace the pending skill option with
+`--escalation-budget-micros 10000`. Set `escalation_allowed: true` only for
+fixtures where both routes have permission to see the inputs and perform the
+task. The adaptive arm uses the second recording once after an unclaimed
+baseline failure, only for effect-free cases within the combined cost limit.
+It charges both attempts and their sequential time. The oracle simulates a
+verifier. Results cannot authorize live routing or a skill promotion.

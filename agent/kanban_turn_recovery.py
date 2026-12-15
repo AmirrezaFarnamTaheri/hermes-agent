@@ -305,16 +305,20 @@ def build_recovery_nudge(result: Any, *, attempt: int, max_attempts: int,
     if isinstance(result, dict):
         error = _truncate(str(result.get("error") or result.get("final_response") or ""))
     task_id = _resolve_task_id(task_id) or "this task"
+    strategy = ("If the same step failed again, change approach within the existing permissions "
+                "or report the blocker. " if attempt > 1 else "")
     return (
         "[System: the previous turn ended UNFINISHED — the API call failed after "
         f"all retries and the turn was interrupted (recovery attempt {attempt}/{max_attempts}). "
         f"Error: {error or 'provider stream failure'}.\n\n"
-        f"Task `{task_id}` is still `running`. This is the SAME session, with your full "
-        "context — nothing you already read, wrote, or computed is lost. Do NOT start over.\n\n"
+        f"Task `{task_id}` is still `running`. This is the SAME session. "
+        "Verify saved progress. Do NOT start over.\n\n"
         "Do this immediately:\n"
         "1. If the interrupted turn was mid tool-call, re-check the on-disk state of "
         "whatever it was writing before continuing (the action may not have executed).\n"
-        "2. Continue the task from where it stopped and finish any remaining deliverable.\n"
+        "For external writes, check the remote receipt before retrying. If the outcome is unknown, "
+        "use kanban_block and record what needs reconciliation. Never repeat an unconfirmed write.\n"
+        f"2. {strategy}Continue from verified progress and check the deliverable against the current inputs.\n"
         "3. End with a terminal `kanban_complete(summary=..., artifacts=[...])` if the work "
         "is done, or `kanban_block(reason=...)` if you are blocked.]"
     )
@@ -385,6 +389,9 @@ def recover_failed_kanban_turns(
         # TOCTOU window). No proof, no retry; the caller's honest exit still applies.
         if not check():
             _emit_recovery_skipped(emit, task_id)
+            return attempts
+        result = get_result()
+        if not should_recover_turn(result, attempt=attempts - 1, task_id=task_id):
             return attempts
         turn_fn(build_recovery_nudge(result, attempt=attempts, max_attempts=max_recovery_attempts(),
                                      task_id=task_id))

@@ -302,6 +302,8 @@ def _list_payload(parent_agent: Any) -> dict[str, Any]:
     from agent.subagents.auto_resume import waiting_entries
     live = {e["subagent_id"] for e in entries}
     entries += [w for w in waiting_entries(parent_agent) if w["subagent_id"] not in live]
+    for entry in entries:
+        entry["available_actions"] = ["stop", "steer"] if entry.get("accepting_steer") else ["stop"]
     payload: dict[str, Any] = {"action": "list", "count": len(entries), "subagents": entries}
     if not entries:
         payload["note"] = (

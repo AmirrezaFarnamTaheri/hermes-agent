@@ -22,6 +22,14 @@ def _fmt_pending_list(subsystem: str) -> str:
     for r in records:
         origin = r.get("origin", "foreground")
         tag = " [auto]" if origin == "background_review" else ""
+        if subsystem == wa.SKILLS and "trial" in r:
+            trial = r["trial"]
+            if isinstance(trial, dict) and wa.valid_trial_counts(trial.get("verified"), trial.get("cases")):
+                tag += f" [offline trial {trial['verified']}/{trial['cases']}]"
+            else:
+                tag += " [invalid trial — re-evaluate]"
+        if r.get("applying"):
+            tag += " [outcome unknown — verify before rejecting or recreating]"
         lines.append(f"  {r['id']}{tag}  {r.get('summary', '')}")
         if subsystem == wa.MEMORY:
             lines.extend(f"      {line}" for line in _matched_entries(r["payload"]))
@@ -78,9 +86,8 @@ def _approve(subsystem: str, rest: list[str], memory_store) -> str:
 
     applied, failed, overwritten, patched, removed = 0, [], [], [], []
     for rec in targets:
-        ok, msg, result = _apply_one(subsystem, rec, memory_store)
+        ok, msg, result = _apply_reviewed(subsystem, rec, memory_store)
         if ok:
-            wa.discard_pending(subsystem, rec["id"])
             applied += 1
             overwritten.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "replaced"))
             patched.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "patched"))
@@ -125,13 +132,45 @@ def _matched_entries(payload) -> list[str]:
             for op in destructive_ops(payload)]
 
 
+def _apply_reviewed(subsystem, rec, memory_store):
+    """Serialize review with reject and leave an interruption visible across restart."""
+    with wa.pending_lock(subsystem):
+        current = wa.get_pending(subsystem, rec["id"])
+        if current != rec or not current:
+            return False, "Pending write changed or was withdrawn. Review it again.", {}
+        if subsystem == wa.MEMORY and memory_store is None:
+            return False, "memory store unavailable", {}
+        if current.get("applying"):
+            return False, "Outcome unknown. Check the target before rejecting and recreating.", {}
+        if subsystem == wa.SKILLS and "trial" in current:
+            trial = current["trial"]
+            if (not isinstance(trial, dict) or not wa.valid_trial_counts(trial.get("verified"), trial.get("cases"))
+                    or trial.get("digest") != wa.skill_candidate_digest(current)
+                    or not trial.get("cases") or trial.get("verified") != trial["cases"]):
+                return False, "Re-evaluate the exact skill proposal. All recorded cases must pass.", {}
+        path = wa._pending_path(subsystem, rec["id"])
+        wa.atomic_json_write(path, {**rec, "applying": True}, mode=0o600, fsync_dir=True)
+        ok, msg, result = _apply_one(subsystem, rec, memory_store)
+        if ok:
+            wa.discard_pending(subsystem, rec["id"])
+        elif result and (
+            subsystem != wa.SKILLS
+            or result.get("no_effect") is True
+            or result.get("rollback_completed") is True
+            or (current.get("payload", {}).get("operations") is None
+                and result.get("rollback_completed") is not False)
+        ):
+            # A batch must explicitly establish no effect or successful rollback.
+            # An exception or failed rollback stays fenced.
+            wa.atomic_json_write(path, current, mode=0o600, fsync_dir=True)
+        return ok, msg, result
+
+
 def _apply_one(subsystem: str, rec, memory_store):
     """``(ok, error, result)`` — *result* is the applier's full payload (empty on exceptions)."""
     payload = rec.get("payload", {})
     try:
         if subsystem == wa.MEMORY:
-            if memory_store is None:
-                return False, "memory store unavailable", {}
             from tools.memory_tool import apply_memory_pending
             result = apply_memory_pending(payload, memory_store)
         else:
@@ -147,7 +186,11 @@ def _reject(subsystem: str, rest: list[str]) -> str:
         return _usage(subsystem)
     target = rest[0]
     if target.lower() == "all":
-        n = sum(1 for rec in wa.list_pending(subsystem) if wa.discard_pending(subsystem, rec["id"]))
+        with wa.pending_lock(subsystem):
+            records = wa.list_pending(subsystem)
+            n = sum(1 for rec in records if not rec.get("applying") and wa.discard_pending(subsystem, rec["id"]))
+            if any(rec.get("applying") for rec in records):
+                return f"Rejected {n} pending writes. Verify interrupted writes and reject each by ID."
         return f"Rejected {n} pending {subsystem} write(s)."
     if wa.discard_pending(subsystem, target):
         return f"Rejected pending {subsystem} write '{target}'."

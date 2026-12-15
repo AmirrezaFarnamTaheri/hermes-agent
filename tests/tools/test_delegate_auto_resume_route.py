@@ -130,3 +130,20 @@ def test_a_spawn_pause_holds_resumes_without_claiming_or_building_a_stand_in(tmp
         set_spawn_paused(False)
     state, _pinned, record = _db_rows(parent)[sid]
     assert built == [] and (state, record.get("auto_attempts", 0), record.get("auto_off")) == ("resumable", 0, None)
+
+
+def test_pause_mid_tick_and_equivalent_endpoint_order(monkeypatch):
+    from agent.subagents import auto_resume as ar, registry, resumable
+    rows = [dict(subagent_id=str(i), endpoint=e) for i, e in enumerate(
+        ({"a": 1, "b": 2}, {"b": 2, "a": 1}, {"a": 3}))]
+    monkeypatch.setattr(resumable, "retry_hand_backs", lambda: None)
+    monkeypatch.setattr(ar, "enabled", lambda: True)
+    monkeypatch.setattr(ar, "_candidates", lambda now: rows)
+    monkeypatch.setattr(ar, "_verdict", lambda r, now: ("run", {}))
+    started = []
+    monkeypatch.setattr(ar, "_resume", lambda r, unit, start: started.append(r) or "resumed")
+    monkeypatch.setattr(registry, "is_spawn_paused", lambda: False)
+    assert ar.tick(lambda *_: None, capacity=3) == ["0", "2"]
+    started.clear()
+    monkeypatch.setattr(registry, "is_spawn_paused", lambda: bool(started))
+    assert ar.tick(lambda *_: None, capacity=3) == ["0"]

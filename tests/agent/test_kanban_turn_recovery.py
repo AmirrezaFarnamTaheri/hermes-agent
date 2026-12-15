@@ -713,3 +713,12 @@ def test_goal_mode_continues_after_a_successful_authorized_recovery(owner_worker
     assert run() == 0
     assert len(entered) == 2
     assert [call["first_response"] for call in goal_spy] == ["done"]
+
+
+def test_recheck_settlement_after_backoff(clear_kanban_env):
+    clear_kanban_env.setenv("HERMES_KANBAN_TASK", "t_probe")
+    latest = [_failed()]
+    turns = []
+    recover_failed_kanban_turns(turns.append, lambda: latest[0], claim_check=lambda: True,
+                                sleep_fn=lambda _: latest.__setitem__(0, _success()))
+    assert not turns

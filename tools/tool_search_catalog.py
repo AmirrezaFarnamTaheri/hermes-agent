@@ -147,15 +147,15 @@ _tf_version = itertools.count(1)
 def _entry_token_counts(entry: CatalogEntry) -> tuple[dict[str, int], int]:
     """Cached ``(term_freq, version)`` per entry, invalidated when ``_tokens`` changes by identity or content."""
     tokens = entry._tokens
-    tokens_tuple = tuple(tokens)
     cached = entry.__dict__.get("_tf_cache")
-    if cached is not None and cached[0] == tokens_tuple:
+    if cached is not None and cached[0] == tokens:
         return cached[1], cached[2]
     tf: dict[str, int] = {}
-    for tok in tokens_tuple:
+    snapshot = tokens.copy() if type(tokens) is list else tuple(tokens)
+    for tok in snapshot:
         tf[tok] = tf.get(tok, 0) + 1
     ver = next(_tf_version)
-    entry.__dict__["_tf_cache"] = (tokens_tuple, tf, ver)
+    entry.__dict__["_tf_cache"] = (snapshot, tf, ver)
     return tf, ver
 
 
@@ -203,17 +203,17 @@ def _build_search_index(catalog: list[CatalogEntry]) -> _SearchIndex:
 
 def _cached_search_index(catalog: list[CatalogEntry]) -> _SearchIndex:
     """1-slot thread-local index cache using weakrefs so stale catalogs never stay pinned."""
-    items = [(entry, entry.name, _entry_token_counts(entry)[1]) for entry in catalog]
     cached = getattr(_thread_local, "search_index_cache", None)
     if cached is not None:
         sig_weak, index = cached
-        if len(sig_weak) == len(items) and all(
-            ref() is entry and cached_name == name and ver == cur_ver
-            for (ref, cached_name, ver), (entry, name, cur_ver) in zip(sig_weak, items)
+        if len(sig_weak) == len(catalog) and all(
+            ref() is entry and cached_name == entry.name and ver == _entry_token_counts(entry)[1]
+            for (ref, cached_name, ver), entry in zip(sig_weak, catalog)
         ):
             return index
+    signature = tuple((weakref.ref(e), e.name, _entry_token_counts(e)[1]) for e in catalog)
     index = _build_search_index(catalog)
-    _thread_local.search_index_cache = (tuple((weakref.ref(e), name, ver) for e, name, ver in items), index)
+    _thread_local.search_index_cache = (signature, index)
     return index
 
 

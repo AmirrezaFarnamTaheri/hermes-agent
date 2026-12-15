@@ -419,6 +419,21 @@ def _discovery_entry(lineage_root: Optional[str], **fields) -> dict[str, Any]:
     return entry
 
 
+def _session_ends(persistence, session_id: str, head: int, tail: int):
+    """Count active rows and hydrate only the requested ends in one consistent view."""
+    messages = persistence.messages
+    for _ in range(2):
+        with messages.read_snapshot() as consistent:
+            # The existing active-row counter probes limit + 1 in a signed 64-bit slot.
+            total = messages.assert_resume_safe(session_id, max_messages=(1 << 63) - 2, tip_only=True)
+            rows = messages.read_transcript(session_id, TranscriptRead(limit=head if total > head + tail else total))
+            if total > head + tail and tail:
+                rows += messages.read_transcript(session_id, TranscriptRead(limit=tail, latest=True))
+            if consistent() and len(rows) == min(total, head + tail):
+                return total, rows
+    raise RuntimeError("session changed during read, retry")
+
+
 def _title_match_result(persistence, query: str, current_lineage_root: Optional[str]) -> Optional[dict[str, Any]]:
     """Discovery-shaped result when the query matches a session title, else None."""
     title_query = query.strip().strip("`'\"")  # models often quote a remembered title
@@ -436,7 +451,7 @@ def _title_match_result(persistence, query: str, current_lineage_root: Optional[
                           "get_session failed for title match %s", session_id)
     if session_meta is not None and session_meta.source in _HIDDEN_SESSION_SOURCES:
         return None
-    messages = _quiet(lambda: persistence.messages.read_transcript(session_id), (),
+    total, messages = _quiet(lambda: _session_ends(persistence, session_id, 5, 3), (0, ()),
                       "get_messages failed for title match %s", session_id)
     anchor_id = messages[0].id if messages else None
     view = None if anchor_id is None else _quiet(
@@ -457,7 +472,7 @@ def _title_match_result(persistence, query: str, current_lineage_root: Optional[
         bookend_start=shape(view and view.bookend_start, messages[:3]),
         messages=shape(view and view.window, messages[:5], anchor_id, max_content_len=4000),
         bookend_end=shape(view and view.bookend_end, messages[-3:]), messages_before=view.before if view else 0,
-        messages_after=view.after if view else max(len(messages) - 5, 0), detail="full"),
+        messages_after=view.after if view else max(total - 5, 0), detail="full"),
         "_lineage_root": lineage_root}
 
 
@@ -796,15 +811,16 @@ def _read_session(persistence, session_id: str, head: int = 20, tail: int = 10, 
     meta = _get_session_meta(persistence, session_id)
     if not meta:
         return tool_error(f"session_id not found: {session_id}", success=False)
-    rows, err = _loud(lambda: persistence.messages.read_transcript(session_id), "get_messages failed for %s: %s", "failed to load session",
+    result, err = _loud(lambda: _session_ends(persistence, session_id, head, tail), "get_messages failed for %s: %s", "failed to load session",
                       session_id)
     if err:
         return err
+    total, rows = result
+    truncated = total > head + tail
     shaped = [_shape_message(m, max_content_len=_READ_MAX_CONTENT) for m in rows]
-    total, truncated = len(shaped), len(shaped) > head + tail
     return _ok(mode="read", session_id=session_id, link=_session_link(session_id, link_profile),
                session_meta=_session_meta_block(meta), message_count=total, truncated=truncated,
-               messages=shaped[:head] + shaped[-tail:] if truncated else shaped,
+               messages=shaped,
                **({"message": (f"Session has {total} messages; showing first {head} + last {tail}. "
                                "Pass around_message_id (any id above) to scroll the middle.")} if truncated else {}))
 

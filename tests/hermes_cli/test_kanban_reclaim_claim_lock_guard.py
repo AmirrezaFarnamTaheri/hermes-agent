@@ -113,3 +113,18 @@ def test_genuine_crash_still_reclaims(conn):
     assert tid in crashed
     final = conn.execute("SELECT status FROM tasks WHERE id=?", (tid,)).fetchone()
     assert final["status"] in ("ready", "blocked", "todo")
+
+
+def test_delayed_completion_cannot_replace_successor_evidence(conn):
+    tid = kb.create_task(conn, title="verify", assignee="w")
+    previous = kb.claim_task(conn, tid)
+    assert kb.reclaim_task(conn, tid)
+    current = kb.claim_task(conn, tid)
+    assert current is not None and previous is not None
+    assert current.current_run_id is not None and previous.current_run_id is not None
+    assert current.current_run_id != previous.current_run_id
+    assert not kb.complete_task(conn, tid, expected_run_id=previous.current_run_id, result="stale")
+    assert kb.complete_task(conn, tid, expected_run_id=current.current_run_id, result="verified")
+    assert not kb.complete_task(conn, tid, expected_run_id=previous.current_run_id, result="late")
+    task = kb.get_task(conn, tid)
+    assert task is not None and task.result == "verified"

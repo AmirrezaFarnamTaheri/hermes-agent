@@ -103,6 +103,14 @@ def _ui_present_in_log(log_text: str) -> bool:
     return "app window" in tail or "status panel pid=" in tail
 
 
+def _log_tail(path: Path) -> str:
+    with path.open("rb") as stream:
+        size = stream.seek(0, os.SEEK_END)
+        stream.seek(max(0, size - 4 * 8000))
+        data = stream.read(4 * 8000)
+    return data.decode("utf-8-sig", "replace").replace("\r\n", "\n").replace("\r", "\n")[-8000:]
+
+
 def ensure_panel(update_root: Path) -> None:
     """Pop the native status panel when no renderer is up (macOS, old→new).
 
@@ -121,7 +129,7 @@ def ensure_panel(update_root: Path) -> None:
         return
     try:
         log = _process_home() / "logs" / "desktop-update-handoff.log"
-        if log.is_file() and _ui_present_in_log(log.read_text(encoding="utf-8-sig", errors="replace")[-8000:]):
+        if log.is_file() and _ui_present_in_log(_log_tail(log)):
             return
         import subprocess
 

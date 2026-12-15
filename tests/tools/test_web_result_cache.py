@@ -320,7 +320,7 @@ def test_index_eviction_keeps_newest(monkeypatch, _isolated_cache):
     monkeypatch.setattr(wrc, "_INDEX_MAX_ENTRIES", 3)
     now = time.time()
     index = {
-        f"digest{i}": {"url": f"u{i}", "file": "f", "fetched_at": now + i}
+        f"digest{i}": {"url": f"u{i}", "file": "f", "bytes": 1, "fetched_at": now + i}
         for i in range(6)
     }
     wrc._save_index(index)
@@ -336,3 +336,96 @@ def test_ttl_clamping(monkeypatch):
     assert wrc.ttl_seconds() == 1440 * 60.0   # ceiling 24h
     monkeypatch.setattr(wrc, "_web_config", lambda: {"cache_ttl_minutes": "bogus"})
     assert wrc.ttl_seconds() == 20 * 60.0     # default on garbage
+
+
+def test_pending_flight_survives_churn_and_clear():
+    memo = SearchMemo()
+    pending = memo.flight_lock("p", "q", 5)
+    for i in range(257):
+        memo.flight_lock("p", str(i), 5)
+    with pending:
+        assert memo.flight_lock("p", "q", 5) is pending
+        memo.clear()
+        assert memo.flight_lock("p", "q", 5) is pending
+
+
+def test_search_memo_bounds_and_invalidation(monkeypatch):
+    memo = SearchMemo()
+    monkeypatch.setattr(wrc, "_SEARCH_MAX_ENTRIES", 2, raising=False)
+    for q in "abc":
+        memo.store("p", q, 5, _ok_response())
+    assert memo.lookup("p", "a", 5) is None
+    generation = memo.generation()
+    memo.clear()
+    memo.store("p", "b", 5, _ok_response(), generation=generation)
+    assert memo.lookup("p", "b", 5) is None
+
+
+def test_eviction_reclaims_only_dedicated_bodies(_isolated_cache, monkeypatch):
+    monkeypatch.setattr(wrc, "_INDEX_MAX_ENTRIES", 2)
+    spill = _isolated_cache / "user.md"
+    spill.write_text("keep")
+    for key in "abc":
+        assert extract_cache_put(f"https://example.org/{key}", key)
+    assert len(list(_isolated_cache.glob("*.cache.md"))) == 2
+    assert extract_cache_get("https://example.org/a") is None
+    hit = extract_cache_get("https://example.org/c")
+    assert hit is not None and hit["content"] == "c"
+    assert spill.read_text() == "keep"
+
+
+def test_profile_bound_and_byte_limited_search(monkeypatch):
+    memo = SearchMemo()
+    monkeypatch.setattr(wrc, "hermes_home_key", lambda: "first")
+    memo.store("p", "q", 5, _ok_response())
+    monkeypatch.setattr(wrc, "hermes_home_key", lambda: "second")
+    assert memo.lookup("p", "q", 5) is None
+    monkeypatch.setattr(wrc, "_SEARCH_MAX_BYTES", 32)
+    memo.store("p", "q", 5, _ok_response())
+    assert memo.lookup("p", "q", 5) is None
+
+
+def test_extract_byte_budget_counts_utf8_bytes(monkeypatch, _isolated_cache):
+    monkeypatch.setattr(wrc, "_EXTRACT_MAX_BYTES", 5)
+    assert extract_cache_put("https://example.org/a", "界")
+    assert extract_cache_put("https://example.org/b", "界")
+    assert extract_cache_get("https://example.org/a") is None
+    hit = extract_cache_get("https://example.org/b")
+    assert hit is not None and hit["content"] == "界"
+    assert not extract_cache_put("https://example.org/c", "界界")
+
+
+def test_search_reuses_only_own_profile(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from agent.runtime_scope import bind_profile_scope
+    from tools.web_tools import _memoized_search
+
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(a))
+    monkeypatch.setattr(wrc, "search_memo", SearchMemo())
+    provider = Mock()
+    provider.name = "test"
+    provider.search.side_effect = [_ok_response(1), _ok_response(2)]
+    for home, count in ((a, 1), (b, 2), (a, 1)):
+        with bind_profile_scope(home, hydrate_secrets=False):
+            assert len(_memoized_search(provider, "same", 5)["data"]["web"]) == count
+    assert provider.search.call_count == 2
+
+
+def test_legacy_extract_budget_uses_body_size(_isolated_cache, monkeypatch):
+    monkeypatch.setattr(wrc, "_EXTRACT_MAX_BYTES", 5)
+    url = "https://example.org/legacy"
+    assert extract_cache_put(url, "界")
+    index = wrc._load_index()
+    entry = next(iter(index.values()))
+    del entry["bytes"]
+    unrelated = _isolated_cache / "unrelated"
+    unrelated.write_bytes(b"x")
+    entry["file"] = str(unrelated)
+    (_isolated_cache / wrc._INDEX_FILENAME).write_text(json.dumps(index))
+    assert extract_cache_put("https://example.org/new", "界")
+    assert len(wrc._load_index()) == 1
+    assert len(list(_isolated_cache.glob("*.cache.md"))) == 1
+    assert unrelated.read_bytes() == b"x"
