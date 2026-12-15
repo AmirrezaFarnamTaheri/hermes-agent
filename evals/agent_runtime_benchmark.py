@@ -6,7 +6,6 @@ Run via:
 
 from __future__ import annotations
 
-import copy
 import json
 import os
 import statistics
@@ -18,6 +17,8 @@ import tracemalloc
 from pathlib import Path
 from typing import Callable
 
+from hermes_platform.host.facts import os_family
+
 
 def _rss_bytes_script() -> str:
     return (
@@ -27,7 +28,7 @@ def _rss_bytes_script() -> str:
         "dt = (time.perf_counter() - t0) * 1000.0; "
         "rss = 0; "
         "\ntry:\n"
-        "  if sys.platform == 'win32':\n"
+        "  from hermes_platform.host.facts import os_family\n  if os_family() == 'win32':\n"
         "    class PMC(ctypes.Structure):\n"
         "      _fields_ = [('cb', ctypes.c_ulong), ('PageFaultCount', ctypes.c_ulong), "
         "('PeakWorkingSetSize', ctypes.c_size_t), ('WorkingSetSize', ctypes.c_size_t), "
@@ -41,7 +42,7 @@ def _rss_bytes_script() -> str:
         "    if psapi.GetProcessMemoryInfo(h, ctypes.byref(p), p.cb):\n"
         "      rss = int(p.WorkingSetSize)\n"
         "  else:\n"
-        "    import resource; rss = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024\n"
+        "    import resource; rss = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * (1 if os_family() == 'darwin' else 1024)\n"
         "except Exception: rss = 0\n"
         "print(f'{dt:.2f}|{\"fastapi\" in sys.modules}|{\"mcp\" in sys.modules}|{rss}')"
     )
@@ -79,21 +80,23 @@ def _iqr(samples: list[float]) -> float:
     return qs[2] - qs[0]
 
 
-def _bench(fn: Callable[[], object], *, rounds: int = 11, inner: int = 1) -> tuple[float, float, float, int]:
+def _bench(fn: Callable[[], object], *, rounds: int = 11, inner: int = 1) -> tuple[float, float, float, int, int]:
     fn()
     samples: list[float] = []
-    peak_max = 0
     for _ in range(rounds):
-        tracemalloc.start()
         t0 = time.perf_counter()
         for _ in range(inner):
             fn()
         dt = (time.perf_counter() - t0) * 1000.0 / inner
-        _, peak = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
         samples.append(dt)
-        peak_max = max(peak_max, peak)
-    return statistics.median(samples), min(samples), _iqr(samples), peak_max
+    tracemalloc.start()
+    try:
+        for _ in range(inner):
+            fn()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    return statistics.median(samples), min(samples), _iqr(samples), peak, rounds
 
 
 def _build_fixtures() -> dict:
@@ -163,10 +166,11 @@ def _build_fixtures() -> dict:
 
 def main() -> None:
     startup = _measure_startup(rounds=5)
+    memory = "working set" if os_family() == "win32" else "peak RSS"
     print("=== STARTUP (subprocess warm import run_agent) ===")
     print(
         f"import run_agent: median={startup['median_ms']:.1f} ms  min={startup['min_ms']:.1f} ms  "
-        f"iqr={startup['iqr_ms']:.1f} ms  rss={startup['rss_mib']:.1f} MiB  "
+        f"iqr={startup['iqr_ms']:.1f} ms  {memory}={startup['rss_mib']:.1f} MiB  "
         f"fastapi={startup['fastapi']}  mcp={startup['mcp']}"
     )
 
@@ -180,14 +184,10 @@ def main() -> None:
     from tools import schema_sanitizer
 
     fx = _build_fixtures()
-    cold_counter = [0]
 
     def cold_tokens() -> int:
-        cold_counter[0] += 1
         _MSG_TOKENS_CACHE.clear()
-        fresh = copy.deepcopy(fx["msgs"])
-        fresh[0]["content"] = f"sys-{cold_counter[0]} " + fresh[0]["content"]
-        return estimate_messages_tokens_rough(fresh)
+        return estimate_messages_tokens_rough(fx["msgs"])
 
     rows = []
     orig_home = os.environ.get("HERMES_HOME")
@@ -228,9 +228,17 @@ def main() -> None:
         ("redact_trajectory_value (121 turns)", *_bench(lambda: redact_trajectory_value(fx["traj"]), rounds=5, inner=1)),
     ])
 
-    print("\n=== HOT PATHS (11 rounds: median_ms | min_ms | iqr_ms | tracemalloc peak B) ===")
-    for name, med, mn, iqr, peak in rows:
-        print(f"{name:44s} {med:8.3f} ms | min={mn:8.3f} | iqr={iqr:6.3f} | peak={peak:10,d} B")
+    for size in (100, 2_000, 10_000):
+        history = [
+            {"role": "assistant", "content": [{"type": "text", "text": f"message {i}"}], "timestamp": i}
+            for i in range(size)
+        ]
+        rows.append((f"token memo ({size} messages warm)",
+                     *_bench(lambda history=history: estimate_messages_tokens_rough(history))))
+
+    print("\n=== HOT PATHS (timing rounds | median_ms | min_ms | iqr_ms | separate tracemalloc peak B) ===")
+    for name, med, mn, iqr, peak, rounds in rows:
+        print(f"{name:44s} {rounds:2d} | {med:8.3f} ms | min={mn:8.3f} | iqr={iqr:6.3f} | peak={peak:10,d} B")
 
 
 if __name__ == "__main__":

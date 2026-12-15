@@ -80,3 +80,19 @@ def test_differential_fuzz_rust_vs_python_and_broken_loader(monkeypatch):
     monkeypatch.setattr(text_mod, "_rust_text_utils", None)
     for sample in corpus[:25]:
         assert text_mod.strip_ansi(sample) == text_mod._py_strip_ansi(sample)
+
+
+def test_legacy_native_exports_survive_missing_repetition_guard(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+    import sys
+
+    root = Path(__file__).resolve().parents[2] / "rust/text-utils-rs/python/text_utils_rs"
+    spec = importlib.util.spec_from_file_location("legacy_text", root / "__init__.py")
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    old = SimpleNamespace(strip_ansi=str, sanitize_display_text=str, strip_unicode_tags=str, strip_tool_metadata_text=str)
+    monkeypatch.setitem(sys.modules, "legacy_text._native", old)
+    spec.loader.exec_module(module)
+    assert module.strip_ansi is old.strip_ansi
+    assert not callable(getattr(module, "is_repetition_dominated", None))

@@ -23,14 +23,14 @@ from __future__ import annotations
 import sys
 import threading
 import time
-import copy
 from collections import OrderedDict
 from typing import Any, Callable, Collection
 
 # fingerprint -> (pins, text tokens, image count). Order is recency: a hit moves its entry to the end, and an
 # OrderedDict evicts from the front in O(1) where a plain dict rescans its deleted slots on every eviction.
-_MSG_TOKENS_CACHE: OrderedDict[Any, tuple[list, int, int]] = OrderedDict()
+_MSG_TOKENS_CACHE: OrderedDict[Any, tuple[MemoPins, int, int]] = OrderedDict()
 _MSG_TOKENS_CACHE_MAX = 4096
+_LOOKUP_BATCH_SIZE = 64
 _MSG_TOKENS_CACHE_MAX_BYTES = 16 * 1024 * 1024
 # Measured on real histories: the fingerprint tuple, its id int and the pin slot cost ~120 B per string leaf.
 _LEAF_OVERHEAD_BYTES = 120
@@ -58,9 +58,9 @@ def fingerprint_value(value: Any, pins: list) -> Any:
     if t is int or t is float:  # floats by repr: 0.0 == -0.0 (same hash) yet they render apart
         return ("n", t.__name__, repr(value) if t is float else value)
     if t is dict:
-        return ("d", tuple((fingerprint_value(k, pins), fingerprint_value(v, pins)) for k, v in value.items()))
+        return ("d", tuple([(fingerprint_value(k, pins), fingerprint_value(v, pins)) for k, v in value.items()]))
     if t is list or t is tuple:
-        return ("l" if t is list else "t", tuple(fingerprint_value(v, pins) for v in value))
+        return ("l" if t is list else "t", tuple([fingerprint_value(v, pins) for v in value]))
     raise ValueError("unfingerprintable message value")
 
 
@@ -83,35 +83,31 @@ def estimate_messages_batched(
     count_images_fn: Callable[[Any, int], int],
     replay_fn: Callable[[Any], int],
 ) -> int:
-    """Compute summed token estimates across *messages* with a single lock-and-clock batch memo lookup."""
-    n = len(messages)
-    keys: list[Any] = [None] * n
-    pins_list: list[MemoPins | None] = [None] * n
-    replays: list[int] = [0] * n
-    for idx, msg in enumerate(messages):
-        replays[idx] = replay_fn(msg)
-        try:
-            pins = MemoPins()
-            keys[idx] = fingerprint_message(msg, pins, skip_keys)
-            pins_list[idx] = pins
-        except (ValueError, TypeError):
-            keys[idx] = None
-
-    hits = lookup_message_tokens_batch(keys)
+    """Bound temporary fingerprints independently of history length, even on warm hits."""
     total = 0
-    for idx, msg in enumerate(messages):
-        cached = hits[idx]
-        if cached is not None:
-            total += cached[1] + cached[2] * image_cost + replays[idx]
-            continue
-        text, images = without_images_fn(msg), count_images_fn(msg, 1)
-        if (key := keys[idx]) is not None and (pins := pins_list[idx]) is not None:
-            remember_message_tokens(key, (pins, text, images))
-        total += text + images * image_cost + replays[idx]
+    for start in range(0, len(messages), _LOOKUP_BATCH_SIZE):
+        chunk = messages[start:start + _LOOKUP_BATCH_SIZE]
+        pins = [MemoPins() for _ in chunk]
+        keys = []
+        for msg, pinned in zip(chunk, pins):
+            try:
+                keys.append(fingerprint_message(msg, pinned, skip_keys))
+            except (ValueError, TypeError, RecursionError):
+                keys.append(None)
+
+        hits = lookup_message_tokens_batch(keys)
+        for msg, key, pinned, cached in zip(chunk, keys, pins, hits):
+            if cached is None:
+                text, images = without_images_fn(msg), count_images_fn(msg, 1)
+                if key is not None:
+                    remember_message_tokens(key, (pinned, text, images))
+            else:
+                _, text, images = cached
+            total += text + images * image_cost + replay_fn(msg)
     return total
 
 
-def lookup_message_tokens(key: Any) -> tuple[list, int, int] | None:
+def lookup_message_tokens(key: Any) -> tuple[MemoPins, int, int] | None:
     """Return the entry for ``key`` (or None), marking it most recently used.
 
     The stamp and reorder share eviction's lock: a hit landing between the evictor's idle check of the
@@ -125,9 +121,9 @@ def lookup_message_tokens(key: Any) -> tuple[list, int, int] | None:
     return entry
 
 
-def lookup_message_tokens_batch(keys: list[Any]) -> list[tuple[list, int, int] | None]:
+def lookup_message_tokens_batch(keys: list[Any]) -> list[tuple[MemoPins, int, int] | None]:
     """Batch version of :func:`lookup_message_tokens` acquiring ``_lock`` and reading ``_clock`` once."""
-    results: list[tuple[list, int, int] | None] = [None] * len(keys)
+    results: list[tuple[MemoPins, int, int] | None] = [None] * len(keys)
     cache = _MSG_TOKENS_CACHE
     with _lock:
         now = _clock()
@@ -142,7 +138,7 @@ def lookup_message_tokens_batch(keys: list[Any]) -> list[tuple[list, int, int] |
     return results
 
 
-def _entry_bytes(entry: tuple[list, int, int]) -> int:
+def _entry_bytes(entry: tuple[MemoPins, int, int]) -> int:
     pins = entry[0]
     return sum(map(sys.getsizeof, pins)) + _LEAF_OVERHEAD_BYTES * len(pins)
 
@@ -204,7 +200,7 @@ def forget_message_token_memo(messages: Any, *, keep: Any = None) -> int:
     if not owned:
         return 0
     with _lock:
-        stale = [key for key, (pins, _text, _images) in list(_MSG_TOKENS_CACHE.items())
+        stale = [key for key, (pins, _text, _images) in _MSG_TOKENS_CACHE.items()
                  if any(id(pin) in owned for pin in pins)]
         for key in stale:
             _retained_bytes -= _entry_bytes(_MSG_TOKENS_CACHE.pop(key))
