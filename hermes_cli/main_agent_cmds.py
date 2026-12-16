@@ -4,8 +4,10 @@ Split out of ``hermes_cli/main.py``. Names that still live in main (``PROJECT_RO
 are imported lazily inside the functions that use them (avoids an import cycle).
 """
 
-from pm import install_hint
+import json
 import sys
+
+from pm import install_hint
 
 
 def _cmd_memory_off():
@@ -118,20 +120,30 @@ def cmd_tools(args):
 
 
 def cmd_insights(args):
+    as_json = getattr(args, "json", False)
     try:
         from agent.insights import InsightsEngine
         from hermes_cli.config import get_hermes_home
         from persistence_assembly import open_persistence_reader, profile_scope, store_exists
         scope = profile_scope(home=get_hermes_home())
         if not store_exists(scope):
+            if as_json:
+                print(json.dumps(dict(days=args.days, source_filter=args.source, empty=True, overview={}, models=[])))
+                return
             from agent.i18n import t
             print(f"  {t('cli.insights.no_session_data')}")
             return
         with open_persistence_reader(scope.profile_dir) as reader:
             engine = InsightsEngine(None, persistence=reader)
             report = engine.generate(days=args.days, source=args.source)
-            print(engine.format_terminal(report))
+            if as_json:
+                print(json.dumps({key: report[key] for key in ("days", "source_filter", "empty", "overview", "models")}))
+            else:
+                print(engine.format_terminal(report))
     except Exception as e:
+        if as_json:
+            print(str(e), file=sys.stderr)
+            return 1
         # Interactive /insights delegates here, so keep main's localized error line.
         from agent.i18n import t
         print(t("gateway.insights.error", error=str(e)))

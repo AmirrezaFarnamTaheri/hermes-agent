@@ -25,6 +25,17 @@ def db(tmp_path):
     store.close()
 
 
+def test_cache_share_uses_prompt_tokens_and_respects_source(db):
+    for sid, source, hits in [("one", "cli", 60), ("two", "telegram", 10)]:
+        seed_session(db, session_id=sid, source=source, model="m")
+        seed_usage(db, sid, input_tokens=30, cache_read_tokens=hits, cache_write_tokens=10, output_tokens=900)
+    engine = InsightsEngine(db, persistence=db)
+    report = engine.generate(source="cli")
+    assert report["models"][0]["cache_read_share"] == pytest.approx(0.6)
+    assert "60.0%" in engine.format_terminal(report)
+    assert engine.generate()["models"][0]["cache_read_share"] == pytest.approx(70 / 150)
+
+
 def _sql(store, sql, params=()):
     """One raw statement in a write transaction, for the timestamps and schema damage no verb writes."""
     raw_holder(store)._execute_write(lambda conn: conn.execute(sql, params))

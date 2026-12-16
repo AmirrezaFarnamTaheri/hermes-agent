@@ -27,6 +27,24 @@ BLACKBOARD_PREFIX = "[swarm:blackboard] "
 
 
 @dataclass(frozen=True)
+class SwarmPolicy:
+    """Limits for each executable card and an optional specialist-only route."""
+
+    max_runtime_seconds: int | None = None
+    max_retries: int | None = None
+    worker_model: str | None = None
+    worker_provider: str | None = None
+
+    def __post_init__(self):
+        if self.max_runtime_seconds is not None and self.max_runtime_seconds < 1:
+            raise ValueError("--max-runtime must be positive")
+        if self.max_retries is not None and self.max_retries < 1:
+            raise ValueError("--max-retries must be >= 1")
+        if self.worker_provider and not (self.worker_model or "").strip():
+            raise ValueError("--worker-provider requires --worker-model")
+
+
+@dataclass(frozen=True)
 class SwarmWorkerSpec:
     """A single parallel worker card in a swarm."""
 
@@ -119,6 +137,7 @@ def create_swarm(
     workspace_path: Optional[str] = None,
     priority: int = 0,
     idempotency_key: Optional[str] = None,
+    policy: SwarmPolicy = SwarmPolicy(),
 ) -> SwarmCreated:
     """Atomically create a durable, immediately dispatchable Kanban swarm."""
     activation_summary = "Swarm topology planned; root remains the shared blackboard."
@@ -129,7 +148,7 @@ def create_swarm(
             synthesizer_assignee=synthesizer_assignee, root_title=root_title,
             verifier_title=verifier_title, synthesizer_title=synthesizer_title, tenant=tenant,
             created_by=created_by, workspace_kind=workspace_kind, workspace_path=workspace_path,
-            priority=priority, idempotency_key=idempotency_key,
+            priority=priority, idempotency_key=idempotency_key, policy=policy,
         )
         root = kb.get_task(conn, created.root_id)
         if root is not None and root.status == "blocked":
@@ -167,6 +186,7 @@ def _create_swarm_uncommitted(
     verifier_assignee: str, synthesizer_assignee: str, root_title: Optional[str],
     verifier_title: str, synthesizer_title: str, tenant: Optional[str], created_by: str,
     workspace_kind: Optional[str], workspace_path: Optional[str], priority: int, idempotency_key: Optional[str],
+    policy: SwarmPolicy,
 ) -> SwarmCreated:
     """Create the swarm graph inside the caller's transaction: planning root
     (``blocked`` until the caller activates it), parallel workers, a verifier
@@ -181,7 +201,7 @@ def _create_swarm_uncommitted(
         _require_text(spec.profile, f"workers[{i}].profile")
         _require_text(spec.title, f"workers[{i}].title")
 
-    common = dict(
+    common: dict[str, Any] = dict(
         created_by=created_by, tenant=tenant,
         workspace_kind=workspace_kind, workspace_path=workspace_path,
     )
@@ -209,6 +229,7 @@ def _create_swarm_uncommitted(
             return SwarmCreated(root, worker_ids, str(verifier_id), str(synthesizer_id))
 
     context_suffix = _swarm_context(root, goal)
+    common["max_retries"] = policy.max_retries
     worker_ids = [
         kb.create_task(
             conn,
@@ -218,7 +239,8 @@ def _create_swarm_uncommitted(
             parents=[root],
             priority=spec.priority or priority,
             skills=spec.skills or None,
-            max_runtime_seconds=spec.max_runtime_seconds,
+            max_runtime_seconds=_runtime_limit(spec.max_runtime_seconds, policy.max_runtime_seconds),
+            model_override=policy.worker_model, provider_override=policy.worker_provider,
             **common,
         )
         for spec in worker_specs
@@ -236,6 +258,7 @@ def _create_swarm_uncommitted(
         parents=worker_ids,
         priority=priority,
         skills=["requesting-code-review"],
+        max_runtime_seconds=policy.max_runtime_seconds,
         **common,
     )
     synthesizer = kb.create_task(
@@ -250,12 +273,42 @@ def _create_swarm_uncommitted(
         parents=[verifier],
         priority=priority,
         skills=["humanizer"],
+        max_runtime_seconds=policy.max_runtime_seconds,
         **common,
     )
 
     created = SwarmCreated(root, worker_ids, verifier, synthesizer)
     post_blackboard_update(conn, root, author=created_by, key="topology", value=created.as_dict() | {"goal": goal})
     return created
+
+
+def _runtime_limit(worker: int | None, ceiling: int | None) -> int | None:
+    if ceiling is None:
+        return worker
+    return min(worker, ceiling) if worker and worker > 0 else ceiling
+
+
+def swarm_status(conn: sqlite3.Connection, root_id: str) -> list[dict[str, Any]]:
+    """Reconstruct role assignments and intervention points after a restart."""
+    plan = latest_blackboard(conn, root_id).get("topology")
+    if not isinstance(plan, dict) or plan.get("root_id") != root_id or not isinstance(plan.get("worker_ids"), list):
+        raise ValueError("No swarm topology found for this root")
+    roles = [("worker", worker) for worker in plan["worker_ids"]]
+    roles.extend([("verifier", plan.get("verifier_id")), ("synthesizer", plan.get("synthesizer_id"))])
+    rows = []
+    for role, task_id in roles:
+        if not isinstance(task_id, str):
+            raise ValueError("Invalid task ID in swarm topology")
+        task = kb.get_task(conn, task_id)
+        if task is None:
+            rows.append(dict(role=role, task_id=task_id, status="missing", next_action="inspect"))
+            continue
+        action = {"done": "complete", "ready": "dispatch" if task.assignee else "assign",
+                  "running": "monitor", "todo": "wait", "blocked": "inspect"}.get(task.status, "inspect")
+        rows.append(dict(role=role, task_id=task.id, status=task.status, next_action=action,
+                         assignee=task.assignee, model=task.model_override, provider=task.provider_override,
+                         max_runtime_seconds=task.max_runtime_seconds, max_retries=task.max_retries))
+    return rows
 
 
 def post_blackboard_update(conn: sqlite3.Connection, root_id: str, *, author: str, key: str, value: Any) -> int:

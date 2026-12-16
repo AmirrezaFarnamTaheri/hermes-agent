@@ -96,6 +96,7 @@ The install also ships `hermes-agent`, a minimal runner that sends one query and
 | `hermes bundles` | Group several skills under a single `/<name>` slash command. See [Skill Bundles](../user-guide/features/skills.md#skill-bundles). |
 | `hermes curator` | Background skill maintenance — status, run, pause, pin. See [Curator](../user-guide/features/curator.md). |
 | `hermes journey` (aliases `learning`, `memory-graph`) | Timeline of learned skills + memories over time. |
+| `hermes journey review` | List built-in memory IDs with duplicate text in the same file or possible English relative dates. Review with `hermes journey list` before editing. No automatic changes. |
 | `hermes memory` | Configure external memory provider. Plugin-specific subcommands (e.g. `hermes honcho`) register automatically when their provider is active. |
 | `hermes acp` | Run Hermes as an ACP server for editor integration. |
 | `hermes mcp` | Manage MCP server configurations. Running Hermes as an MCP server is the [mcp-serve plugin](../user-guide/features/mcp.md#running-hermes-as-an-mcp-server). |
@@ -1963,6 +1964,13 @@ You can also generate a brand-new pet from a text description with the `/pet hat
 
 ## `hermes sessions`
 
+Use `hermes sessions results <id> [query]` to list saved tool outputs or search
+their contents for literal text, ignoring case. The command reads the current
+profile's spillover and pruned files referenced by tool messages or compression
+summaries. It shows up to 20 results with profile-relative paths. Search matches
+include a line number and a short excerpt, which may contain sensitive text.
+Expired or unreadable files count as unavailable. Inline results are excluded.
+
 ```bash
 hermes sessions [<subcommand>]
 ```
@@ -2000,13 +2008,19 @@ Subcommands:
 ## `hermes insights`
 
 ```bash
-hermes insights [--days N] [--source platform]
+hermes insights [--days N] [--source platform] [--json]
 ```
 
 | Option | Description |
 |--------|-------------|
 | `--days <n>` | Analyze the last `n` days (default: 30). |
 | `--source <platform>` | Filter by source such as `cli`, `telegram`, or `discord`. |
+| `--json` | Export aggregate usage and model counters without session titles or messages. |
+
+**Cached** is the share of recorded prompt tokens served from cache. The denominator
+includes uncached input, cache reads and cache writes. Output tokens are excluded.
+The JSON field `cache_read_share` is a fraction or `null` when no prompt tokens
+were recorded. A zero can also mean the provider omitted cache counters.
 
 ## `hermes import-agent`
 

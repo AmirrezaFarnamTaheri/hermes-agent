@@ -6,6 +6,28 @@ description: "Background maintenance for agent-created skills — usage tracking
 
 # Curator
 
+## Review memories and skill trials
+
+Run `hermes journey list --search "sqlite"` to find learned skill names and built-in
+memory previews in the current profile. Matching ignores case and searches the
+first 1,200 characters of each memory. External memory providers are outside this search.
+
+`hermes journey review` reports IDs for repeated entries within each file and
+possible relative dates in English. Inspect the entries with `hermes journey list`.
+When the review offers `hermes journey review --consolidate KEY`, running that
+command keeps the first copy of each identical entry in the indicated file.
+Changing the entries or switching profiles invalidates the key. Ignore the
+suggestion to leave the file alone. Use `hermes journey edit ID` to clarify dates
+yourself. Consolidation never infers dates or combines similar facts.
+
+The review also lists staged skill IDs, trial status and the proposal digest.
+In a source checkout, use the displayed digest as `proposal_sha256` in candidate
+run records. Evaluate recorded runs against independent held-out cases with
+`python -m evals.evo_skills.paired --pending-skill ID oracle.jsonl baseline.jsonl candidate.jsonl`.
+Run the review again to check the attached result. A passing trial means the
+recorded cases passed for that proposal. Inspect the comparison and review the
+pending operation before approving it. Journey does not activate skills.
+
 The curator is a background maintenance pass for **agent-created skills**. It tracks how often each skill is viewed, used, and patched, moves long-unused skills through `active → stale → archived` states, and periodically spawns a short auxiliary-model review that proposes consolidations or patches drift.
 
 It exists so that skills created via the [self-improvement loop](./skills.md#agent-managed-skills-skill_manage-tool) don't pile up forever. Every time the agent solves a novel problem and saves a skill, that skill lands in `~/.hermes/skills/`. Without maintenance, you end up with dozens of narrow near-duplicates that pollute the catalog and waste tokens.

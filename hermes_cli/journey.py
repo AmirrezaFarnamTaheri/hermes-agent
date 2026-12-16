@@ -258,18 +258,59 @@ def _clamp(v: float, lo: float, hi: float) -> float:
 # ── list / delete / edit ─────────────────────────────────────────────────────
 
 
+def _cmd_review(args: argparse.Namespace) -> int:
+    from agent.learning_graph import review_memories
+    from agent.learning_mutations import consolidate_memories
+    from approval.write_approval import list_pending, skill_candidate_digest, trial_passed
+
+    if args.consolidate:
+        result = consolidate_memories(args.consolidate)
+        print(result.get("message") or result.get("error"))
+        return 0 if result.get("success") else 1
+    findings = review_memories()
+    count = 0
+    for node, reason in findings:
+        if node.startswith("memory:"):
+            print(f"{node}  {reason}")
+            count += 1
+        else:
+            print(f"To {reason} run hermes journey review --consolidate {node}")
+    noun = "candidate" if count == 1 else "candidates"
+    print(f"{count} {noun} for review. No memories changed.")
+    for pending in list_pending("skills"):
+        try:
+            digest = skill_candidate_digest(pending)
+        except (KeyError, ValueError):
+            print("Skipped an invalid pending skill record.")
+            continue
+        status = "failed or stale" if "trial" in pending else "untested"
+        if trial_passed(pending):
+            status = "passed"
+        print(f"Skill {pending['id']}  {status}  proposal_sha256={digest}")
+    return 0
+
+
 def _cmd_list(args: argparse.Namespace) -> int:
     from agent.learning_graph_render import format_date
+    from rich.markup import escape
 
     console = _console(color=not bool(getattr(args, "no_color", False)), force=bool(getattr(args, "force_color", False)))
-    nodes = sorted(_build_payload().get("nodes", []), key=lambda n: n.get("timestamp") or 0)
+    payload = _build_payload()
+    nodes = sorted(payload.get("nodes", []), key=lambda n: n.get("timestamp") or 0)
+    if args.search:
+        from agent.learning_graph import memory_node_id
+        bodies = {memory_node_id(card, i): card["body"] for i, card in enumerate(payload["memory"])}
+        nodes = [n for n in nodes if args.search.casefold() in bodies.get(n["id"], n["label"]).casefold()]
+        if not nodes:
+            print("No matching learning nodes.")
+            return 0
     if not nodes:
         console.print("[grey62]No learning yet.[/grey62]")
         return 0
     for node in nodes:
         glyph = "◆" if node.get("kind") == "memory" else "●"
         date = format_date(node.get("timestamp"))
-        console.print(f"[grey54]{node['id']}[/grey54]  {glyph} {node.get('label', '')}  [grey54]{date}[/grey54]")
+        console.print(f"[grey54]{escape(node['id'])}[/grey54]  {glyph} {escape(node.get('label', ''))}  [grey54]{date}[/grey54]")
     return 0
 
 
@@ -358,7 +399,12 @@ def register_cli(parent: argparse.ArgumentParser) -> None:
 
     sub = parent.add_subparsers(dest="journey_action")
 
+    review = sub.add_parser("review", help="Check built-in memories for duplicates and relative dates.")
+    review.add_argument("--consolidate", metavar="KEY", help="Apply a reviewed file's exact duplicate cleanup")
+    review.set_defaults(func=_cmd_review)
+
     p_list = sub.add_parser("list", help="List node ids (for delete/edit).")
+    p_list.add_argument("--search", help="Search memory previews and skill names for literal text")
     p_list.add_argument("--no-color", action="store_true")
     p_list.add_argument("--force-color", action="store_true", help=argparse.SUPPRESS)
     p_list.set_defaults(func=_cmd_list)

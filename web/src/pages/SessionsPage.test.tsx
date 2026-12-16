@@ -217,6 +217,20 @@ describe("structured reasoning rendering (#59957)", () => {
     await act(async () => click(button("Delete session")!.closest("div.cursor-pointer")));
   }
 
+  it("retries a failed transcript on its original profile and clears the error", async () => {
+    await renderSessionsPage(reasoningSession());
+    apiMocks.getSessionMessages.mockRejectedValueOnce(new Error("Connection interrupted"));
+    await expandFirstSession();
+    await waitFor(() => Boolean(container.querySelector('[role="alert"] button')));
+    await act(async () => click(container.querySelector('[role="alert"] button')));
+    await waitFor(() => Boolean(container.textContent?.includes("Done.")));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(apiMocks.getSessionMessages.mock.calls).toEqual([
+      ["sid-reasoning", "default"],
+      ["sid-reasoning", "default"],
+    ]);
+  });
+
   it("renders assistant reasoning as prose plus labeled code blocks, not raw wrapper tags", async () => {
     await renderSessionsPage(reasoningSession());
     await expandFirstSession();

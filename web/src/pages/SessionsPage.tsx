@@ -402,6 +402,7 @@ function SessionRow({
 }: SessionRowProps) {
   const [messages, setMessages] = useState<SessionMessage[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(session.title ?? "");
   const [renameSaving, setRenameSaving] = useState(false);
@@ -414,7 +415,9 @@ function SessionRow({
     api
       .getSessionMessages(session.id, session.profile)
       .then((resp) => {
-        if (!cancelled) setMessages(resp.messages);
+        if (cancelled) return;
+        setError(null);
+        setMessages(resp.messages);
       })
       .catch((err) => {
         if (!cancelled) setError(errorMessage(err));
@@ -422,7 +425,7 @@ function SessionRow({
     return () => {
       cancelled = true;
     };
-  }, [isExpanded, session.id, session.profile, messages]);
+  }, [isExpanded, session.id, session.profile, messages, attempt]);
 
   const sourceKey = session.source?.split(":")[0];
   const sourceInfo = (session.source
@@ -669,7 +672,19 @@ function SessionRow({
             </div>
           )}
           {error && (
-            <p className="text-sm text-destructive py-4 text-center">{error}</p>
+            <div role="alert" className="flex flex-wrap items-center justify-center gap-3 py-4">
+              <span className="min-w-0 break-words text-sm text-destructive">{error}</span>
+              <Button
+                ghost
+                className="min-h-11"
+                onClick={() => {
+                  setError(null);
+                  setAttempt((value) => value + 1);
+                }}
+              >
+                {t.common.retry}
+              </Button>
+            </div>
           )}
           {messages && messages.length === 0 && (
             <p className="text-sm text-muted-foreground py-4 text-center">
@@ -2033,7 +2048,7 @@ export default function SessionsPage() {
             <div className="flex min-w-0 flex-col gap-1.5">
               {filtered.map((s, index) => (
                 <SessionRow
-                  key={s.id}
+                  key={JSON.stringify([s.profile, s.id])}
                   session={s}
                   snippet={snippetMap.get(s.id)}
                   searchQuery={search || undefined}

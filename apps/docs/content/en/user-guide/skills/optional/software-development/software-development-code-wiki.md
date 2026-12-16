@@ -56,6 +56,14 @@ Do NOT use this for:
 
 ## How to Run
 
+For a focused symbol lookup, use the project's existing CodeGraph index when
+available. Otherwise, from the repository root, run
+`python <skill-dir>/scripts/context.py SymbolName --chars 2000` via `terminal`.
+This lists one candidate per tracked source file, with likely declarations
+first. It reads the working tree and creates no index. Use `read_file` to
+confirm each location before describing a dependency. Comments and unrelated
+symbols can match, and dynamic calls can be missed.
+
 Invoke through the `terminal` tool from the target repo's root, then use `read_file` / `search_files` / `write_file` to produce the wiki. Default output location is `~/.hermes/wikis/<repo-name>/`. Only write into the repo (`docs/wiki/`) when the user explicitly requests it.
 
 ## Quick Reference

@@ -5,6 +5,15 @@ sidebar_position: 16
 
 # Computer Use
 
+Run `hermes computer-use routes blender` to check for `blender` and
+`cli-anything-blender` on your local PATH. Add `--json` for scripts.
+The same check reports the browser harness, local Chromium, real-profile setting
+and selected desktop backend without opening any apps or reading cookies.
+It reports candidates only. Check the origin and supported operations of a
+command before using it. For web work, use a separate browser session unless
+the task requires a signed-in profile. Run `hermes computer-use doctor` to
+check desktop readiness.
+
 Hermes Agent can drive your desktop — clicking, typing, scrolling,
 dragging — in the **background** on **macOS, Windows, and Linux**. Your
 cursor doesn't move, keyboard focus doesn't change, and your virtual

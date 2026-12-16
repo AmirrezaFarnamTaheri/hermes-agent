@@ -19,7 +19,10 @@ def cmd_sessions_lazy(args, **kwargs):
     return cmd_sessions(args, **kwargs)
 
 
-def _add_rename_and_discard(sessions_subparsers) -> None:
+def _add_session_actions(sessions_subparsers) -> None:
+    results = sessions_subparsers.add_parser("results", help="List or search saved tool results for one session")
+    results.add_argument("session_id", help="Session ID or unique prefix")
+    results.add_argument("query", nargs="?", help="Literal text to find, ignoring case")
     sessions_rename = sessions_subparsers.add_parser(
         "rename", help="Set or change a session's title")
     sessions_rename.add_argument("session_id", help="Session ID to rename")
@@ -307,7 +310,7 @@ def build_sessions_parser(subparsers, *, cmd_sessions: Callable) -> None:
         "--report", type=Path, help="JSON report path (defaults to <output>.recovery.json)")
 
     sessions_subparsers.add_parser("stats", help="Show session store statistics")
-    _add_rename_and_discard(sessions_subparsers)
+    _add_session_actions(sessions_subparsers)
 
     sessions_pin = sessions_subparsers.add_parser(
         "pin", help="Pin session(s) — durable keep flag, exempt from auto-archive",

@@ -18,6 +18,7 @@ from hermes_cli.cli_output import print_truncated
 from hermes_cli.sessions_cmd_browse import _relative_time, _session_browse_picker
 from persistence.core.errors import PersistenceError, PermanentStoreError, AuthorityRefusal, SessionWriteGuarded
 from persistence.housekeeping.maintenance import PruneCriteria
+from session_rules.media import archive_refs_in_text
 from session_retention import prune_with_cleanup
 
 
@@ -1431,6 +1432,50 @@ def _cmd_stats(args, *, persistence=None):
         print(f"Database size: {_size_mb(db_path):.1f} MB")
 
 
+def _saved_result_lines(home: Path, ref: str, query: str):
+    """Keep transcript-supplied pointers inside the two profile archive directories."""
+    path = home / ref
+    if path.resolve() != home.resolve() / ref or not path.is_file():
+        raise FileNotFoundError(ref)
+    if not query:
+        yield f"{ref} ({path.stat().st_size:,} bytes)"
+        return
+    with path.open(encoding="utf-8", errors="replace") as stream:
+        for number, line in enumerate(stream, 1):
+            position = line.lower().find(query)
+            if position >= 0:
+                start = max(0, position - 70)
+                snippet = line[start:start + 200].rstrip()
+                yield f"{ref}:{number} " + "".join(c if c.isprintable() else " " for c in snippet)
+
+
+def _cmd_results(args, *, persistence):
+    sid = persistence.sessions.resolve_id(args.session_id)
+    if not sid:
+        print("No unique session found.")
+        return 1
+    refs = set()
+    for msg in persistence.messages.read_conversation(sid):
+        if msg.role == "tool" or msg.compressed_summary:
+            body = msg.content if isinstance(msg.content, str) else json.dumps(msg.content)
+            refs.update(archive_refs_in_text(body))
+    home = get_hermes_home()
+    shown = unavailable = 0
+    for ref in sorted(refs):
+        try:
+            for line in _saved_result_lines(home, ref, (args.query or "").lower()):
+                if shown == 20:
+                    print("Showing the first 20 results. Refine the query for more detail.")
+                    return 0
+                print(line)
+                shown += 1
+        except (OSError, RuntimeError):
+            unavailable += 1
+    noun = "result" if shown == 1 else "results"
+    print(f"{shown} {noun}, {unavailable} unavailable")
+    return 0
+
+
 # -- dispatch -----------------------------------------------------------------
 
 def _cmd_repair_profiles(args):
@@ -1460,8 +1505,9 @@ _PRE_DB_HANDLERS = {
     "discard": _cmd_discard,  # a gateway control (prompt.resolve_unknown), never a direct store write
     "adopt": _cmd_adopt,  # native resumes on the owner; reads its own store read-only
 }
-_OBSERVATIONAL_DB_ACTIONS = frozenset({"list", "stats", "pinned"})
+_OBSERVATIONAL_DB_ACTIONS = frozenset({"list", "stats", "pinned", "results"})
 _DB_HANDLERS = {
+    "results": _cmd_results,
     "list": _cmd_list, "export": _cmd_export, "delete": _cmd_delete, "rename": _cmd_rename, "pinned": _cmd_pinned,
     "prune": partial(_cmd_prune_or_archive, action="prune"), "pin": partial(_cmd_pin, pinning=True),
     "archive": partial(_cmd_prune_or_archive, action="archive"), "unpin": partial(_cmd_pin, pinning=False),

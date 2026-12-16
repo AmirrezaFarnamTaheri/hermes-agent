@@ -1,3 +1,4 @@
+import json
 from unittest.mock import MagicMock, patch
 from types import SimpleNamespace
 
@@ -13,6 +14,20 @@ def existing_store(tmp_path, monkeypatch):
     monkeypatch.setattr("hermes_cli.config.get_hermes_home", lambda: tmp_path)
     (tmp_path / "state.db").touch()
     return tmp_path / "state.db"
+
+
+def test_json_omits_session_details(existing_store, capsys):
+    args = SimpleNamespace(days=7, source="cli", json=True)
+    existing_store.unlink()
+    cmd_insights(args)
+    empty = json.loads(capsys.readouterr().out)
+    assert empty == dict(days=7, source_filter="cli", empty=True, overview={}, models=[])
+    existing_store.touch()
+    with patch("persistence_assembly.open_persistence_reader"), patch("agent.insights.InsightsEngine") as engine:
+        engine.return_value.generate.return_value = dict(empty, empty=False, models=[{"model": "m"}],
+                                                        top_sessions=[{"title": "private"}])
+        cmd_insights(args)
+    assert json.loads(capsys.readouterr().out) == dict(empty, empty=False, models=[{"model": "m"}])
 
 
 class _InsightsEngineStub:

@@ -3,11 +3,44 @@ import pytest
 from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli.kanban_swarm import (
+    SwarmPolicy,
     SwarmWorkerSpec,
     create_swarm,
     latest_blackboard,
     post_blackboard_update,
+    swarm_status,
 )
+
+
+def test_swarm_policy_and_status_survive_restart(tmp_path):
+    path = tmp_path / "kanban.db"
+    conn = kbc.connect(path)
+    try:
+        created = create_swarm(
+            conn, goal="Check fixtures", verifier_assignee="reviewer", synthesizer_assignee="writer",
+            workers=[SwarmWorkerSpec("first", "Inspect", "", max_runtime_seconds=50),
+                     SwarmWorkerSpec("second", "Compare", "", max_runtime_seconds=500)],
+            policy=SwarmPolicy(100, 2, "model-a", "openai"),
+        )
+        kb.complete_task(conn, created.worker_ids[0], summary="checked")
+    finally:
+        conn.close()
+    conn = kbc.connect(path)
+    try:
+        rows = swarm_status(conn, created.root_id)
+        assert [row["next_action"] for row in rows] == ["complete", "dispatch", "wait", "wait"]
+        assert [row["max_runtime_seconds"] for row in rows] == [50, 100, 100, 100]
+        assert [row["max_retries"] for row in rows] == [2] * 4
+        assert [row["model"] for row in rows] == ["model-a", "model-a", None, None]
+        assert [row["provider"] for row in rows] == ["openai", "openai", None, None]
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("kwargs", [{"worker_provider": "openai"}, {"max_retries": 0}, {"max_runtime_seconds": -1}])
+def test_invalid_swarm_policy_rejected(kwargs):
+    with pytest.raises(ValueError):
+        SwarmPolicy(**kwargs)
 
 
 def test_create_swarm_builds_parallel_workers_verifier_and_synthesizer(tmp_path):

@@ -304,8 +304,11 @@ class InsightsEngine:
         # Models seen only via tool-call attribution never hit _accumulate —
         # default has_pricing/cost_status so the output shape is uniform for JSON consumers.
         defaults = (("has_pricing", False), ("cost_status", "unknown"))
-        result = [{"model": model, **data, "sessions": len(data["sessions"]), **{k: v for k, v in defaults if k not in data}}
+        result: list[dict[str, Any]] = [{"model": model, **data, "sessions": len(data["sessions"]), **{k: v for k, v in defaults if k not in data}}
                   for model, data in model_data.items()]
+        for row in result:
+            prompt = row["input_tokens"] + row["cache_read_tokens"] + row["cache_write_tokens"]
+            row["cache_read_share"] = row["cache_read_tokens"] / prompt if prompt else None
         return sorted(result, key=lambda x: (x["total_tokens"], x["sessions"]), reverse=True)
 
     def _compute_platform_breakdown(self, sessions: list[dict]) -> list[dict]:
@@ -439,8 +442,12 @@ class InsightsEngine:
         if cost_lines:
             lines += self._section("💰 Cost") + cost_lines + [""]
         if report["models"]:
-            lines += self._section("🤖 Models Used") + [f"  {'Model':<30} {'Sessions':>8} {'Tokens':>12}"]
-            lines += [f"  {m['model'][:28]:<30} {m['sessions']:>8} {m['total_tokens']:>12,}" for m in report["models"]] + [""]
+            lines += self._section("🤖 Models Used") + [f"  {'Model':<24} {'Sessions':>8} {'Tokens':>12} {'Cached':>8}"]
+            for m in report["models"]:
+                share = m.get("cache_read_share")
+                cached = f"{share:.1%}" if share is not None else "—"
+                lines.append(f"  {m['model'][:24]:<24} {m['sessions']:>8} {m['total_tokens']:>12,} {cached:>8}")
+            lines += [f"  Cache reads: {o['total_cache_read_tokens']:,}  Writes: {o['total_cache_write_tokens']:,}", ""]
         platforms = report["platforms"]
         if len(platforms) > 1 or (platforms and platforms[0]["platform"] != "cli"):
             lines += self._section("📱 Platforms") + [f"  {'Platform':<14} {'Sessions':>8} {'Messages':>10} {'Tokens':>14}"]

@@ -36,6 +36,23 @@ def home():
     return base
 
 
+def test_consolidation_binds_order_and_preserves_a_copy(home):
+    from agent.learning_graph import review_memories
+    from tools.memory_tool import ENTRY_DELIMITER, MemoryStore
+
+    path = home / "memories" / "MEMORY.md"
+    records = ["alpha", "beta", "alpha"]
+    path.write_text(ENTRY_DELIMITER.join(records), encoding="utf8")
+    key = review_memories()[-1][0]
+    path.write_text(ENTRY_DELIMITER.join(records + ["new"]), encoding="utf8")
+    assert not lm.consolidate_memories(key)["success"]
+    assert MemoryStore._read_file(path) == records + ["new"]
+    current = review_memories()[-1][0]
+    assert lm.consolidate_memories(current)["success"]
+    assert MemoryStore._read_file(path) == ["alpha", "beta", "new"]
+    assert not lm.consolidate_memories(current)["success"]
+
+
 def test_parse_node_kind():
     assert lm.parse_node_kind("memory:memory:0") == "memory"
     assert lm.parse_node_kind("memory:profile:3") == "memory"

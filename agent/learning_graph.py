@@ -158,6 +158,35 @@ def memory_node_id(card: dict[str, Any], index: int) -> str:
     return f"memory:{card['source']}:{index}:{card['fingerprint']}"
 
 
+def consolidation_key(source: str, entries: list[str]) -> str:
+    """Bind the entire ordered input to a single profile, including multiplicity."""
+    snapshot = json.dumps([str(get_hermes_home()), source, entries], ensure_ascii=True)
+    return source + "-" + hashlib.sha256(snapshot.encode()).hexdigest()[:24]
+
+
+def review_memories() -> list[tuple[str, str]]:
+    """Flag potential cleanup by Journey id without exporting memory content."""
+    from tools.memory_tool import MemoryStore
+
+    findings = []
+    index = 0
+    for filename, source in (("MEMORY.md", "memory"), ("USER.md", "profile")):
+        seen = {}
+        path = get_hermes_home() / "memories" / filename
+        entries = MemoryStore._read_file(path)
+        for entry in entries:
+            node = memory_node_id({"source": source, "fingerprint": memory_fingerprint(entry)}, index)
+            index += 1
+            previous = seen.setdefault(entry.strip(), node)
+            if previous != node:
+                findings.append((node, f"duplicate of {previous}"))
+            elif re.search(r"\b(?:today|yesterday|tomorrow|(?:last|next) (?:week|month|year))\b", entry, re.IGNORECASE):
+                findings.append((node, "check relative date"))
+        if len(entries) > len(seen):
+            findings.append((consolidation_key(source, entries), f"remove {len(entries) - len(seen)} extra copies in {filename}"))
+    return findings
+
+
 def _memory_cards() -> list[dict[str, Any]]:
     """``MEMORY.md`` / ``USER.md`` entries as the memory tool parses them; every
     entry becomes one card (MEMORY.md cards first, then USER.md)."""

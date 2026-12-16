@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Callable
 
+from hermes_cli.subcommands._shared import add_json_flag
+
 
 def build_insights_parser(subparsers, *, cmd_insights: Callable) -> None:
     """Attach the ``insights`` subcommand to ``subparsers``."""
@@ -15,4 +17,5 @@ def build_insights_parser(subparsers, *, cmd_insights: Callable) -> None:
         "--days", type=int, default=30, help="Number of days to analyze (default: 30)")
     insights_parser.add_argument(
         "--source", help="Filter by platform (cli, telegram, discord, etc.)")
+    add_json_flag(insights_parser, "Export aggregate usage and model counters without session details")
     insights_parser.set_defaults(func=cmd_insights)

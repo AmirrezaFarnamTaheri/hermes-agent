@@ -395,13 +395,19 @@ def _cmd_create(args: argparse.Namespace) -> int:
 def _cmd_swarm(args: argparse.Namespace) -> int:
     try:
         workers = [ks.parse_worker_arg(raw) for raw in (args.worker or [])]
+        policy = ks.SwarmPolicy(
+            max_runtime_seconds=_parse_duration(getattr(args, "max_runtime", None)),
+            max_retries=getattr(args, "max_retries", None),
+            worker_model=getattr(args, "worker_model", None),
+            worker_provider=getattr(args, "worker_provider", None),
+        )
     except ValueError as exc:
         return _err(f"kanban swarm: {exc}", 2)
     if not workers:
         return _err("kanban swarm: at least one --worker is required", 2)
     with kbc.connect_closing() as conn:
         created = ks.create_swarm(
-            conn, goal=args.goal, workers=workers, verifier_assignee=args.verifier,
+            conn, goal=args.goal, workers=workers, verifier_assignee=args.verifier, policy=policy,
             synthesizer_assignee=args.synthesizer, tenant=args.tenant,
             created_by=args.created_by or _profile_author(), priority=args.priority,
             idempotency_key=getattr(args, "idempotency_key", None),
@@ -413,6 +419,19 @@ def _cmd_swarm(args: argparse.Namespace) -> int:
               "Workers: " + ", ".join(created.worker_ids) + "\n"
               f"Verifier: {created.verifier_id}\n"
               f"Synthesizer: {created.synthesizer_id}")
+    return 0
+
+
+def _cmd_swarm_status(args: argparse.Namespace) -> int:
+    try:
+        with kbc.connect_closing() as conn:
+            rows = ks.swarm_status(conn, args.root_id)
+    except ValueError as exc:
+        return _err(f"kanban swarm-status: {exc}", 2)
+    if not _json_out(args, rows):
+        for row in rows:
+            print(f"{row['role']:<12} {row['task_id']}  {row.get('assignee') or '-'}  "
+                  f"{row['status']}  {row['next_action']}")
     return 0
 
 
@@ -1348,6 +1367,7 @@ def _cmd_decompose(args: argparse.Namespace) -> int:
 
 _HANDLERS = {
     "init": _cmd_init, "create": _cmd_create, "swarm": _cmd_swarm,
+    "swarm-status": _cmd_swarm_status,
     "list": _cmd_list, "ls": _cmd_list, "show": _cmd_show,
     "assign": _cmd_assign, "set-model": _cmd_set_model,
     "reclaim": _cmd_reclaim, "reassign": _cmd_reassign,

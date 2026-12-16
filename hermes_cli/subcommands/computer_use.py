@@ -2,9 +2,47 @@
 
 from __future__ import annotations
 
+import json
+import re
 import sys
 
 from hermes_cli.subcommands._shared import add_json_flag
+
+
+def _app_name(value: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_+-]{0,79}", value):
+        raise ValueError("Expected an application command name")
+    return value
+
+
+def _cu_routes(args) -> int:
+    """Report local candidates without running application binaries or accessing a browser."""
+    from hermes_cli.browser_runtime import chromium_executable
+    from hermes_cli.config import load_config
+    from hermes_platform.resolver import locate_command
+    from plugins.computer_use import configured_backend_name
+    from tools.browser_use_cli import browser_exec_available
+
+    commands = (args.app, f"cli-anything-{args.app}")
+    found = [name for name in commands if locate_command(name).command]
+    profile = bool((load_config().get("browser") or {}).get("use_real_profile"))
+    report = {
+        "commands_on_path": found,
+        "browser_harness": browser_exec_available(),
+        "local_chromium": bool(chromium_executable()),
+        "real_profile_configured": profile,
+        "desktop_backend": configured_backend_name(),
+    }
+    if args.json:
+        print(json.dumps(report))
+    else:
+        print("Commands found on PATH:", ", ".join(found) or "none")
+        print("Browser harness:", "installed" if report["browser_harness"] else "missing")
+        print("Local Chromium:", "found" if report["local_chromium"] else "not found")
+        print("Real browser profile configured:", "yes" if profile else "no")
+        print("Desktop backend:", report["desktop_backend"])
+        print("Discovery only. Verify commands and permissions before use.")
+    return 0
 
 
 def _exit_if_plugin_backend(*, doctor: bool = False) -> None:
@@ -140,6 +178,9 @@ def build_computer_use_parser(subparsers) -> None:
             "(TCC, bundle identity, version, platform support, ...)\n"
             "in human-readable form.")
     computer_use_sub = computer_use_parser.add_subparsers(dest="computer_use_action")
+    routes = computer_use_sub.add_parser("routes", help="Check local automation options without opening an app")
+    routes.add_argument("app", type=_app_name, help="Application command name, e.g. blender")
+    add_json_flag(routes, "Print availability as JSON")
 
     computer_use_install = computer_use_sub.add_parser(
         "install", help="Install or repair the cua-driver binary (macOS/Windows/Linux)")
@@ -193,7 +234,7 @@ def build_computer_use_parser(subparsers) -> None:
             return handler(args)
         computer_use_perms.print_help()
 
-    _actions = {"install": _cu_install, "status": _cu_status, "doctor": _cu_doctor,
+    _actions = {"routes": _cu_routes, "install": _cu_install, "status": _cu_status, "doctor": _cu_doctor,
                 "permissions": _cu_permissions, "screen": _cu_screen}
 
     def cmd_computer_use(args):

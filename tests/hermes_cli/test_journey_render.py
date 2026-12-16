@@ -12,6 +12,51 @@ import contextlib
 import io
 
 
+def test_review_local_memories_without_exposing_or_changing_entries(tmp_path, monkeypatch, capsys):
+    from hermes_cli.journey import register_cli
+    from tools.memory_tool import ENTRY_DELIMITER
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    folder = tmp_path / "memories"
+    folder.mkdir()
+    path = folder / "MEMORY.md"
+    original = ENTRY_DELIMITER.join(["private", "private", "call tomorrow"]).encode("utf-8-sig")
+    path.write_bytes(original)
+    (folder / "USER.md").write_text("private", encoding="utf8")
+    parser = argparse.ArgumentParser()
+    register_cli(parser)
+    args = parser.parse_args(["review"])
+    assert args.func(args) == 0
+    output = capsys.readouterr().out
+    assert "memory:memory:1:" in output and "duplicate of memory:memory:0:" in output
+    assert "memory:memory:2:" in output and "check relative date" in output
+    assert "private" not in output and "memory:profile:" not in output
+    assert path.read_bytes() == original
+
+
+def test_review_offers_digest_for_staged_trial_and_searches_body(tmp_path, monkeypatch, capsys):
+    from approval import write_approval as wa
+    from hermes_cli.journey import register_cli
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    folder = tmp_path / "memories"
+    folder.mkdir()
+    (folder / "USER.md").write_text("Decision\nUse SQLite", encoding="utf8")
+    pending = wa.stage_write("skills", {"action": "create", "name": "demo"}, summary="trial", origin="foreground")
+    parser = argparse.ArgumentParser()
+    register_cli(parser)
+    review = parser.parse_args(["review"])
+    assert review.func(review) == 0
+    digest = wa.skill_candidate_digest(pending)
+    assert f"untested  proposal_sha256={digest}" in capsys.readouterr().out
+    wa.record_skill_trial(pending["id"], digest, 2, 2, oracle_digest="a" * 64)
+    assert review.func(review) == 0
+    assert f"passed  proposal_sha256={digest}" in capsys.readouterr().out
+    search = parser.parse_args(["list", "--search", "sqlite"])
+    assert search.func(search) == 0
+    assert "Decision" in capsys.readouterr().out
+
+
 def _relative_luminance(color: str) -> float:
     value = color.lstrip("#")
     channels = [int(value[index : index + 2], 16) / 255 for index in (0, 2, 4)]

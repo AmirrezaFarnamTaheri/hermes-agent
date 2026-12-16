@@ -119,6 +119,31 @@ def _mutate_memory(node_id: str, replacement: str | None) -> dict[str, Any]:
     return {"ok": True, "message": message}
 
 
+def consolidate_memories(key: str) -> dict[str, Any]:
+    """The store coalesces identical entries on write. Never delete a logical entry."""
+    from agent.learning_graph import consolidation_key
+    from hermes_constants import get_hermes_home
+    from tools.memory_tool import load_on_disk_store, MemoryStore
+
+    source = key.partition("-")[0]
+    if source not in _MEMORY_FILES:
+        return {"success": False, "error": "Invalid consolidation key."}
+    path = get_hermes_home() / "memories" / _MEMORY_FILES[source]
+    if path.resolve() != get_hermes_home().resolve() / "memories" / _MEMORY_FILES[source]:
+        return {"success": False, "error": "Cannot consolidate redirected memory files."}
+
+    def apply(entries, limit):
+        # _mutate passes the unique entries under lock. Verify the raw list
+        # still contains the reviewed repetitions before allowing a rewrite.
+        original = MemoryStore._read_file(path)
+        if (len(original) <= len(entries) or list(dict.fromkeys(original)) != entries
+                or consolidation_key(source, original) != key):
+            return {"success": False, "error": "Stale consolidation key. Run hermes journey review again."}
+        return entries, "Kept the first copy of each entry."
+
+    return load_on_disk_store()._mutate(_STORE_TARGETS[source], apply)
+
+
 def _clear_skill_cache() -> None:
     try:
         from agent.prompt_builder import clear_skills_system_prompt_cache

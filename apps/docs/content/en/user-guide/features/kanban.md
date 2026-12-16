@@ -1109,6 +1109,21 @@ hermes kanban swarm "Design a multi-region failover plan" \
   --verifier reviewer --synthesizer writer
 ```
 
+Add `--max-runtime 15m --max-retries 2` to cap each execution attempt
+and block a card on its second consecutive failure. These settings apply to
+workers, verification and synthesis. Dispatch checks elapsed time on its
+normal tick. Costs and parallel runtimes can add up across cards and retries.
+
+Use `--worker-model MODEL --worker-provider PROVIDER` to route parallel work
+to a smaller model while keeping the verifier and writer on their profile
+defaults. The provider flag requires a model. Reusing an idempotency key
+recovers the original cards with their existing settings.
+
+After restarting, run `hermes kanban swarm-status ROOT_ID` on the same board
+to see each role, assignee, status and suggested action. Add `--json` for the
+stored overrides and execution limits. This view makes no scheduling decisions.
+For an `inspect` row, check `hermes kanban show TASK_ID` before retrying.
+
 The resulting graph is committed atomically: dispatchers and dashboard readers see either no new swarm or the complete topology, never a partially linked root/worker/verifier graph. It then dispatches normally — workers run in parallel, the verifier wakes after they all finish, and the synthesizer wakes after the verifier marks the work clean.
 
 ## `/kanban` slash command [#kanban-slash-command]
