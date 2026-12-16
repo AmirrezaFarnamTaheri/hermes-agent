@@ -174,10 +174,16 @@ def parse_limits(arg: str) -> tuple[str, dict]:
 
 
 @dataclass
-class TurnMeter:
+class _GoalTarget:
+    """One mutable destination shared by in-flight turns and detached completions."""
     session_id: str
-    started: float
     home: str
+
+
+@dataclass
+class TurnMeter:
+    target: _GoalTarget
+    started: float
     closed: bool = False
     delegated: float = 0.0
 
@@ -185,9 +191,21 @@ class TurnMeter:
         """A detached worker keeps the original turn identity after the parent returns."""
         if not self.closed:
             return False
-        if hermes_home_key() == self.home:
+        if hermes_home_key() == self.target.home:
             _settle(self, cost, failure, None, detached=True)
         return True
+
+
+def carry_goal_meter(agent: Any, old_session_id: str, *, already_migrated: bool) -> None:
+    """Serialize local sidecar migration with detached completions and the turn boundary."""
+    from hermes_cli.goals.manager import migrate_goal_to_session  # health: allow PLC0415 -- manager imports accounting
+
+    with _parent_finalization_lock(agent):
+        if not already_migrated and not migrate_goal_to_session(old_session_id, agent.session_id, reason="compression"):
+            return
+        target = getattr(agent, "_goal_meter_target", None)
+        if isinstance(target, _GoalTarget) and target.home == hermes_home_key() and target.session_id == old_session_id:
+            target.session_id = agent.session_id
 
 
 @contextmanager
@@ -196,9 +214,13 @@ def meter_turn(agent: Any, session_id: str | None, *, manager=None):
     if not session_id or not hasattr(agent, "__dict__"):
         yield
         return
-    meter = TurnMeter(session_id, time.time(), hermes_home_key())
+    home = hermes_home_key()
     lock = _parent_finalization_lock(agent)
     with lock:
+        target = vars(agent).get("_goal_meter_target")
+        if not isinstance(target, _GoalTarget) or target.session_id != session_id or target.home != home:
+            target = agent._goal_meter_target = _GoalTarget(session_id, home)
+        meter = TurnMeter(target, time.time())
         usage = GoalUsage.capture(agent)
         agent._goal_turn_meter = meter
     try:
@@ -215,11 +237,11 @@ def meter_turn(agent: Any, session_id: str | None, *, manager=None):
 def _settle(meter: TurnMeter, cost: float, failure: str | None, manager, *, detached: bool = False) -> None:
     from hermes_cli.goals.manager import GoalManager  # health: allow PLC0415 -- manager owns persistence and imports accounting
 
-    if isinstance(manager, GoalManager) and manager.session_id == meter.session_id:
+    if isinstance(manager, GoalManager) and manager.session_id == meter.target.session_id:
         mgr = manager
         mgr.refresh()
     else:
-        mgr = GoalManager(meter.session_id)
+        mgr = GoalManager(meter.target.session_id)
     state = mgr.state
     if state is None or not mgr.has_goal() or state.created_at > meter.started:
         return

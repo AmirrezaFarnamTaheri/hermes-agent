@@ -823,3 +823,37 @@ def test_cancel_reserving_second_connector_releases_first(tmp_path, monkeypatch)
     with pytest.raises(KeyboardInterrupt):
         receipts.reserve(CallRef(turn_id="turn", tool_call_id="batch"), calls)
     assert receipts.pending("gmail") == []
+
+
+def test_concurrent_retry_cannot_dispatch_while_first_send_is_in_flight(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from tools.connectors.gateway.errors import ToolGatewayError
+    from tools.managed_gateway_identity import CallRef
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    entered, finish = Event(), Event()
+    success = FakeResponse(200, {"result": {"connector": "gmail", "tool": "SEND_EMAIL", "data": {"id": "m1"}}})
+
+    class HeldTransport(FakeTransport):
+        def request(self, *args, **kwargs):
+            entered.set()
+            assert finish.wait(30)
+            return super().request(*args, **kwargs)
+
+    first = make_client(HeldTransport(success))
+    retry_transport = FakeTransport(success)
+    retry = make_client(retry_transport)
+    first._call = retry._call = CallRef(turn_id="turn", tool_call_id="send")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        sent = pool.submit(first.execute, planned())
+        try:
+            assert entered.wait(30)
+            with pytest.raises(ToolGatewayError) as error:
+                retry.execute(planned())
+            assert error.value.code == "OUTCOME_UNKNOWN"
+            assert retry_transport.requests == []
+        finally:
+            finish.set()
+        assert sent.result(timeout=30)[0]["data"]["id"] == "m1"

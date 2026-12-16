@@ -152,3 +152,21 @@ def test_share_at_head_tracks_real_commits_and_fails_closed(tmp_path):
     assert "stale" in project_command(tmp_path, ["why", "build"])
     assert "share build" in project_command(tmp_path, ["share", "build", rev])
     assert "use make" in project_recall(tmp_path)
+
+
+def test_conflicting_legacy_spellings_are_withheld_until_resolved(tmp_path):
+    import json
+    from hermes_cli.project_memory import _file, project_recall
+
+    (tmp_path / ".git").mkdir()
+    path = _file(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    records = {key: dict(value=value, revision=key, shared=True, observed=123) for key, value in
+               (("DB.host", "alpha"), ("db_host", "beta"), ("language", "python"))}
+    path.write_text(json.dumps(records), encoding="utf-8")
+    recalled = project_recall(tmp_path)
+    assert "python" in recalled and "alpha" not in recalled and "beta" not in recalled
+    assert "conflict" in project_command(tmp_path, ["why", "db_host"]).lower()
+    assert "conflict" in project_command(tmp_path, ["list"]).lower()
+    project_command(tmp_path, ["unshare", "DB.host", "DB.host"])
+    assert "beta" in project_recall(tmp_path)

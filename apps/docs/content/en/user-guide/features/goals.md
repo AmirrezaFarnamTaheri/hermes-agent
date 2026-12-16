@@ -335,7 +335,7 @@ The estimated dollar amount includes child costs rolled into the parent during t
 
 ### Delegation and verification
 
-Run `/goal --max-cost 5 --max-delegate-cost 2 --reserve-cost 1 verify the release` to include up to $2 in estimated child work within the $5 goal and set aside $1 for review. Reaching the delegation threshold pauses the whole goal. A child finishing later in the same process still counts toward both totals when the original goal and profile match.
+Run `/goal --max-cost 5 --max-delegate-cost 2 --reserve-cost 1 verify the release` to include up to $2 in estimated child work within the $5 goal and set aside $1 for review. Reaching the delegation threshold pauses the whole goal. A child finishing later in the same process still counts toward both totals when the original goal and profile match. Context compression carries the active turn and pending child charges to the successor session.
 
 A reserve turns on forecasting. The first positive turn estimate seeds the forecast. Each later positive estimate receives half the weight and the previous forecast receives the other half. Late child charges reduce the available balance without creating another turn sample. Hermes pauses if another estimated turn would cut into the reserve. The operator can use the remaining funds to review the checkpoint manually. Neither the reserve nor the child threshold can prevent a single expensive turn from overspending.
 

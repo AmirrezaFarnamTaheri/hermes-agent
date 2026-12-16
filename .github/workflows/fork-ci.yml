@@ -118,6 +118,10 @@ jobs:
             tests/approval/test_allowlist_legacy_config.py \
             tests/approval/test_permanent_allowlist_live_reload.py \
             tests/approval/test_expiring_grants.py \
+            tests/scripts/test_fork_sync.py \
+            tests/agent/test_tool_guardrails.py \
+            tests/tools/test_delegate_resumable.py \
+            tests/hermes_cli/test_plugin_update_transaction.py \
             tests/tools/test_delegate_control_actions.py \
             -q
 

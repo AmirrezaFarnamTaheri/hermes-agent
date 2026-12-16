@@ -149,3 +149,26 @@ def test_rollback_refuses_link_alias_without_changing_destination(tmp_path, monk
     with pytest.raises(ValueError, match="links"):
         rollback_skill("demo", root)
     assert first.is_symlink() and second.read_bytes() == b"B"
+
+
+def test_rollback_preserves_an_external_edit_during_staging(tmp_path, monkeypatch):
+    from approval import skill_versions
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    root = tmp_path / "demo"
+    root.mkdir()
+    live = root / "SKILL.md"
+    live.write_text("baseline")
+    snapshot_skill("demo", root)
+    live.write_text("degraded")
+    rename = skill_versions._rename_tree
+
+    def concurrent_edit(source, destination):
+        if source == root:
+            live.write_text("operator edit")
+        rename(source, destination)
+
+    monkeypatch.setattr(skill_versions, "_rename_tree", concurrent_edit)
+    with pytest.raises(ValueError, match="changed"):
+        rollback_skill("demo", root)
+    assert live.read_text() == "operator edit"

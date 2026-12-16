@@ -63,6 +63,11 @@ commit ID, so uncommitted changes do not affect sharing. After HEAD changes
 or becomes unavailable, `list` and `why` show the share as stale and Hermes
 omits it from recall. Checking out the same commit restores an unexpired
 share. Re-share without `--at-head` to remove the commit restriction.
+When older notes use equivalent spellings such as `DB.host` and `db_host` with
+different shared values, Hermes withholds both from recall. Use `list` or
+`why` to identify the conflict and unshare or correct the competing entry
+using its exact key and revision. Equal shared values appear only once.
+
 Sharing changes the revision. Use the new revision to unshare, edit or undo.
 Each edit or undo resets sharing. Unsharing stops future recall and cannot
 retract data already sent. The CLI includes up to 4096 characters of shared

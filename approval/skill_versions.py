@@ -197,6 +197,14 @@ def recover_skill_restore(skill_name: str, *, root: Path | None = None, target: 
     journal.unlink()
 
 
+def _live_digest(root: Path) -> str | None:
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("Skill directory changed during rollback.")
+    if any(item.is_symlink() or not item.is_dir() for item in root.rglob("*")):
+        return _collect_skill_files(root)[1]
+    return None
+
+
 def _publish_tree(target: Path, files: dict[str, str | dict], expected: str, *, skill_name: str,
                   before: str | None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -222,6 +230,12 @@ def _publish_tree(target: Path, files: dict[str, str | dict], expected: str, *, 
         }, mode=0o600, fsync_dir=True)
         if target.exists():
             _rename_tree(target, backup)
+            # A user editor does not take Hermes' mutation lock. Verify the tree
+            # we actually moved before replacing it with the staged baseline.
+            if _live_digest(backup) != before:
+                raise ValueError("Skill changed during rollback. Review the current files and retry.")
+        elif before is not None:
+            raise ValueError("Skill disappeared during rollback.")
         _rename_tree(candidate, target)
     finally:
         # Keep the backup available for manual recovery if restoration itself fails.

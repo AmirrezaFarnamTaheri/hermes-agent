@@ -1429,9 +1429,10 @@ python -m hermes_cli.plugin_settings.migration demo --rename url=endpoint --appl
 
 The command checks the installed version requirement and declared settings schema
 without importing the plugin. It refuses collisions and ambiguous entries. Review
-key names before applying. The write uses a fresh profile config backup and stops
+key names before applying. The write requires a profile config backup and stops
 if the file changed during review within that invocation. The command prints the
-backup path. To undo the move, pass that path to `--rollback` with the same
+backup path. Reapplying a migration after rollback can reuse a byte-identical
+backup from the same profile. To undo the move, pass that path to `--rollback` with the same
 original renames. Preview first, then repeat with `--apply`.
 
 ```sh

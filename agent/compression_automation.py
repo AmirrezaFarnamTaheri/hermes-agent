@@ -10,13 +10,15 @@ def carry_compression_automation(agent, old_session_id):
     from agent.prompt_cache_lifecycle.tier import carry_cache_tier
     carry_cache_tier(old_session_id, agent.session_id)  # and a 5m -> 1h upgrade stays
     from agent.runtime_session_store import RuntimeSessionStore
-    if isinstance(agent._session_db, RuntimeSessionStore):
+    from agent.conversation_compression import _swallow
+    from hermes_cli.goals.accounting import carry_goal_meter  # health: allow PLC0415 -- goals import the compression facade
+
+    worker = isinstance(agent._session_db, RuntimeSessionStore)
+    with _swallow('Could not migrate goal on compression: %s'):
+        carry_goal_meter(agent, old_session_id, already_migrated=worker)
+    if worker:
         # The owner moved these exact sidecars atomically with child publication.
         return
-    from agent.conversation_compression import _swallow
-    with _swallow('Could not migrate goal on compression: %s'):
-        from hermes_cli.goals import migrate_goal_to_session
-        migrate_goal_to_session(old_session_id, agent.session_id, reason='compression')
     with _swallow('Could not migrate heartbeat on compression: %s'):
         from hermes_cli.heartbeat import migrate_heartbeat_to_session
         migrate_heartbeat_to_session(old_session_id, agent.session_id)

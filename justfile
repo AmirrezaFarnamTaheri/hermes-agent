@@ -280,3 +280,9 @@ migrate-branch *args:
     if python="$(git rev-parse --git-path migrate-branch/python)" && [ -f "$python" ]; then \
         PYTHONPATH="$PWD" "$(cat "$python")" scripts/move/migrate_branch.py "$@"; \
     else scripts/hermes-python -m scripts.ci.python_packages libcst==1.9.0 -- scripts/move/migrate_branch.py "$@"; fi
+
+# Compare fetched upstream history with this checkout
+[group('maintenance')]
+[positional-arguments]
+fork-sync-report *args:
+    scripts/hermes-python -m scripts.fork_sync "$@"

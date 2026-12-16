@@ -48,7 +48,7 @@ The restart case exits a subprocess from inside a fake transport before cleanup 
 
 ## Next integration check
 
-Compare `git diff --name-only ba1da9d8af..upstream/main` with the files in the local patch before each sync. Check the actual merge result with the fork workflow. Retire fork code when upstream passes the same behavioral cases. Keep native import checks separate from fallback parity. Record token timing and traced allocation with `python -m evals.agent_runtime_benchmark`. Timing and total process memory depend on the machine.
+After fetching upstream, run `just fork-sync-report` before merging. It compares committed histories and lists overlapping paths, including both sides of renames. Review the categorized incoming files for behavioral changes even when paths differ. The report cannot infer behavioral equivalence. Check the actual merge result with the fork workflow. Retire fork code when upstream passes the same behavioral cases. Keep native import checks separate from fallback parity. Record token timing and traced allocation with `python -m evals.agent_runtime_benchmark`. Timing and total process memory depend on the machine.
 
 A local SQLite probe measured medians of 41.75 ms for 20 individual inserts and 3.32 ms for one batch over five samples with readback. The turn writer already batches messages. Three schema probes previously loaded an absent credential pool six times. The shared absence cache now limits this to one load per profile per traversal.
 
@@ -92,3 +92,20 @@ The agent requires explicit operator approval for publication.
 Desktop CI measures the build output on Linux, Windows and macOS. To measure an
 unpacked install and idle renderer locally, follow the instructions in
 `apps/desktop/scripts/perf/README.md`. An unavailable metric has no measured value.
+
+## Roadmap acceptance on merged main
+
+The comparison from `3f381116dc` to `2c82b20007` found 85 fork-only commits and 44 incoming commits across 91 files. Only `hermes_cli/config.py` and `hermes_cli/tools_config.py` overlapped. Reproduce with `just fork-sync-report --fork 3f381116dc --upstream 2c82b20007`. The upstream changes include concurrent configuration publication and provider selection. Neither dependency lock changed.
+
+The follow-up from `962e7abc70e` to `b692dd169d` added 186 commits across 286 files. Eight overlapping paths included credential seeding, turn context, desktop startup, config publication and delegation recovery. The fork retains its credential strategies. Upstream owns provider selection and gateway admission.
+
+Goal spending now follows compression across active turns and delayed completions. A desktop revision change invalidates pending intervention dialogs. The idle probe waits up to three minutes for a disconnected gateway and settles for another 15 seconds after connection. Builds without the probe remain unverified.
+
+| Objective steps | Evidence in Fork CI | Boundary |
+|---|---|---|
+| 1–5, 11–15 | `tests/evals/test_multi_session_objective.py`, `tests/hermes_cli/test_goals.py`, `tests/agent/test_tool_guardrails.py` | Controlled model and judge responses exercise project isolation, scoped grants, cost settlement, recovery and reviewed learning. |
+| 6, 8–10 | `tests/tools/test_connectors_execute_status.py`, `tests/tools/test_connector_reconciliation.py`, `tests/cron/test_claim_job_for_fire.py` | Transport fixtures and process interruption exercise receipt identity, ambiguous writes and scheduled claims. An uncertain external outcome still requires independent confirmation. |
+| 7–10, 16 | `tests/tools/test_delegate_resumable.py`, `tests/tools/test_delegate_control_actions.py`, `tests/contracts/authority/test_subagent_ledger_contract.py` | Restart, ownership and cleanup run against local storage. Monitoring reads at most 200 recent resumable records per profile before filtering ownership. |
+| 14–16 | `tests/tools/test_skill_versions.py`, `tests/hermes_cli/test_project_memory.py`, `tests/hermes_cli/test_plugin_update_transaction.py` | Rollback preserves concurrent edits, conflicting aliases stay private, and invalid plugin entrypoints fail before publication. |
+
+The pre-sync Windows x64 unpacked build occupied 417,322,803 bytes in 742 files. One isolated instrumented renderer with a connected local gateway recorded 96.871 ms of task time over 10,006.355 ms after settling for 15 seconds. This single sample measures renderer activity only. Repeat on the same hardware before drawing a performance conclusion. No live external writes or paid model comparisons are part of these acceptance checks.

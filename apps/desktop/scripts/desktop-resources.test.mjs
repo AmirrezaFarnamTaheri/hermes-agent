@@ -49,6 +49,23 @@ test('missing renderer counters cannot be reported as zero', async () => {
   expect(app.teardown).toHaveBeenCalledOnce()
 })
 
+test.each([
+  [false, true, 'measured', [2000, 15000, 10000]],
+  [null, null, 'unverified', [10000]],
+  [false, false, 'unverified', [...Array(90).fill(2000), 10000]]
+])('bounds gateway warmup for probe %s → %s', async (initial, connected, status, waits) => {
+  const app = connection([
+    { Timestamp: 1, TaskDuration: 0, JSHeapUsedSize: 200 },
+    { Timestamp: 11, TaskDuration: 1, JSHeapUsedSize: 180 }
+  ])
+  app.cdp.eval.mockResolvedValueOnce({ composer: true, connected: initial })
+  app.cdp.eval.mockResolvedValue({ composer: true, connected })
+  const wait = vi.fn()
+  expect(await sampleIdle(app, wait)).toMatchObject({ status, elapsedMs: 10000 })
+  expect(wait.mock.calls.flat()).toEqual(waits)
+  expect(app.teardown).toHaveBeenCalledOnce()
+})
+
 test('disconnected windows retain observations without qualifying as idle', async () => {
   const app = connection([
     { Timestamp: 1, TaskDuration: 0, JSHeapUsedSize: 200 },

@@ -104,12 +104,16 @@ def _prune_expired(notes: dict, now: float) -> int:
     return pruned
 
 
+def _normalized(key: str) -> str:
+    return re.sub(r"[._-]+", ".", key.lower())
+
+
 def _existing_key(notes: dict, key: str) -> str:
     """Keep spelling stable and let operators address pre-existing collisions exactly."""
     if key in notes:
         return key
-    normalized = re.sub(r"[._-]+", ".", key.lower())
-    matches = [k for k in notes if re.sub(r"[._-]+", ".", k.lower()) == normalized]
+    normalized = _normalized(key)
+    matches = [k for k in notes if _normalized(k) == normalized]
     if len(matches) > 1:
         raise ValueError("Conflicting spellings. Use an exact key from the project list.")
     return matches[0] if matches else key
@@ -141,7 +145,7 @@ def _explain(notes: dict, key: str, head: str | None) -> str:
     note = notes.get(key)
     if not note:
         return "No matching project note."
-    status = _sharing_status(note, time.time(), head) or "private"
+    status = _share_states(notes, head)[0][key] or "private"
     previous = f", supersedes {note['supersedes']}" if note.get("supersedes") else ""
     return (f"{key} revision {note['revision']}{previous}, observed {note['observed']}"
             f"{_provenance_badge(note)}, {status}, {len(_history(note))} undo steps available.")
@@ -232,6 +236,24 @@ def _sharing_status(note, now, head):
     return f"{label} until epoch {until}"
 
 
+def _share_states(notes: dict, head: str | None) -> tuple[dict[str, str], set[str]]:
+    """Withhold contradictory legacy aliases until the operator chooses one."""
+    now = time.time()
+    statuses = {k: _sharing_status(n, now, head) for k, n in notes.items()}
+    active: dict[str, list[str]] = {}
+    for key, status in statuses.items():
+        if status and status != "stale":
+            active.setdefault(_normalized(key), []).append(key)
+    eligible = set()
+    for aliases in active.values():
+        if len(aliases) > 1 and any(notes[key].get("value") != notes[aliases[0]].get("value") for key in aliases):
+            for key in aliases:
+                statuses[key] = "conflict: unshare or edit competing spellings"
+        else:
+            eligible.add(aliases[0])
+    return statuses, eligible
+
+
 def _provenance_badge(note: dict) -> str:
     parts = []
     if isinstance(src := note.get("source"), str) and src:
@@ -268,12 +290,11 @@ def project_command(cwd: Path, args: list[str]) -> str:
             if not isinstance(notes, dict):
                 raise ValueError("Unreadable project notes.")
             if not args or args == ["list"]:
-                now = time.time()
-                head = _shared_head(cwd, notes)
+                statuses, _ = _share_states(notes, _shared_head(cwd, notes))
                 return "\n".join(
                     f"{key} {n['revision']} {n['observed']} {json.dumps(n['value'], ensure_ascii=False)}"
                     + _provenance_badge(n)
-                    + (f" [{status}]" if (status := _sharing_status(n, now, head)) else "")
+                    + (f" [{status}]" if (status := statuses[key]) else "")
                     for key, n in sorted(notes.items())
                 ) or "No project notes."
             if len(args) == 2 and args[0] == "why":
@@ -304,10 +325,9 @@ def project_recall(cwd: Path) -> str:
             return ""
         rows = []
         remaining = 4096
-        now = time.time()
-        head = _shared_head(cwd, notes)
+        _, eligible = _share_states(notes, _shared_head(cwd, notes))
         for key, note in sorted(notes.items()):
-            if _sharing_status(note, now, head) in ("", "stale"):
+            if key not in eligible:
                 continue
             value = note.get("value")
             if (not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", key) or not isinstance(value, str)

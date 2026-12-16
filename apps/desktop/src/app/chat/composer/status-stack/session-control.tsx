@@ -50,6 +50,8 @@ export const SessionControlSections = memo(function SessionControlSections({
   }, [entry.error, feedbackError])
 
   const snapshot = entry.snapshot
+  // Never reuse an open intervention dialog for a new session or snapshot.
+  const controlKey = JSON.stringify([sessionId, snapshot?.revision])
 
   if (!snapshot && !displayError) {
     return null
@@ -86,6 +88,7 @@ export const SessionControlSections = memo(function SessionControlSections({
       {snapshot?.goal && (
         <SessionControlGoalSection
           goal={snapshot.goal}
+          key={`goal:${controlKey}`}
           onFeedback={handleFeedback}
           onSubmit={onSubmit}
           pendingAction={entry.pendingAction}
@@ -97,6 +100,7 @@ export const SessionControlSections = memo(function SessionControlSections({
       )}
       {snapshot?.loop && (
         <SessionControlLoopSection
+          key={`loop:${controlKey}`}
           loop={snapshot.loop}
           onFeedback={handleFeedback}
           pendingAction={entry.pendingAction}
@@ -106,6 +110,7 @@ export const SessionControlSections = memo(function SessionControlSections({
       {snapshot?.heartbeat && (
         <SessionControlHeartbeatSection
           heartbeat={snapshot.heartbeat}
+          key={`heartbeat:${controlKey}`}
           onFeedback={handleFeedback}
           pendingAction={entry.pendingAction}
           sessionId={sessionId}

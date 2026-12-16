@@ -54,10 +54,8 @@ it.each(['disconnect', 'pick'])('clears the painted suffix on %s without editing
   editor.focus()
   editor.textContent = 'priv'
   window.getSelection()!.collapse(editor.firstChild, 4)
-  // Let selectionchange and the editor mutation settle before switching sockets.
-  await nextFrame()
-  await nextFrame()
-  expect(screen.queryByText('ate on A')).not.toBeNull()
+  // History may arrive after the first frames on a busy renderer.
+  await screen.findByText('ate on A')
 
   if (change === 'disconnect') {
     a.socketIdentity = null

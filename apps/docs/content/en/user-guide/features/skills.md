@@ -719,6 +719,9 @@ Before applying an approved change to an existing package, Hermes saves a snapsh
 the active profile's `skills-history` directory. History keeps ten versions by default.
 Packages with links or more than 2 MiB of content cannot be snapshotted.
 Snapshots preserve binary assets, paths and executable bits on supported filesystems. They omit empty directories.
+If a separate editor changes the live files during rollback, Hermes checks the
+moved package against the safety snapshot and restores the edited tree on a
+mismatch. Review the changes before retrying.
 
 Rollback verifies a replacement directory before switching it into place. If the process exits
 during that switch, the next mutation of the same local skill restores a verified backup or

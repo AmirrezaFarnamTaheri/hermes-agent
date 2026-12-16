@@ -105,3 +105,16 @@ def test_cli_rollback_refuses_type_changed_since_migration(hermes_home, monkeypa
     assert rejected.value.code == 2
     assert "changed since migration" in capsys.readouterr().err
     assert type(read_user_config_raw()["plugins"]["entries"]["demo"]["settings"]["enabled"]) is int
+
+
+def test_repeated_migration_after_rollback_reuses_verified_backup(hermes_home):
+    from hermes_cli.plugin_settings.migration import migrate
+
+    store = _install()
+    moves = ["url=endpoint"]
+    original = migrate("demo", moves, apply=True)
+    migrate("demo", moves, rollback=original, apply=True)
+    before = store.config_path.read_bytes()
+    backup = migrate("demo", moves, apply=True)
+    assert backup.read_bytes() == before
+    assert read_user_config_raw()["plugins"]["entries"]["demo"]["settings"]["endpoint"] == "${DEMO_URL}"

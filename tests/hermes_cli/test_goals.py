@@ -1227,3 +1227,28 @@ def test_delegated_cost_is_a_subset_across_late_results(hermes_home):
         with pytest.raises(ValueError):
             mgr.set("invalid", max_cost_usd=2, **invalid)
     assert mgr.state.goal == "verify"
+
+
+def test_compression_moves_open_and_detached_goal_charges(hermes_home):
+    from types import SimpleNamespace
+    from agent.compression_automation import carry_compression_automation
+    from agent.subagents.results import _finalize_child_results
+    from hermes_cli.goals import GoalManager
+    from hermes_cli.goals.accounting import meter_turn
+
+    parent = SimpleNamespace(session_id="first", _session_db=None, session_estimated_cost_usd=1.0)
+    GoalManager("first").set("verify", max_cost_usd=1.0)
+    with meter_turn(parent, "first"):
+        detached = parent._goal_turn_meter
+    with meter_turn(parent, "first"):
+        parent.session_estimated_cost_usd += 0.25
+        parent.session_id = "second"
+        carry_compression_automation(parent, "first")
+    assert GoalManager("second").state.spent_cost_usd == 0.25
+    parent.session_id = "third"
+    carry_compression_automation(parent, "second")
+    _finalize_child_results([{"task_index": 0, "status": "done", "_child_cost_usd": 0.75}],
+                            [{"goal": "check"}], [], parent, goal_meter=detached)
+    restored = GoalManager("third").state
+    assert restored.spent_cost_usd == 1.0 and restored.delegate_cost_usd == 0.75
+    assert restored.status == "paused"

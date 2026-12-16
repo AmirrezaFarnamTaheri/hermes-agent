@@ -46,7 +46,19 @@ async function readiness(cdp) {
 export async function sampleIdle({ cdp, teardown }, wait = sleep) {
   try {
     await cdp.send('Performance.enable')
-    const start = await readiness(cdp)
+    let start = await readiness(cdp)
+    // A cold local gateway can outlast the initial renderer settle. Ordinary
+    // builds have no probe (null), so waiting cannot qualify those builds.
+    if (start.connected === false) {
+      for (let attempt = 0; attempt < 90 && start.connected === false; attempt++) {
+        await wait(2000)
+        start = await readiness(cdp)
+      }
+      if (start.connected) {
+        await wait(15000)
+        start = await readiness(cdp)
+      }
+    }
     const before = await snapshot(cdp)
     await wait(10000)
     const after = await snapshot(cdp)

@@ -147,7 +147,13 @@ def test_an_alias_of_the_same_plugin_dir_reuses_one_module(tmp_path, kind):
     src, load = _KINDS[kind]
     home = _profile(tmp_path, "a", "aliased", src)
     alias = tmp_path / "alias-home"
-    alias.symlink_to(home, target_is_directory=True)
+    if sys.platform == "win32":
+        # A junction gives the directory a second name without symlink privileges.
+        import _winapi
+
+        _winapi.CreateJunction(str(home), str(alias))
+    else:
+        alias.symlink_to(home, target_is_directory=True)
 
     direct = _load_in(home, load, "aliased")
     via_alias = _load_in(alias, load, "aliased")

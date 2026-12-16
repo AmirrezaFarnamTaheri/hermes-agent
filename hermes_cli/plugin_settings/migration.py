@@ -75,6 +75,19 @@ def _reverse(store: ConfigStore, name: str, entry: dict, moves: list[str], backu
     return sets, removes
 
 
+def _verified_backup(path: Path, reason: str) -> Path:
+    """The backup owner deduplicates identical copies across rollback and reapply."""
+    saved = backup_config(path, reason)
+    if saved is not None:
+        return saved
+    if supports_file_tooling():
+        existing = list_config_backups(path, reason)
+        if existing and not existing[0].is_symlink():
+            if existing[0].read_bytes() == path.read_bytes():  # config-reader: ok — compare exact local backup bytes
+                return existing[0]
+    raise ValueError("No matching config backup available. Check backups and profile permissions.")
+
+
 def migrate(name: str, moves: list[str], *, apply: bool = False, rollback: Path | None = None) -> Path | None:
     """Migrate only explicit user settings, preserving literal environment references."""
     store = ConfigStore.active()
@@ -94,9 +107,7 @@ def migrate(name: str, moves: list[str], *, apply: bool = False, rollback: Path 
             sets, removes = _reverse(store, name, entry, moves, rollback)
         if not apply:
             return None
-        backup = backup_config(store.config_path, "plugin-migration" if rollback is None else "plugin-rollback")
-        if not backup:
-            raise ValueError("No fresh config backup available. Check backups and profile permissions.")
+        backup = _verified_backup(store.config_path, "plugin-migration" if rollback is None else "plugin-rollback")
         store.patch_keys(set_keys=sets, unset_keys=removes, expected_version=version)
         return backup
 

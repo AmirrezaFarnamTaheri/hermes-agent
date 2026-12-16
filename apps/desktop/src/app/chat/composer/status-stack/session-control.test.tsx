@@ -290,6 +290,22 @@ describe('ComposerStatusStack session-control UI', () => {
     }
   })
 
+  it('discards an open clear confirmation when a replacement goal arrives', async () => {
+    $sessionControlBySession.set({ [SID]: mockEntry() })
+    renderStack()
+    fireEvent.click(screen.getByRole('button', { name: /goal actions/i }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /clear goal/i }))
+    expect(await screen.findByText('Clear goal?')).toBeTruthy()
+
+    act(() => {
+      $sessionControlBySession.set({
+        [SID]: mockEntry({ snapshot: sampleSnapshot({ goal: sampleGoal({ title: 'Replacement' }), revision: 'new' }) })
+      })
+    })
+    expect(screen.queryByText('Clear goal?')).toBeNull()
+    expect(mockRunSessionControlAction).not.toHaveBeenCalled()
+  })
+
   // 13. action rejection produces alert/live feedback
   it('displays an alert role when action rejects', async () => {
     mockRunSessionControlAction.mockRejectedValue(new Error('Gateway rejected mutation'))
