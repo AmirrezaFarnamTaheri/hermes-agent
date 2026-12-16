@@ -745,7 +745,7 @@ class ShellFileOperations(FileOperations):
         # gutter line on every newline-terminated file (`cat -n` semantics).
         # Exactly ONE terminator is dropped, so a genuinely selected trailing
         # blank line in a page keeps its own number.
-        lines = content.removesuffix('\n').split('\n')
+        lines = content.replace('\r\n', '\n').removesuffix('\n').split('\n')
         return ShellFileOperations._number_lines(lines, start_line)
 
     @staticmethod

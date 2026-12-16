@@ -1091,7 +1091,7 @@ class Searcher:
         if not paths:
             return paths
 
-        escaped_root = self.shell.quote(root)
+        escaped_root = self.shell.quote_native(root)
         lookup_cwd = self.shell.lookup_cwd()  # ``git -C <root>``: the answer does not depend on the session directory
         probe = self.shell.run(
             f"git -c core.fsmonitor=false -C {escaped_root} rev-parse --is-inside-work-tree >/dev/null 2>&1",
@@ -1100,13 +1100,17 @@ class Searcher:
         if probe.exit_code != 0:
             return paths
 
+        # Native Git needs drive letters on stdin as well as in the -C argument.
+        candidates = paths
+        if _IS_WINDOWS and self.shell.host_fs:
+            candidates = [_msys_to_windows_path(path).replace("\\", "/") for path in paths]
         result = self.shell.run(
             f"git -c core.fsmonitor=false -C {escaped_root} check-ignore --stdin",
             cwd=lookup_cwd, timeout=10,
-            stdin_data="\n".join(paths),
+            stdin_data="\n".join(candidates),
         )
         ignored = set(result.stdout.splitlines())
-        return [item_path for item_path in paths if item_path not in ignored]
+        return [path for path, candidate in zip(paths, candidates) if candidate not in ignored]
 
     def _sort_paths_by_mtime(self, paths: list[str]) -> list[str]:
         """Sort paths newest-first using metadata from the active backend."""
@@ -1453,7 +1457,14 @@ class Searcher:
         else:
             result = self._run_rg_bounded(cmd_parts, fetch_limit, timeout=60, merge_stderr=True,
                                           shell_prefix="set -o pipefail; ", row_mark=row_mark)
-        return _parse_search_output(result, output_mode, limit, offset, context, warning=warning)
+        parsed = _parse_search_output(result, output_mode, limit, offset, context, warning=warning)
+        if line_cap and _IS_WINDOWS and self.shell.host_fs:
+            # Git Bash find/grep emits /c/... while native ripgrep emits C:/...
+            for match in parsed.matches:
+                match.path = _msys_to_windows_path(match.path)
+            parsed.files = [_msys_to_windows_path(path) for path in parsed.files]
+            parsed.counts = {_msys_to_windows_path(path): count for path, count in parsed.counts.items()}
+        return parsed
 
     def _search_with_rg(self, pattern: str, path: str, file_glob: Optional[str],
                         limit: int, offset: int, output_mode: str, context: int,

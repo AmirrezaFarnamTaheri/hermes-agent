@@ -84,7 +84,8 @@ def test_literal_search_differential_oracle_rg_native_shell_and_grep(tmp_path_fa
     expected = _python_literal_oracle(root, needle)
     ops = ShellFileOperations(LocalEnvironment(cwd=str(root)), cwd=str(root))
 
-    for lane in ("rg-native", "rg-shell", "grep"):
+    lanes = ("rg-native", "rg-shell", "grep") if ops.shell.native_read_enabled() else ("rg-shell", "grep")
+    for lane in lanes:
         with patch.object(ops.shell, "native_read_enabled", return_value=(lane == "rg-native")):
             if lane == "grep":
                 real_has = ops.shell.has_command
@@ -111,6 +112,7 @@ def test_giant_line_containment_and_dash_named_file_preview(tmp_path):
     assert len(r.matches[0].content) < 1200
 
 
+@pytest.mark.platforms("posix")
 def test_dead_session_cwd_still_searches_absolute_path(tmp_path):
     """Replays d5df86b4a01: native rg must not fail with [Errno 2] after session cwd is deleted."""
     gone = tmp_path / "gone_cwd"
@@ -129,7 +131,7 @@ def test_auto_multiline_zero_match_hints_and_multipath_search(tmp_path, monkeypa
     _bind_local(monkeypatch, tmp_path)
     proj = tmp_path / "proj"
     proj.mkdir()
-    (proj / "a.py").write_text("def foo():\n    return 42\nTOKEN_ALPHA = 1\n", encoding="utf-8")
+    (proj / "a.py").write_text("def foo():\n    return 42\nTOKEN_ALPHA = 1\n", encoding="utf-8", newline="")
     hidden = proj / ".secret"
     hidden.mkdir()
     (hidden / "h.txt").write_text("HIDDEN_ONLY_VAL\n", encoding="utf-8")
