@@ -169,6 +169,10 @@ function editorFormFromJob(job: CronJob): CronJobEditorState {
   return { ...form, scheduleState: parseScheduleString(form.schedule) };
 }
 
+function isSubmitDisabled(form: CronJobEditorState, pending: boolean) {
+  return pending || Boolean(form.steps);
+}
+
 function buildCronJobPayloadFromEditor(form: CronJobEditorState) {
   const { scheduleState, steps, ...payloadForm } = form;
   if (steps) throw new Error("Review your workflow steps before saving.");
@@ -1025,7 +1029,7 @@ export default function CronPage() {
                   className="uppercase"
                   size="sm"
                   onClick={handleCreate}
-                  disabled={creating || Boolean(createForm.steps)}
+                  disabled={isSubmitDisabled(createForm, creating)}
                   prefix={creating ? <Spinner /> : undefined}
                 >
                   {creating ? t.common.creating : t.common.create}
@@ -1088,7 +1092,7 @@ export default function CronPage() {
                   className="uppercase"
                   size="sm"
                   onClick={handleEdit}
-                  disabled={saving || Boolean(editForm.steps)}
+                  disabled={isSubmitDisabled(editForm, saving)}
                   prefix={saving ? <Spinner /> : undefined}
                 >
                   {saving ? t.common.loading : "Save changes"}
