@@ -197,6 +197,7 @@ def test_control_dir_stays_under_the_root_when_sun_path_fits():
     assert default_control_dir(Path("/srv/h")) == Path("/srv/h/gateway-ssh")
 
 
+@pytest.mark.platforms("posix")
 def test_control_dir_falls_back_to_the_short_dir_for_a_deep_root(tmp_path):
     assert default_control_dir(tmp_path / ("d" * 120)) == short_control_dir()
 
@@ -217,6 +218,21 @@ def test_a_profile_home_shares_its_roots_ownership_id(tmp_path, monkeypatch):
     oid = facade.ownership_id(facade.store_root(), "c1")
     assert len(oid) == 32 and oid == facade.ownership_id(root.resolve(), "c1")
     assert oid != facade.ownership_id(root.resolve(), "c2")
+
+
+def test_independent_stores_at_the_same_path_own_distinct_remote_serves(tmp_path):
+    # Swap stores under the same absolute path to model two machines with identical homes.
+    root = tmp_path / "home"
+    root.mkdir()
+    first = facade.ownership_id(root, "box")
+    saved = root.rename(tmp_path / "first")
+    root.mkdir()
+    second = facade.ownership_id(root, "box")
+    assert lockfile_path(first) != lockfile_path(second)
+
+    root.rename(tmp_path / "second")
+    saved.rename(root)
+    assert facade.ownership_id(root, "box") == first
 
 
 def test_unknown_connection_has_no_status_and_nothing_to_disconnect():
