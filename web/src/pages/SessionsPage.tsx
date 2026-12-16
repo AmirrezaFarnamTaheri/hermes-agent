@@ -29,6 +29,7 @@ import {
   Check,
   Archive,
 } from "lucide-react";
+import { useSessionTranscript } from "./useSessionTranscript";
 import { api } from "@/lib/api";
 import { formatSessionPruneResult } from "@/lib/session-prune";
 import { shouldRefreshSessions } from "@/lib/session-refresh";
@@ -400,32 +401,12 @@ function SessionRow({
   onExport,
   resumeInChatEnabled,
 }: SessionRowProps) {
-  const [messages, setMessages] = useState<SessionMessage[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const { messages, error, retry } = useSessionTranscript(session, isExpanded);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(session.title ?? "");
   const [renameSaving, setRenameSaving] = useState(false);
   const { t } = useI18n();
   const navigate = useNavigate();
-
-  useEffect(() => {
-    if (!isExpanded || messages !== null) return;
-    let cancelled = false;
-    api
-      .getSessionMessages(session.id, session.profile)
-      .then((resp) => {
-        if (cancelled) return;
-        setError(null);
-        setMessages(resp.messages);
-      })
-      .catch((err) => {
-        if (!cancelled) setError(errorMessage(err));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isExpanded, session.id, session.profile, messages, attempt]);
 
   const sourceKey = session.source?.split(":")[0];
   const sourceInfo = (session.source
@@ -677,10 +658,7 @@ function SessionRow({
               <Button
                 ghost
                 className="min-h-11"
-                onClick={() => {
-                  setError(null);
-                  setAttempt((value) => value + 1);
-                }}
+                onClick={retry}
               >
                 {t.common.retry}
               </Button>
