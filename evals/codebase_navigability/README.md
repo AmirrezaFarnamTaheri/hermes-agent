@@ -1,5 +1,30 @@
 # Codebase navigability eval
 
+## Local backend comparison
+
+An offline Windows smoke test on revision `23273e12530` checked whether the
+defining file appeared in each command's output. The fixture contained
+`agent/{insights,memory_manager,usage_pricing}.py`,
+`hermes_cli/{main_agent_cmds,kanban_swarm}.py`,
+`tests/agent/{test_insights,test_learning_mutations}.py` and
+`tests/hermes_cli/test_kanban_swarm.py` in a temporary Git repository.
+The four queries were `InsightsEngine`, `MemoryManager`, `SwarmWorkerSpec`
+and `CanonicalUsage`. All commands ran at the fixture root.
+
+| Lookup | Defining files present | Total stdout bytes |
+|---|---:|---:|
+| `git grep -nwF NAME -- '*.py'` | 4/4 | 6,795 |
+| Same command through RTK 1.2.1 | 4/4 | 6,795 |
+| Code Wiki `scripts/context.py NAME --chars 500` | 4/4 | 331 |
+| CodeGraph 3.1.3 `search NAME --mode symbol --limit 3 --json` | 4/4 | 30,008 |
+| ast-grep 0.51.3 `run --lang python --pattern 'class NAME: $$$' --json=compact` | 4/4 | 156,526 |
+
+Use the compact helper for location hints. Read the actual definition before
+editing. The graph returns extra metadata and ast-grep includes matched class
+bodies. Byte counts depend on paths and output formats. This fixture measures
+neither end-to-end task cost nor caller recall. RTK passed this particular
+search through unchanged. No project index was created in the source checkout.
+
 Measures what a codebase costs an **LLM agent** to work in, as opposed to what it costs the CPU.
 Built for the Sep 2026 decomposition (PR #102117) and kept so future refactors are held to the same
 numbers. Everything here is offline and deterministic; no model calls.

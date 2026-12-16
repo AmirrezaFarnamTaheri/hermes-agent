@@ -584,7 +584,7 @@ class ToolCallGuardrailController:
         if warnings and same_count >= self.config.same_tool_failure_warn_after:
             return self._decide(
                 "warn", "same_tool_failure_warning", tool_name, same_count, signature,
-                message=_tool_failure_recovery_hint(tool_name, same_count),
+                message=_tool_failure_recovery_hint(tool_name, same_count, throttled=throttled),
             )
         return ToolGuardrailDecision(tool_name=tool_name, count=exact_count, signature=signature)
 
@@ -782,8 +782,14 @@ def append_toolguard_guidance(result: Any, decision: ToolGuardrailDecision) -> A
     return append_tool_result_note(result, toolguard_note(decision))
 
 
-def _tool_failure_recovery_hint(tool_name: str, count: int) -> str:
+def _tool_failure_recovery_hint(tool_name: str, count: int, *, throttled: bool = False) -> str:
     """Action-oriented guidance for recovering from repeated tool failures."""
+    if throttled:
+        return (
+            f"{tool_name} is rate limited. Respect the provider's cooldown before retrying. "
+            "Use already collected results or work on an independent step meanwhile. "
+            "If the task cannot wait, report the limitation."
+        )
     common = (
         f"{tool_name} has failed {count} times this turn. This looks like a loop. "
         "Do not switch to text-only replies; keep using tools, but diagnose before retrying. "

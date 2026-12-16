@@ -96,3 +96,12 @@ task. The adaptive arm uses the second recording once after an unclaimed
 baseline failure, only for effect-free cases within the combined cost limit.
 It charges both attempts and their sequential time. The oracle simulates a
 verifier. Results cannot authorize live routing or a skill promotion.
+
+The report selects one `recommended_strategy` across the full replay. Each
+case must pass and fit the per-case budget, including both attempts on a
+retry. Total human interventions cannot exceed the baseline. A direct
+candidate run requires permission on every case. The adaptive arm can
+retry only permitted failures. Selection minimizes total cost, then p95
+latency, keeping the baseline on an exact tie. A `null` recommendation
+means no strategy qualified or a case required writes. Validate the choice
+on fresh examples before changing a route.

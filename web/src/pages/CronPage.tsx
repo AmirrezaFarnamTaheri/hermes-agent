@@ -28,6 +28,8 @@ import {
   cronLastResult,
   focusCronField,
   type CronJobFormState,
+  parseWorkflow,
+  type WorkflowStep,
 } from "@/lib/cron-job";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import {
@@ -56,6 +58,7 @@ import { PluginSlot } from "@/plugins";
 import { LoadErrorNotice } from "@/components/LoadErrorNotice";
 import { Segmented } from "@nous-research/ui/ui/components/segmented";
 import { AutomationBlueprints } from "@/components/AutomationBlueprints";
+import { WorkflowSteps } from "@/components/WorkflowSteps";
 import { cn, themedBody } from "@/lib/utils";
 import { errorMessage } from "@/lib/api-error";
 
@@ -131,6 +134,7 @@ function NameCheckboxPicker({
 
 interface CronJobEditorState extends CronJobFormState {
   scheduleState: ScheduleBuilderState;
+  steps?: WorkflowStep[];
 }
 
 interface CronJobFormResources {
@@ -166,7 +170,8 @@ function editorFormFromJob(job: CronJob): CronJobEditorState {
 }
 
 function buildCronJobPayloadFromEditor(form: CronJobEditorState) {
-  const { scheduleState, ...payloadForm } = form;
+  const { scheduleState, steps, ...payloadForm } = form;
+  if (steps) throw new Error("Review your workflow steps before saving.");
   return buildCronJobPayload({
     ...payloadForm,
     schedule: buildScheduleString(scheduleState),
@@ -388,16 +393,29 @@ function CronJobFormFields({
         />
       </div>
 
-      <div className="grid gap-2">
-        <Label htmlFor={`${idPrefix}-prompt`}>{t.cron.prompt}</Label>
-        <textarea
-          id={`${idPrefix}-prompt`}
-          className="flex min-h-[80px] w-full border border-border bg-background/40 px-3 py-2 text-sm font-courier shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/30 focus-visible:border-foreground/25"
-          placeholder={t.cron.promptPlaceholder}
-          value={form.prompt}
-          onChange={(e) => update("prompt", e.target.value)}
+      {form.steps ? (
+        <WorkflowSteps
+          steps={form.steps}
+          onChange={(steps) => update("steps", steps)}
+          onFinish={(prompt) => onChange({ ...form, steps: undefined, prompt: prompt ?? form.prompt })}
         />
-      </div>
+      ) : (
+        <div className="grid min-w-0 gap-2">
+          <Label htmlFor={`${idPrefix}-prompt`}>{t.cron.prompt}</Label>
+          <textarea
+            id={`${idPrefix}-prompt`}
+            className="flex min-h-[80px] w-full border border-border bg-background/40 px-3 py-2 text-sm font-courier shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/30 focus-visible:border-foreground/25"
+            placeholder={t.cron.promptPlaceholder}
+            value={form.prompt}
+            onChange={(e) => update("prompt", e.target.value)}
+          />
+          {!form.no_agent && (
+            <Button ghost className="min-h-11 justify-self-start" onClick={() => update("steps", parseWorkflow(form.prompt))}>
+              Build ordered steps
+            </Button>
+          )}
+        </div>
+      )}
 
       <ScheduleBuilder
         value={form.scheduleState}
@@ -1007,7 +1025,7 @@ export default function CronPage() {
                   className="uppercase"
                   size="sm"
                   onClick={handleCreate}
-                  disabled={creating}
+                  disabled={creating || Boolean(createForm.steps)}
                   prefix={creating ? <Spinner /> : undefined}
                 >
                   {creating ? t.common.creating : t.common.create}
@@ -1070,7 +1088,7 @@ export default function CronPage() {
                   className="uppercase"
                   size="sm"
                   onClick={handleEdit}
-                  disabled={saving}
+                  disabled={saving || Boolean(editForm.steps)}
                   prefix={saving ? <Spinner /> : undefined}
                 >
                   {saving ? t.common.loading : "Save changes"}

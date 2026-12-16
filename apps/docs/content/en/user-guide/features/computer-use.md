@@ -14,6 +14,14 @@ command before using it. For web work, use a separate browser session unless
 the task requires a signed-in profile. Run `hermes computer-use doctor` to
 check desktop readiness.
 
+For a spoken task, run `hermes computer-use routes blender --voice` first.
+The voice check resolves the current profile's engine without opening the microphone.
+Chained mode uses transcription and speech synthesis separately. In chat, use
+`/voice status` to check audio devices, then `/voice on`. Name the application,
+the document and the stopping point in the request. For example, ask Hermes
+to open a copy of the scene and describe the camera settings before making edits.
+During a live conversation you can correct the request or ask Hermes to stop.
+
 Hermes Agent can drive your desktop — clicking, typing, scrolling,
 dragging — in the **background** on **macOS, Windows, and Linux**. Your
 cursor doesn't move, keyboard focus doesn't change, and your virtual

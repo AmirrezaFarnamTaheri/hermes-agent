@@ -196,3 +196,16 @@ export function cronAgoLabel(seconds: number): string {
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
   return `${Math.floor(seconds / 86400)}d ago`;
 }
+
+export interface WorkflowStep {
+  id: number;
+  text: string;
+}
+
+export function parseWorkflow(prompt: string): WorkflowStep[] {
+  const blocks = prompt.split(/\n\n(?=\d+\. )/);
+  if (!blocks.every((block, i) => block.startsWith(String(i + 1) + ". "))) {
+    return [{ id: 1, text: prompt }];
+  }
+  return blocks.map((block, i) => ({ id: i + 1, text: block.replace(/^\d+\. /, "") }));
+}

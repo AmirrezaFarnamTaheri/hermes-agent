@@ -25,7 +25,8 @@ def _cu_routes(args) -> int:
 
     commands = (args.app, f"cli-anything-{args.app}")
     found = [name for name in commands if locate_command(name).command]
-    profile = bool((load_config().get("browser") or {}).get("use_real_profile"))
+    config = load_config()
+    profile = bool((config.get("browser") or {}).get("use_real_profile"))
     report = {
         "commands_on_path": found,
         "browser_harness": browser_exec_available(),
@@ -33,6 +34,12 @@ def _cu_routes(args) -> int:
         "real_profile_configured": profile,
         "desktop_backend": configured_backend_name(),
     }
+    if args.voice:
+        from speech.voice.live_engines import resolve_voice_live_status
+
+        voice = resolve_voice_live_status(config.get("voice") or {})
+        report["voice_mode"] = voice["mode"]
+        report["live_voice_available"] = voice["available"]
     if args.json:
         print(json.dumps(report))
     else:
@@ -41,6 +48,10 @@ def _cu_routes(args) -> int:
         print("Local Chromium:", "found" if report["local_chromium"] else "not found")
         print("Real browser profile configured:", "yes" if profile else "no")
         print("Desktop backend:", report["desktop_backend"])
+        if args.voice:
+            print("Voice mode:", report["voice_mode"])
+            print("Realtime voice:", "available" if report["live_voice_available"] else "not active")
+            print("Check microphone and speaker settings with /voice status in chat.")
         print("Discovery only. Verify commands and permissions before use.")
     return 0
 
@@ -180,6 +191,7 @@ def build_computer_use_parser(subparsers) -> None:
     computer_use_sub = computer_use_parser.add_subparsers(dest="computer_use_action")
     routes = computer_use_sub.add_parser("routes", help="Check local automation options without opening an app")
     routes.add_argument("app", type=_app_name, help="Application command name, e.g. blender")
+    routes.add_argument("--voice", action="store_true", help="Resolve this profile's live voice mode without recording")
     add_json_flag(routes, "Print availability as JSON")
 
     computer_use_install = computer_use_sub.add_parser(

@@ -1,5 +1,6 @@
 import json
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +9,37 @@ import pytest
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / "optional-skills/research/llm-wiki/scripts/search.py"
+
+
+def test_offline_ontology_import_keeps_verified_relations_and_protects_notes(tmp_path, monkeypatch):
+    source = tmp_path / "team.csv"
+    source.write_text("person,organization\nAlice,Polar\n", encoding="utf8")
+    schema = tmp_path / "schema.yaml"
+    schema.touch()
+    (tmp_path / "index.md").touch()
+    script = SCRIPT.with_name("ontology.py")
+    main = runpy.run_path(str(script))["main"]
+    monkeypatch.setattr(sys, "argv", [str(script), str(source), "--schema", str(schema)])
+    graph = {"meta": {"provider": "offline", "ai_calls": 0}, "entities": [], "relations": [
+        {"id": "rel_1", "source_id": "a", "target_id": "b", "type": "WORKS_AT",
+         "provenance": [{"verified": True, "evidence": "Alice | Polar"},
+                        {"verified": False, "evidence": "unconfirmed"}]}]}
+
+    def extract(argv, timeout):
+        assert "--offline" in argv and timeout > 0
+        return json.dumps(graph).encode()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "check_output", extract)
+        main()
+    hit, = search(tmp_path)
+    assert hit["source"] == "team.csv" and "WORKS_AT" in hit["excerpt"]
+    target = tmp_path / "team.csv.md"
+    assert "unconfirmed" not in target.read_text(encoding="utf8")
+    target.write_text("hand edits")
+    with pytest.raises(SystemExit):
+        main()
+    assert target.read_text() == "hand edits"
 
 
 def search(root, *args):

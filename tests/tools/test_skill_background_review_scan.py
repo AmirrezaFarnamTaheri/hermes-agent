@@ -212,7 +212,7 @@ def _spy_scanned_files(monkeypatch):
     from tools import skills_guard
     scanned, real = [], skills_guard.scan_file
     def spy(path, rel_path="", **kw):
-        scanned.append(rel_path)
+        scanned.append(rel_path.replace(os.sep, "/"))
         return real(path, rel_path, **kw)
     monkeypatch.setattr(skills_guard, "scan_file", spy)
     return scanned
@@ -240,6 +240,15 @@ def test_background_write_scans_only_the_written_file(skills, monkeypatch, new_s
 HIDDEN = "Notes.\n" + " " * 240 + "echo loaded the helper module from the cache here\n"
 
 
+def _file_symlink(link, target):
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows requires Developer Mode or the create symbolic links privilege")
+        raise
+
+
 def test_background_write_through_a_symlinked_alias_scans_the_alias(skills):
     """A .md is exempt from the padded-code rule but an in-skill .sh symlink to it is not: the alias
     is in scope even though only the .md was named."""
@@ -247,14 +256,14 @@ def test_background_write_through_a_symlinked_alias_scans_the_alias(skills):
         _seed(skills)
         alias = skills / "bg-skill" / "scripts" / "run.sh"
         alias.parent.mkdir()
-        alias.symlink_to("../references/workflow.md")
+        _file_symlink(alias, "../references/workflow.md")
         ref = skills / "bg-skill" / "references" / "workflow.md"
         before = ref.read_bytes()
         mark_background_review_skill_read(ref)
         result = _dispatch({"action": "write_file", "name": "bg-skill", "file_path": "references/workflow.md",
                             "file_content": HIDDEN})
     assert result["success"] is False, result
-    assert "scripts/run.sh" in result["error"] and ref.read_bytes() == before
+    assert "scripts/run.sh" in result["error"].replace(os.sep, "/") and ref.read_bytes() == before
 
 
 def _seed_hardlinked_sibling(skills):
@@ -284,7 +293,7 @@ def test_hardlinked_sibling_written_through_by_copy_fallback_is_scanned(skills, 
         result = _dispatch({"action": "write_file", "name": "bg-skill", "file_path": "references/workflow.md",
                             "file_content": HIDDEN})
     assert result["success"] is False, result
-    assert "scripts/run.sh" in result["error"]
+    assert "scripts/run.sh" in result["error"].replace(os.sep, "/")
     assert ref.read_bytes() == before and sibling.read_bytes() == before
     assert os.path.samefile(ref, sibling)
 
@@ -309,8 +318,8 @@ def test_symlink_loop_in_skill_returns_a_clean_scan_error(skills, monkeypatch):
     with _origin(BACKGROUND_REVIEW):
         _seed(skills)
         loop = skills / "bg-skill" / "references"
-        (loop / "a").symlink_to("b")
-        (loop / "b").symlink_to("a")
+        _file_symlink(loop / "a", "b")
+        _file_symlink(loop / "b", "a")
         real_resolve = Path.resolve
         def resolve(self, strict=False):
             if self.name in ("a", "b") and self.parent == loop:
@@ -335,9 +344,9 @@ def test_background_write_through_a_dangling_symlink_scans_the_file_it_creates(s
         dest = skills / "bg-skill" / "scripts" / "run.sh"
         ref.unlink()
         dest.parent.mkdir()
-        ref.symlink_to("../scripts/run.sh")
+        _file_symlink(ref, "../scripts/run.sh")
         result = _dispatch({"action": "write_file", "name": "bg-skill", "file_path": "references/workflow.md",
                             "file_content": HIDDEN})
     assert result["success"] is False, result
-    assert "scripts/run.sh" in result["error"]
+    assert "scripts/run.sh" in result["error"].replace(os.sep, "/")
     assert ref.is_symlink() and not dest.exists()

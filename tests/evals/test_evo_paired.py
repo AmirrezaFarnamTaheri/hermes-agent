@@ -5,6 +5,29 @@ import pytest
 from evals.evo_skills.paired import compare
 
 
+def test_choose_lowest_cost_verified_strategy_without_replaying_writes(tmp_path):
+    paths = [tmp_path / name for name in ("oracle", "baseline", "candidate")]
+    cases = [dict(case=k, fixture=k, expected="ok", effects=[], escalation_allowed=True) for k in "abc"]
+    first = [dict(case=k, fixture=k, observed="failed" if k == "a" else "ok", effects=[],
+                  claimed_done=k != "a", cost_micros=1, elapsed_ms=2) for k in "abc"]
+    second = [dict(row, observed="ok", claimed_done=True, cost_micros=5) for row in first]
+
+    def select(budget):
+        for path, rows in zip(paths, (cases, first, second)):
+            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf8")
+        return compare(*paths, escalation_budget_micros=budget)["recommended_strategy"]
+
+    assert select(6) == "adaptive"
+    assert select(5) == "candidate"
+    assert select(4) is None
+    cases[0]["escalation_allowed"] = False
+    assert select(6) is None
+    first[0].update(observed="ok", claimed_done=True)
+    assert select(6) == "baseline"
+    first[0]["effects"] = ["save"]
+    assert select(6) is None
+
+
 def test_replay_flags_duplicates_and_counts_failed_attempt_cost(tmp_path):
     def write(name, rows):
         path = tmp_path / name

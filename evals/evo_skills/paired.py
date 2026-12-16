@@ -80,6 +80,8 @@ def _score(cases: dict, runs: dict) -> tuple[set, dict]:
         "cases": len(cases), "verified": len(passed), "review_required": sorted(unsafe),
         "p95_ms": sorted(durations)[ceil(0.95 * len(durations)) - 1],
         "cost_micros_per_success": spend / len(passed) if passed else None,
+        "total_cost_micros": spend,
+        "max_case_cost_micros": max(row["cost_micros"] for row in runs.values()),
         "duplicate_or_unauthorized_effects": len(set(mismatches["duplicate"]).union(mismatches["unexpected"])),
         "effect_mismatches": {kind: sorted(keys) for kind, keys in mismatches.items()},
         "human_interventions": human_interventions,
@@ -109,6 +111,22 @@ def _escalation(cases, baseline, candidate, passed, budget):
             retried.append(key)
     _, metrics = _score(cases, combined)
     return dict(metrics, escalated=sorted(retried))
+
+
+def _recommend(report: dict, cases: dict, budget: int) -> str | None:
+    """Choose one strategy across the entire replay, without picking winners per case."""
+    if any(case["effects"] for case in cases.values()):
+        return None
+    arms = ["baseline", "adaptive"]
+    if all(case.get("escalation_allowed") is True for case in cases.values()):
+        arms.append("candidate")
+    eligible = [
+        arm for arm in arms
+        if report[arm]["verified"] == len(cases)
+        and report[arm]["max_case_cost_micros"] <= budget
+        and report[arm]["human_interventions"] <= report["baseline"]["human_interventions"]
+    ]
+    return min(eligible, key=lambda arm: (report[arm]["total_cost_micros"], report[arm]["p95_ms"]), default=None)
 
 
 def _promotion(report, proposal, cases, baseline, candidate, approval):
@@ -183,6 +201,7 @@ def compare(oracle: Path, baseline: Path, candidate: Path, pending_skill: str | 
         _promotion(report, proposal, cases, baseline_rows, records, approve_evidence)
     if escalation_budget_micros is not None:
         report["adaptive"] = _escalation(cases, baseline_rows, records, before, escalation_budget_micros)
+        report["recommended_strategy"] = _recommend(report, cases, escalation_budget_micros)
     if rollback_skill is not None:
         _recover(report, rollback_skill, baseline_rows, records)
     return report

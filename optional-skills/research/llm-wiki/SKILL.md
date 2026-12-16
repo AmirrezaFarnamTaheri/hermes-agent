@@ -309,6 +309,13 @@ via `terminal`. Choose a wiki with a local `index.md`. This read-only helper sea
 Markdown for a case-insensitive literal phrase and returns JSON lines with a page,
 line number, nearest heading and excerpt. Hidden paths and redirected folders are skipped.
 
+For structured CSV sources with a known schema and Ontology Anything on PATH,
+run `python <skill-dir>/scripts/ontology.py table.csv --schema schema.yaml`
+via `terminal`. This offline command creates `table.csv.md` beside the source
+and refuses to overwrite an existing file. Each record links entity or relation
+IDs to an extractor-verified excerpt. Verify the relationship against the source
+before relying on it. Rebuild the sidecar when the CSV changes.
+
 At ingestion, save extracted text or captions beside each original as
 `report.pdf.md`, `chart.png.md` or `table.csv.md`. Use headings such as
 `## Page 4` or `## Table 2` to preserve anchors. Search links the original when

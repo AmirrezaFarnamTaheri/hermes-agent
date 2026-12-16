@@ -556,6 +556,17 @@ def test_execute_code_replay_streak_notice_fires_on_warn_only_desktop_config():
     assert controller.halt_decision is None, "warn-only surfaces must not halt"
 
 
+def test_distinct_throttled_requests_recommend_waiting_instead_of_changing_arguments():
+    config = ToolCallGuardrailConfig.from_mapping({}, platform="cli")
+    controller = ToolCallGuardrailController(config)
+    for channel in range(config.same_tool_failure_warn_after):
+        notice = controller.after_call("mcp_slack_history", {"channel": channel},
+                                       json.dumps({"ok": False, "error": "busy", "retry_after": 30}))
+    assert notice.code == "same_tool_failure_warning"
+    assert "cooldown" in notice.message
+    assert "different arguments" not in notice.message
+
+
 @pytest.mark.parametrize("prior_ordinary_failures", [0, 2])
 @pytest.mark.parametrize("result,throttled", [
     (json.dumps({"error": "Slack API error: ratelimited. Retry after 1 seconds."}), True),
