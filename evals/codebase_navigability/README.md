@@ -25,6 +25,47 @@ bodies. Byte counts depend on paths and output formats. This fixture measures
 neither end-to-end task cost nor caller recall. RTK passed this particular
 search through unchanged. No project index was created in the source checkout.
 
+### Caller lookup and session recall
+
+Two Windows probes at `ab14e104c1f` used a temporary Git repository and isolated
+home directories. To repeat the caller check, stage these Python files with
+each statement on its own line.
+
+| File | Contents |
+|---|---|
+| prices.py | `def quote_total(x):` with body `return x * 2` |
+| direct.py | `from prices import quote_total` then `amount = quote_total(1)` |
+| alias.py | `from prices import quote_total as calc` then `amount = calc(1)` |
+| module.py | `import prices` then `amount = prices.quote_total(1)` |
+| mention.py | `# quote_total is documented here` |
+
+Both `git grep -nwF quote_total -- '*.py'` and Probe 0.6.0
+(`probe search quote_total .`) located all three caller files and the definition.
+Git also returned the comment and showed only the import in `alias.py`.
+Probe omitted the comment and included all three call lines. The aliased call
+was adjacent to its import, so the result says little about alias resolution
+across a larger file.
+
+For recall, append each line below as a user message in a separate Hermes CLI
+session. Also index each line as a separate source via Context Mode 2.2.2
+(`server.mjs --agent codex`, MCP `ctx_index` with inline content).
+
+```text
+amberwheel tracks blue hats
+birchgate uses red keys
+copperlight opens green doors
+driftwood backs orange books
+```
+
+Query each first word separately, then query `frostbyte`. Hermes session
+search (`SessionDB.search_messages`) and Context Mode (`ctx_search`, worktree
+scope) both returned the expected source and fact for 4/4 keys and no hit for
+the absent key. Keep native session search for exact recall. This test used
+one process per backend and did not measure paraphrases, persistence across
+restarts, long-context compression, or access isolation between users.
+
+## Navigability methodology
+
 Measures what a codebase costs an **LLM agent** to work in, as opposed to what it costs the CPU.
 Built for the Sep 2026 decomposition (PR #102117) and kept so future refactors are held to the same
 numbers. Everything here is offline and deterministic; no model calls.

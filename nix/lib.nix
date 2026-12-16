@@ -49,7 +49,6 @@ let
   pnpm = pmPackages.pnpm // {
     inherit nodejs-slim;
   };
-  node_gyp_11_4_0 = callPackage ./node-gyp-11-4-0.nix { nodejs = nodejs; };
   # bin/npm and bin/npx are the pinned npm; the rest of the tree (node,
   # include/node headers, lib/node_modules/node's own bundled npm) is the
   # pinned node. A plain symlinkJoin cannot express that: both paths carry
@@ -353,7 +352,11 @@ let
 in
 {
   inherit pythonSrc nodejs pnpm pnpmDeps;
-  node-gyp = node_gyp_11_4_0;
+  # Use the node-gyp shipped in the hash-pinned npm tarball. Electron
+  # rebuilds supply --nodedir explicitly instead of using Node's headers.
+  node-gyp = writeShellScriptBin "node-gyp" ''
+    exec ${pmNode}/bin/node ${npm12}/lib/npm/node_modules/node-gyp/bin/node-gyp.js --nodedir=${nodejs} "$@"
+  '';
 
   # Bring the shared root lockfile up to date with the manifests, refresh
   # the pnpmDeps hash for it, and verify all pnpm packages still build.

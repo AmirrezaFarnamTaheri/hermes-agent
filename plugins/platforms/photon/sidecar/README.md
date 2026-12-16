@@ -4,6 +4,10 @@ Small Node helper that bridges Hermes Agent to Photon's Spectrum SDK
 (`spectrum-ts`).  Hermes is Python; Photon has no public HTTP
 send-message endpoint today; replies therefore go through this sidecar.
 
+Use Node 22.12 or later, or Node 20.19.x. Cheerio's CommonJS selector
+dependencies need Node's synchronous ESM support to load the patched
+`css-what` 8.1.0 override.
+
 The sidecar:
 
 - runs `Spectrum({ projectId, projectSecret, providers: [imessage.config()] })`
