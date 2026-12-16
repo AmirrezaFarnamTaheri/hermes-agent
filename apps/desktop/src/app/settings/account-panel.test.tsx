@@ -1,0 +1,53 @@
+import { AccountPanel, type AccountRequest, type AccountResponse } from '@hermes/shared/account-panel'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+
+afterEach(cleanup)
+
+function inventory(preferred: boolean): AccountResponse {
+  return {
+    accounts: [{
+      active: preferred, can_undo: preferred, checked_at: 1700000000, cooldown_until: null,
+      expires_at: null, id: 'target', label: 'Research', model_cooldowns: {}, plan: 'Pro',
+      preferred, preferred_id: preferred ? 'target' : null, provider: 'openai-codex',
+      stale: true, state: 'ready',
+      windows: [{ label: 'Weekly', reset_at: null, scope: 'account', used_percent: 36 }]
+    }]
+  }
+}
+
+it('confirms preferences against the last observed value and reads back after undo', async () => {
+  let preferred = false
+  const request = vi.fn(async (body: AccountRequest) => {
+    if (body.action === 'list') {
+      return inventory(preferred)
+    }
+    preferred = body.action === 'switch'
+    return { verified: true, message: 'Saved locally' }
+  })
+  render(<AccountPanel request={request} />)
+  expect(await screen.findByText('36% used')).toBeTruthy()
+  expect(screen.getByText(/Stale reading/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Prefer Research' }))
+  expect(request).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByText('Confirm'))
+  await screen.findByText('Undo preference')
+  expect(request).toHaveBeenCalledWith({ action: 'switch', account_id: 'target', expected_id: null, provider: 'openai-codex' })
+  fireEvent.click(screen.getByText('Undo preference'))
+  fireEvent.click(screen.getByText('Confirm'))
+  await waitFor(() => expect(screen.getByText('Prefer account')).toBeTruthy())
+  expect(request).toHaveBeenCalledWith({ action: 'undo', expected_id: 'target', provider: 'openai-codex' })
+})
+
+it('drops pending confirmation on profile change and hides stale data on failed reads', async () => {
+  const request = vi.fn(async () => inventory(false))
+  const other = vi.fn(async () => { throw new Error('private data') })
+  const { rerender } = render(<AccountPanel key="a" request={request} />)
+  fireEvent.click(await screen.findByText('Prefer account'))
+  rerender(<AccountPanel key="b" request={other} />)
+  await screen.findByText(/could not be confirmed/)
+  expect(screen.queryByText('Confirm')).toBeNull()
+  expect(screen.queryByText('Research')).toBeNull()
+  expect(screen.queryByText('private data')).toBeNull()
+  expect(request).toHaveBeenCalledTimes(1)
+})

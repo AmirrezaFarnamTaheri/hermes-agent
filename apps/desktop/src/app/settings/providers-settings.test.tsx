@@ -9,6 +9,7 @@ import { $confirmRequest } from '@/store/confirm'
 import { $shellChoice } from '@/store/shell-variant'
 import type { EnvVarInfo, OAuthProvider, ProfileInfo } from '@/types/hermes'
 
+const manageAccounts = vi.fn()
 const listOAuthProviders = vi.fn()
 const listCliLoginAccounts = vi.fn()
 const disconnectOAuthProvider = vi.fn()
@@ -30,6 +31,7 @@ vi.mock(import('@/store/profile'), async importOriginal => ({
 vi.mock(import('@/hermes'), async importOriginal => ({
   ...(await importOriginal()),
   setApiRequestProfile: vi.fn(),
+  manageAccounts: (...args: unknown[]) => manageAccounts(...args),
   getProfiles: async () => ({ profiles: (await import('@/store/profile')).$profiles.get() }),
   deleteEnvVar: (...args: unknown[]) => deleteEnvVar(...args),
   disconnectOAuthProvider: (...args: unknown[]) => disconnectOAuthProvider(...args),
@@ -98,6 +100,7 @@ beforeEach(() => {
   // The classic page; the redesign's key list is covered in its own test.
   $shellChoice.set(false)
   onboarding.set({ manual: false })
+  manageAccounts.mockResolvedValue({ accounts: [] })
   getEnvVars.mockResolvedValue({})
   deleteEnvVar.mockResolvedValue({ ok: true })
   disconnectOAuthProvider.mockResolvedValue({ ok: true, provider: 'nous' })
@@ -298,6 +301,7 @@ describe('ProvidersSettings', () => {
 
     expect(getEnvVars).toHaveBeenCalledWith(owner)
     expect(listOAuthProviders).toHaveBeenCalledWith(owner)
+    await waitFor(() => expect(manageAccounts).toHaveBeenCalledWith({ action: 'list' }, owner))
 
     fireEvent.click(await screen.findByText('Nous Portal'))
     expect(startManualProviderOAuth).toHaveBeenCalledWith('nous', owner)

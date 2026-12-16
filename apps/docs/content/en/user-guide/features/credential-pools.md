@@ -48,6 +48,38 @@ Your request
   → Success → continue normally
 ```
 
+## Account health and preferences
+
+Open **Settings → Providers → Accounts** in Desktop or **Models** in the dashboard.
+The account panel reads the selected profile's stored pool. It never imports another
+application's credentials. Choose **Refresh usage** to request updated readings from
+supported providers. The panel checks for updates for about 12 seconds. Large pools
+may take longer. A missing window means usage is unknown. A stale reading is historical.
+
+**Prefer account** asks the local credential pool to use that account on future eligible
+selections. Confirmation checks the stored identity and reads the preference back.
+It does not sign in, send a model request, prove provider acceptance, or change a
+running session's credentials. Model cooldowns, endpoint restrictions and admission
+checks still apply. The configured strategy selects a fallback when needed.
+Replacing an opaque credential may invalidate the preference. Clear it and select again.
+
+**Undo preference** restores the previous choice once, provided its identity still matches.
+The local record keeps up to 50 preference changes per provider. The dashboard lists
+recent actions with their timestamps. To return directly to the configured strategy,
+use the CLI with the current preference ID.
+
+```bash
+hermes auth accounts
+hermes auth accounts refresh
+hermes auth accounts switch openai-codex ACCOUNT_ID --expected none
+hermes auth accounts clear openai-codex --expected ACCOUNT_ID
+hermes auth accounts undo openai-codex --expected none
+```
+
+Replace `ACCOUNT_ID` with the opaque `id` from the account list. For an existing
+preference, pass its `preferred_id` instead of `none`. If another client changed it,
+list again before retrying. CLI refresh waits up to 15 seconds for background reads.
+
 ## Quick Start
 
 If you already have an API key set in `.env`, Hermes auto-discovers it as a 1-key pool. To benefit from pooling, add more keys:

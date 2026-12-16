@@ -9,6 +9,11 @@ def build_auth_parser(subparsers, *, cmd_auth: Callable) -> None:
     """Attach the ``auth`` subcommand to ``subparsers``."""
     auth_parser = subparsers.add_parser("auth", help="Manage pooled provider credentials")
     auth_subparsers = auth_parser.add_subparsers(dest="auth_action")
+    accounts = auth_subparsers.add_parser("accounts", help="Inspect pooled accounts or change a routing preference")
+    accounts.add_argument("operation", choices=("list", "refresh", "switch", "clear", "undo"), nargs="?", default="list")
+    accounts.add_argument("provider", nargs="?")
+    accounts.add_argument("account_id", nargs="?")
+    accounts.add_argument("--expected", help="Current preferred ID, or none if no preference")
     auth_add = auth_subparsers.add_parser("add", help="Add a pooled credential")
     auth_add.add_argument(
         "provider", help="Provider id (for example: anthropic, openai-codex, openrouter)")

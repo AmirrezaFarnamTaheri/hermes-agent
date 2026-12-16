@@ -1,3 +1,5 @@
+import type { AccountRequest, AccountResponse } from '@hermes/shared/account-panel'
+
 import type {
   AppHandoffStatus,
   CliLoginAccount,
@@ -384,6 +386,15 @@ export function startOAuthLogin(
     path: `/api/providers/oauth/${encodeURIComponent(providerId)}/start`,
     method: 'POST',
     body: account ? { account } : {}
+  })
+}
+
+export function manageAccounts(body: AccountRequest, scope: ProfileScope): Promise<AccountResponse> {
+  return window.hermesDesktop.api<AccountResponse>({
+    ...capabilityScoped(scope),
+    path: '/api/providers/accounts',
+    method: 'POST',
+    body: { ...body }
   })
 }
 

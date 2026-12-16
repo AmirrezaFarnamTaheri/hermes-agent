@@ -4,6 +4,7 @@ from __future__ import annotations
 from pm import install_hint
 from hermes_cli.cli_output import line_input
 
+import json
 import math
 import sys
 import time
@@ -1103,7 +1104,29 @@ def auth_upgrade_command(args) -> None:
         raise SystemExit(code)
 
 
+def auth_accounts_command(args) -> None:
+    """Machine-readable, secret-free inventory and guarded routing edits."""
+    from agent.account_health import snapshot
+    from agent.account_routing import clear, switch, undo
+
+    if args.operation in ("list", "refresh"):
+        if args.provider or args.account_id or args.expected:
+            raise SystemExit("List and refresh apply to the active profile.")
+        result = snapshot(refresh=args.operation == "refresh", wait_seconds=15)
+    else:
+        if not args.provider or not args.expected or (args.operation == "switch") != bool(args.account_id):
+            raise SystemExit("Use switch PROVIDER ID or clear/undo PROVIDER with --expected ID (or none).")
+        expected = None if args.expected == "none" else args.expected
+        try:
+            result = (switch(args.provider, args.account_id, expected_id=expected) if args.operation == "switch"
+                      else {"undo": undo, "clear": clear}[args.operation](args.provider, expected_id=expected))
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from None
+    print(json.dumps(result, indent=2, allow_nan=False))
+
+
 _AUTH_ACTIONS = {
+    "accounts": auth_accounts_command,
     "add": auth_add_command, "list": auth_list_command, "remove": auth_remove_command,
     "reset": auth_reset_command, "priority": auth_priority_command, "refresh": auth_refresh_command, "status": auth_status_command,
     "logout": auth_logout_command, "disconnect": auth_disconnect_command, "upgrade": auth_upgrade_command,

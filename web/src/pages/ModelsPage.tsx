@@ -13,7 +13,8 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { AccountPanel, type AccountRequest, type AccountResponse } from "@hermes/shared/account-panel";
+import { api, fetchJSON, getManagementProfile } from "@/lib/api";
 import { auxTaskLabel, auxTaskRows } from "@/lib/aux-tasks";
 import type {
   AuxiliaryModelsResponse,
@@ -1147,6 +1148,11 @@ function ModelSettingsPanel({
 /* ──────────────────────────────────────────────────────────────────── */
 
 export default function ModelsPage() {
+  const accountProfile = getManagementProfile();
+  const accountRequest = useCallback((body: AccountRequest) => fetchJSON<AccountResponse>(
+    "/api/providers/accounts?profile=" + encodeURIComponent(accountProfile),
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+  ), [accountProfile]);
   const [days, setDays] = useState(30);
   const [data, setData] = useState<ModelsAnalyticsResponse | null>(null);
   const [aux, setAux] = useState<AuxiliaryModelsResponse | null>(null);
@@ -1265,6 +1271,7 @@ export default function ModelsPage() {
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-6">
       <PluginSlot name="models:top" />
+      <AccountPanel key={accountProfile} request={accountRequest} />
 
       <div className="grid min-w-0 gap-6 lg:grid-cols-2">
         <ModelSettingsPanel

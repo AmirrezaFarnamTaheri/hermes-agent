@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional, TYPE_CHECKING, TypeVar
 
+from agent.account_routing.preferences import preferred_entry
 from hermes_constants import get_hermes_home
 
 
@@ -112,6 +113,7 @@ def borrowed_pool_root(provider: str) -> Optional[Path]:
 
 
 class CredentialPoolSelectionMixin:
+    provider: str
     # The store's view of each row this pool owns, as last read or written (id -> health stamp), or None while it holds
     # rows it does not own (a profile reading the root's pool through the fallback), whose membership it never decides.
     _store_seen: Optional[dict] = None
@@ -554,6 +556,8 @@ class CredentialPoolSelectionMixin:
     def _strategy_pick(self, available: list[PooledCredential]) -> PooledCredential:
         from agent.credential_pool_health import select_weighted_or_health
 
+        if preferred := preferred_entry(self.provider, available):
+            return preferred
         if (picked := select_weighted_or_health(
             self._strategy, available, self._swrr, self._active_leases, all_entries=self._entries,  # ty: ignore[missing-attribute]
         )) is not None:
@@ -613,6 +617,8 @@ class CredentialPoolSelectionMixin:
             if current is not None and model is None and self._eligible([current], endpoint_url):
                 return current
             available = self._eligible(self._available_entries(model=model)[0], endpoint_url)
+            if current is None and (preferred := preferred_entry(self.provider, available)):
+                return preferred
             return next((e for e in available if current and e.id == current.id), next(iter(available), None))
 
     def reclaim(self, credential_id: str, *, model: Optional[str] = None) -> Optional[PooledCredential]:

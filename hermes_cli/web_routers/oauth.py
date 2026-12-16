@@ -11,9 +11,10 @@ import os
 import sys
 import time
 from datetime import datetime, timezone, UTC
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
 
 from hermes_cli.auth_constants import _codex_err
 from hermes_cli.web_deps import LateState, late
@@ -1060,3 +1061,38 @@ async def remove_cli_login_account(provider_id: str, entry_id: str, request: Req
         return {"ok": True, "provider": provider_id}
 
     return await scoped_to_thread(profile, _run)
+
+
+class AccountOperation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    action: Literal["list", "refresh", "switch", "clear", "undo"]
+    provider: str | None = Field(default=None, max_length=128)
+    account_id: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
+    expected_id: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
+
+
+@router.post("/api/providers/accounts")
+async def manage_accounts(body: AccountOperation, request: Request, profile: Optional[str] = None):
+    """List local pool health or change the preference for future credential selections."""
+    _require_token(request)
+    profile = destructive_profile(profile, "POST /api/providers/accounts")
+    _validate_oauth_profile(profile)
+
+    def perform():
+        from agent.account_health import snapshot
+        from agent.account_routing import clear, switch, undo
+
+        if body.action in ("list", "refresh"):
+            return snapshot(refresh=body.action == "refresh")
+        if not body.provider or "expected_id" not in body.model_fields_set:
+            raise HTTPException(400, "Specify the provider and current preference.")
+        try:
+            if body.action in ("undo", "clear"):
+                return {"undo": undo, "clear": clear}[body.action](body.provider, expected_id=body.expected_id)
+            if not body.account_id:
+                raise HTTPException(400, "Specify an account.")
+            return switch(body.provider, body.account_id, expected_id=body.expected_id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    return await scoped_to_thread(profile, perform)

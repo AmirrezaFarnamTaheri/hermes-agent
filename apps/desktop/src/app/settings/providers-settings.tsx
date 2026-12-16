@@ -1,4 +1,5 @@
 import { LOCAL_CONNECTION_ID } from '@hermes/shared'
+import { AccountPanel, type AccountRequest } from '@hermes/shared/account-panel'
 import { useStore } from '@nanostores/react'
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -19,7 +20,7 @@ import { Button } from '@/components/ui/button'
 import { RowButton } from '@/components/ui/row-button'
 import { SearchField } from '@/components/ui/search-field'
 import { Tip } from '@/components/ui/tooltip'
-import { disconnectOAuthProvider, listOAuthProviders, type ProfileScope } from '@/hermes'
+import { disconnectOAuthProvider, listOAuthProviders, manageAccounts, type ProfileScope } from '@/hermes'
 import { useI18n } from '@/i18n'
 import {
   handleExternalAnchorAuxClick,
@@ -33,7 +34,7 @@ import { normalize } from '@/lib/text'
 import { cn } from '@/lib/utils'
 import { confirm } from '@/store/confirm'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
-import { activeGatewayConnectionId } from '@/store/gateway'
+import { activeGatewayConnectionId, useGatewayActivationEpoch } from '@/store/gateway'
 import { $localModelsEnabled } from '@/store/local-models-flag'
 import { notify, notifyError } from '@/store/notifications'
 import { $desktopOnboarding, startManualLocalEndpoint, startManualProviderOAuth } from '@/store/onboarding'
@@ -824,6 +825,17 @@ function ProvidersSkeleton({ view }: { view: ProviderView }) {
   )
 }
 
+function ProviderAccounts({ view }: Pick<ProvidersSettingsProps, 'view'>) {
+  const epoch = useGatewayActivationEpoch()
+  const { connectionId, profile } = useSettingsMachine()
+  const request = useCallback((body: AccountRequest) =>
+    manageAccounts(body, { connectionId, profile }), [connectionId, profile])
+
+  return view === 'accounts'
+    ? <AccountPanel key={JSON.stringify([epoch, connectionId, profile])} request={request} />
+    : null
+}
+
 export function ProvidersSettings({
   embedded = false,
   onClose,
@@ -838,6 +850,7 @@ export function ProvidersSettings({
   const scopeProfile = useStore($settingsRequestProfile)
   const requestScope = useSettingsRequestScope(scopeProfile)
   const settingsMachine = useSettingsMachine()
+  const accountPanel = <ProviderAccounts view={view} />
   // The onboarding overlay owns the OAuth flow. Watch its `manual` flag so we
   // re-read connection state when the user finishes (or dismisses) a sign-in
   // they launched from this page — otherwise the cards keep their stale status.
@@ -1067,6 +1080,7 @@ export function ProvidersSettings({
       <SettingsContent>
         {viewTabs}
         <SettingsProfileScope className="mb-5" />
+        {accountPanel}
         <LocalEndpointRow onOpen={reason => startManualLocalEndpoint(reason, requestScope)} />
         {keyGroups.length > 0 ? (
           <div className="grid gap-3">
@@ -1126,6 +1140,7 @@ export function ProvidersSettings({
     <SettingsContent>
       {viewTabs}
       <SettingsProfileScope className="mb-5" />
+      {accountPanel}
       <OAuthPicker
         disconnecting={disconnecting}
         embedded={embedded}

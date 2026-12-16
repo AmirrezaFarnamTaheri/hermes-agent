@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, cast
 
 import hermes_cli.auth as auth_mod
+from agent.account_routing.preferences import preferred_entry
 from agent.credential_persistence import is_borrowed_credential_source
 from agent.credential_pool.entries import (
     _CLEAR_STATUS,
@@ -1560,7 +1561,9 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 if not available:
                     return None, pending_refresh
                 below_cap = [e for e in available if self._active_leases.get(e.id, 0) < self._max_concurrent]
-                chosen = min(below_cap or available, key=lambda entry: (self._active_leases.get(entry.id, 0), entry.priority))
+                candidates = below_cap or available
+                chosen = preferred_entry(self.provider, candidates) or min(
+                    candidates, key=lambda entry: (self._active_leases.get(entry.id, 0), entry.priority))
                 pending = pending_refresh
             self._active_leases[chosen.id] = self._active_leases.get(chosen.id, 0) + 1
             self._current_id = chosen.id
