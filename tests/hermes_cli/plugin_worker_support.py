@@ -159,9 +159,12 @@ def boot(plugin_world, monkeypatch):
 
 
 @pytest.fixture
-def plugin_world(tmp_path, monkeypatch, isolated_python):
+def plugin_world(tmp_path, tmp_path_factory, monkeypatch, isolated_python):
     from pm import client, paths
 
+    # Keep uv metadata paths under MAX_PATH even for long parametrized test names.
+    if os.name == "nt":
+        tmp_path = tmp_path_factory.mktemp("pm")
     world = PluginWorld(tmp_path)
     uv = shutil.which("uv")
     assert uv, "real uv is required for the plugin lifecycle"
