@@ -160,6 +160,7 @@ class CheckJob:
     label: str
     argv: tuple[str, ...]
     cwd: Path
+    timeout: int = 300
 
 
 def _is_zero_sha(sha: str | None) -> bool:
@@ -646,7 +647,8 @@ def plan_checks(
         guards_argv = [sys.executable, str(repo / "scripts/check"), "--only", ",".join(guards)]
         if base != _EMPTY_TREE:
             guards_argv.extend(["--base", base])
-        jobs.append(CheckJob(f"fast guards ({','.join(guards)})", tuple(guards_argv), repo))
+        # scripts/check allows each child 900s. Leave room for setup and reporting.
+        jobs.append(CheckJob(f"fast guards ({','.join(guards)})", tuple(guards_argv), repo, timeout=1200))
 
     js_jobs, notes = _plan_js_jobs(
         repo, changed, existing_set, base, has_js_tools=has_js_tools, oxlint_bin=oxlint_bin
@@ -666,7 +668,7 @@ def _run_job(job: CheckJob, env: dict[str, str] | None = None) -> tuple[CheckJob
         encoding="utf-8",
         errors="replace",
         stdin=subprocess.DEVNULL,
-        timeout=300,
+        timeout=job.timeout,
         check=False,
     )
     elapsed = time.monotonic() - t0
