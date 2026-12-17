@@ -1,0 +1,117 @@
+import { useStore } from '@nanostores/react'
+import { type ReactNode, useMemo, useState } from 'react'
+
+import { Button } from '@/components/ui/button'
+import { Codecs, persistentAtom } from '@/lib/persisted'
+
+import type { CatalogEntry } from './catalog-data'
+import { CatalogMoreButton } from './catalog-more-button'
+
+export const $compact = persistentAtom('hermes.desktop.market.compact', false, Codecs.bool)
+export const $favorites = persistentAtom('hermes.desktop.market.favorites', [], Codecs.stringArray)
+export const $hidden = persistentAtom('hermes.desktop.market.hidden', [], Codecs.stringArray)
+
+function toggle(store: typeof $favorites, id: string) {
+  const values = store.get()
+  store.set(values.includes(id) ? values.filter(value => value !== id) : [...values, id])
+}
+
+export function MarketActions({ entry, close }: { entry: CatalogEntry; close?: () => void }) {
+  const favorite = useStore($favorites).includes(entry.id)
+  const hidden = useStore($hidden).includes(entry.id)
+
+  return (
+    <div className="flex items-center gap-1">
+      <Button aria-pressed={favorite} onClick={() => toggle($favorites, entry.id)} size="sm" variant="ghost">
+        {favorite ? 'Remove favorite' : 'Favorite'}
+      </Button>
+      <Button
+        onClick={() => {
+          toggle($hidden, entry.id)
+          close?.()
+        }}
+        size="sm"
+        variant="ghost"
+      >
+        {hidden ? 'Restore' : 'Hide'}
+      </Button>
+    </div>
+  )
+}
+
+export function useMarketView(rows: CatalogEntry[], plugins: boolean, enabled: boolean, reset: () => void) {
+  const [view, setView] = useState('browse')
+  const compact = useStore($compact) && enabled
+  const favorites = useStore($favorites)
+  const hidden = useStore($hidden)
+  const mode = enabled && plugins ? view : 'browse'
+  const visible = useMemo(() => {
+    if (!enabled || !plugins || (mode === 'browse' && !hidden.length)) {
+      return rows
+    }
+    const excluded = new Set(hidden)
+    const saved = new Set(favorites)
+    return rows.filter(({ id }) =>
+      mode === 'hidden' ? excluded.has(id) : !excluded.has(id) && (mode === 'browse' || saved.has(id))
+    )
+  }, [enabled, plugins, rows, hidden, favorites, mode])
+
+  const controls = enabled && (
+    <>
+      {plugins && (
+        <select
+          aria-label="Plugin collection"
+          className="max-w-32 rounded-md bg-transparent px-1 py-1 text-xs"
+          onChange={event => {
+            reset()
+            setView(event.target.value)
+          }}
+          value={mode}
+        >
+          <option value="browse">Browse</option>
+          <option value="favorites">Favorites</option>
+          <option value="hidden">Hidden</option>
+        </select>
+      )}
+      <Button
+        aria-pressed={compact}
+        onClick={() => {
+          reset()
+          $compact.set(!compact)
+        }}
+        size="sm"
+        variant="ghost"
+      >
+        {compact ? 'Gallery' : 'Compact'}
+      </Button>
+    </>
+  )
+  return { compact, controls, visible, mode, canOrganize: enabled && plugins, clear: () => setView('browse') }
+}
+
+interface CompactProps {
+  entries: CatalogEntry[]
+  limit: number
+  onMore: () => void
+  onOpen: (entry: CatalogEntry) => void
+  action: (entry: CatalogEntry) => ReactNode
+  plugins: boolean
+}
+
+export function CompactMarket({ entries, limit, onMore, onOpen, action, plugins }: CompactProps) {
+  return (
+    <div className="h-full overflow-y-auto" data-catalog-scroll>
+      {entries.slice(0, limit).map(entry => (
+        <div className="row-hover flex items-center gap-2 rounded-md px-2 py-1" key={entry.id}>
+          <button className="min-w-0 flex-1 text-left" onClick={() => onOpen(entry)} type="button">
+            <span className="block truncate text-sm font-medium">{entry.name}</span>
+            <span className="block truncate text-xs text-(--ui-text-tertiary)">{entry.description}</span>
+          </button>
+          {plugins && <MarketActions entry={entry} />}
+          {action(entry)}
+        </div>
+      ))}
+      {entries.length > limit && <CatalogMoreButton onMore={onMore} />}
+    </div>
+  )
+}

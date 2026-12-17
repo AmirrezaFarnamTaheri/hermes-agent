@@ -4,6 +4,7 @@ import { type ReactNode, useState } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { requestOneShot } from '@/lib/oneshot'
 import { queryClient } from '@/lib/query-client'
 import { $shellChoice } from '@/store/shell-variant'
 
@@ -11,7 +12,10 @@ import { PageSearchShell } from '../../page-search-shell'
 
 import { CatalogBrowser } from './catalog-browser'
 import { type CatalogEntry, type CatalogKind, parseCatalog } from './catalog-data'
+import { $compact, $favorites, $hidden } from './market-view'
 import { $catalogCardView } from './store'
+
+vi.mock('@/lib/oneshot', () => ({ requestOneShot: vi.fn() }))
 
 beforeEach(() => {
   $shellChoice.set(false)
@@ -20,6 +24,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  $compact.set(false)
+  $favorites.set([])
+  $hidden.set([])
   queryClient.clear()
   $shellChoice.set(null)
   $catalogCardView.set(true)
@@ -260,7 +267,9 @@ describe.each(['skills', 'plugins'] as const)('%s catalog on the redesigned page
     await waitFor(() => expect(cardNames()).toEqual(['kanban-lanes', 'zulu-kanban', 'alpha']))
 
     // Clearing the search returns the control to the kind's browse default and restores its order.
-    fireEvent.change(within(tools).getByRole<HTMLInputElement>('textbox', { name: /^Search / }), { target: { value: '' } })
+    fireEvent.change(within(tools).getByRole<HTMLInputElement>('textbox', { name: /^Search / }), {
+      target: { value: '' }
+    })
     await waitFor(() => expect(screen.queryByRole('menuitemradio', { name: 'Relevance' })).toBeNull())
     fireEvent.pointerDown(within(tools).getByRole('button', { name: 'Sort by' }), { button: 0, pointerType: 'mouse' })
     const fallback = kind === 'plugins' ? 'Most starred' : 'Featured'
@@ -293,7 +302,8 @@ const community = (rows: [name: string, category: string][]) =>
     }))
   )
 
-const memoryShelf = () => community(Array.from({ length: 13 }, (_, index) => [`memory-${index}`, 'memory'] as [string, string]))
+const memoryShelf = () =>
+  community(Array.from({ length: 13 }, (_, index) => [`memory-${index}`, 'memory'] as [string, string]))
 const mixedShelves = () => [
   ...memoryShelf(),
   ...community(Array.from({ length: 3 }, (_, index) => [`tool-${index}`, 'tools'] as [string, string])),
@@ -729,4 +739,67 @@ describe('redesigned toolbar (HADESK-624)', () => {
 
     expect(onUpdateAll).toHaveBeenCalledOnce()
   })
+})
+
+it('keeps favorites across hiding, restoring and reopening the compact plugin list', () => {
+  $shellChoice.set(true)
+  const { onInstall } = setup('plugins', false, true)
+  fireEvent.click(screen.getByRole('button', { name: 'Compact' }))
+  expect(screen.queryAllByRole('article')).toHaveLength(0)
+  fireEvent.click(screen.getAllByRole('button', { name: 'Favorite' })[0])
+  const collection = screen.getByLabelText('Plugin collection')
+  fireEvent.change(collection, { target: { value: 'favorites' } })
+  expect(screen.getAllByRole('button', { name: 'Hide' })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Hide' }))
+  expect(screen.queryByRole('button', { name: 'Remove favorite' })).toBeNull()
+  fireEvent.change(collection, { target: { value: 'hidden' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Restore' }))
+  fireEvent.change(collection, { target: { value: 'favorites' } })
+  expect(screen.getByRole('button', { name: 'Remove favorite' })).toBeTruthy()
+  expect(onInstall).not.toHaveBeenCalled()
+})
+
+it.each(['plugins', 'skills'] as const)('reviews CJK %s before handing off the original entry', async kind => {
+  const rows = parseCatalog(kind, [
+    { name: 'alpha', identifier: 'official/alpha', source: 'official', description: '翻訳 테스트' }
+  ])
+  const { onInstall } = setup(kind, false, false, rows)
+  fireEvent.click(screen.getByRole('button', { name: /^(Add|Install) alpha$/ }))
+  expect(onInstall).not.toHaveBeenCalled()
+  vi.mocked(requestOneShot).mockResolvedValueOnce('翻訳').mockResolvedValueOnce('Translation test')
+  fireEvent.click(screen.getByRole('button', { name: 'Translate' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('Translation test')).toBeTruthy()
+  expect(onInstall).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Continue installation' }))
+  expect(onInstall).toHaveBeenCalledWith(rows[0])
+})
+
+it('cancels translation without installing or translating the next chunk', async () => {
+  const rows = parseCatalog('skills', [
+    { name: 'alpha', identifier: 'official/alpha', source: 'official', description: '中文'.repeat(1400) }
+  ])
+  const { onInstall } = setup('skills', false, false, rows)
+  const pending = Promise.withResolvers<string>()
+  const translate = vi.mocked(requestOneShot).mockClear().mockReturnValueOnce(pending.promise)
+  fireEvent.click(screen.getByRole('button', { name: /^(Add|Install) alpha$/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Translate' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await act(async () => {
+    pending.resolve('First part')
+  })
+  expect(translate).toHaveBeenCalledTimes(1)
+  expect(onInstall).not.toHaveBeenCalled()
+})
+
+it('keeps the existing gallery and offers plugin organization in its details', () => {
+  $shellChoice.set(true)
+  setup('plugins', false, true)
+  fireEvent.click(screen.getByRole('button', { name: 'alpha' }))
+  const dialog = screen.getByRole('dialog', { name: 'alpha' })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Favorite' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Hide' }))
+  expect(screen.queryByRole('article', { name: 'alpha' })).toBeNull()
+  expect($hidden.get()).toEqual($favorites.get())
+  expect($hidden.get()).toHaveLength(1)
 })
