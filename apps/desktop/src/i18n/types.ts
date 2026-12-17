@@ -509,6 +509,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       openKeys: string
       openGateways: string
       openMaintenance: string
+      undoArchive: string
     }
     voice: {
       configureSpeechToText: string
@@ -3168,6 +3169,8 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     placeholderStarting: string
     placeholderReconnecting: string
     placeholderFollowUp: string
+    /** The key hint after a next-prompt suggestion: accepting fills the draft, never sends. */
+    useSuggestion: string
     browseAllSessions: string
     newSessionPlaceholders: readonly string[]
     followUpPlaceholders: readonly string[]

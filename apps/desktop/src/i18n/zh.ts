@@ -475,6 +475,7 @@ export const zhOverrides = {
       'session.focusSearch': '搜索会话',
       'session.togglePin': '固定/取消固定当前会话',
       'session.archive': '归档当前会话',
+      'session.undoArchive': '撤销归档',
       'conversation.scrollPageUp': '向上翻动一页会话',
       'conversation.scrollPageDown': '向下翻动一页会话',
       'workspace.newWorktree': '新建工作树',
@@ -3544,6 +3545,7 @@ export const zhOverrides = {
     placeholderStarting: '正在启动 Hermes…',
     placeholderReconnecting: '正在重新连接 Hermes…',
     placeholderFollowUp: '发送后续消息',
+    useSuggestion: '使用建议',
     browseAllSessions: '浏览所有会话…',
     newSessionPlaceholders: [
       '我们要构建什么？',
