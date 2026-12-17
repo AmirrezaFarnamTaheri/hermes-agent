@@ -41,6 +41,9 @@ Do NOT use this for:
 For a focused symbol lookup, use the project's existing CodeGraph index when
 available. Otherwise, from the repository root, run
 `python <skill-dir>/scripts/context.py SymbolName --chars 2000` via `terminal`.
+Add `--callers` for Python call sites, including direct import aliases. Check
+the receiver and scope before editing. The scan omits unparseable files and
+cannot resolve dynamic dispatch or re-exports.
 This lists one candidate per tracked source file, with likely declarations
 first. It reads the working tree and creates no index. Use `read_file` to
 confirm each location before describing a dependency. Comments and unrelated

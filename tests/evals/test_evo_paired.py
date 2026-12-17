@@ -18,6 +18,10 @@ def test_choose_lowest_cost_verified_strategy_without_replaying_writes(tmp_path)
         return compare(*paths, escalation_budget_micros=budget)["recommended_strategy"]
 
     assert select(6) == "adaptive"
+    assert compare(*paths, escalation_budget_micros=6, total_budget_micros=8)["recommended_strategy"] == "adaptive"
+    assert compare(*paths, escalation_budget_micros=6, total_budget_micros=7)["recommended_strategy"] is None
+    with pytest.raises(ValueError, match="escalation"):
+        compare(*paths, total_budget_micros=8)
     assert select(5) == "candidate"
     assert select(4) is None
     cases[0]["escalation_allowed"] = False

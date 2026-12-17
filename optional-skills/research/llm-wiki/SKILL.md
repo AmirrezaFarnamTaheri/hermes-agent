@@ -304,6 +304,12 @@ and desired — it's the compounding effect.
 
 ### 2. Query
 
+To bind reviewed captions or extracted text to the current source, pipe UTF-8
+Markdown into `python <skill-dir>/scripts/search.py <wiki-root> --attach raw/chart.png`.
+Include page or figure headings. This creates a new sidecar only. If the source
+changes or disappears, search skips that evidence and warns on stderr. Review
+and archive the old sidecar outside the wiki before attaching new evidence.
+
 For local evidence, run `python <skill-dir>/scripts/search.py <wiki-root> "phrase" --limit 10`
 via `terminal`. Choose a wiki with a local `index.md`. This read-only helper searches
 Markdown for a case-insensitive literal phrase and returns JSON lines with a page,

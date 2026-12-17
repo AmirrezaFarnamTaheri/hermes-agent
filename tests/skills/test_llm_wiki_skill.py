@@ -61,6 +61,19 @@ def test_search_cites_sidecar_and_source(tmp_path, filename):
     assert search(tmp_path, "--limit", "1") == hits[:1]
 
 
+def test_reviewed_evidence_stops_matching_after_source_changes(tmp_path):
+    (tmp_path / "index.md").touch()
+    source = tmp_path / "chart.png"
+    source.write_bytes(b"first")
+    command = [sys.executable, SCRIPT, tmp_path, "--attach", source.name]
+    subprocess.run(command, input=b"# Figure 3\nevidence", check=True)
+    assert search(tmp_path)[0]["source"] == "chart.png"
+    assert subprocess.run(command, input=b"replacement", capture_output=True, check=False).returncode
+    source.write_bytes(b"changed")
+    assert search(tmp_path) == []
+    assert subprocess.run([*command[:-1], "../chart.png"], input=b"x", capture_output=True, check=False).returncode
+
+
 def test_does_not_follow_redirected_directory(tmp_path):
     wiki = tmp_path / "wiki"
     wiki.mkdir()

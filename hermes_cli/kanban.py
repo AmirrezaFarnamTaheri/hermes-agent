@@ -400,7 +400,9 @@ def _cmd_swarm(args: argparse.Namespace) -> int:
             max_retries=getattr(args, "max_retries", None),
             worker_model=getattr(args, "worker_model", None),
             worker_provider=getattr(args, "worker_provider", None),
+            runtime_pool_seconds=_parse_duration(getattr(args, "runtime_pool", None)),
         )
+        policy.card_limit(len(workers))
     except ValueError as exc:
         return _err(f"kanban swarm: {exc}", 2)
     if not workers:

@@ -226,6 +226,7 @@ _SPECS = [
         _arg("--verifier", required=True, help="Verifier profile"),
         _arg("--synthesizer", required=True, help="Synthesizer/writer profile"),
         _arg("--max-runtime", help="Runtime cap per executable card per attempt (e.g. 10m)"),
+        _arg("--runtime-pool", help="Split one round of runtime across workers, verifier and writer (e.g. 1h)"),
         _arg("--max-retries", type=int, help="Block each card on its Nth failure"),
         _arg("--worker-model", help="Model override for parallel workers only"),
         _arg("--worker-provider", help="Provider for --worker-model"),

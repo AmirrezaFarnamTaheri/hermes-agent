@@ -34,6 +34,34 @@ def test_review_local_memories_without_exposing_or_changing_entries(tmp_path, mo
     assert path.read_bytes() == original
 
 
+def test_scheduled_review_reports_dates_and_conflicts_without_text(tmp_path, monkeypatch, capsys):
+    import json
+
+    from hermes_cli.journey import register_cli
+    from tools.memory_tool import ENTRY_DELIMITER
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    folder = tmp_path / "memories"
+    folder.mkdir()
+    path = folder / "MEMORY.md"
+    records = ["[expires=2000-01-01] secret", "[expires=9999-12-31] future",
+               "[expires=2026-02-31] typo", "[key=mode] alpha", "[key=mode] beta"]
+    path.write_text(ENTRY_DELIMITER.join(records), encoding="utf8")
+    (folder / "USER.md").write_text("[key=mode] different scope", encoding="utf8")
+    parser = argparse.ArgumentParser()
+    register_cli(parser)
+    review = parser.parse_args(["review", "--json"])
+    assert review.func(review) == 0
+    output = capsys.readouterr().out
+    findings = json.loads(output)["findings"]
+    assert [row["id"].split(":")[2] for row in findings] == ["0", "2", "4"]
+    assert "expired" in findings[0]["reason"]
+    assert "invalid" in findings[1]["reason"]
+    assert "memory:memory:3:" in findings[2]["reason"]
+    assert "secret" not in output and "alpha" not in output
+    assert path.read_text("utf8") == ENTRY_DELIMITER.join(records)
+
+
 def test_review_offers_digest_for_staged_trial_and_searches_body(tmp_path, monkeypatch, capsys):
     from approval import write_approval as wa
     from hermes_cli.journey import register_cli
@@ -41,7 +69,7 @@ def test_review_offers_digest_for_staged_trial_and_searches_body(tmp_path, monke
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     folder = tmp_path / "memories"
     folder.mkdir()
-    (folder / "USER.md").write_text("Decision\nUse SQLite", encoding="utf8")
+    (folder / "USER.md").write_text("Decision\n" + "x" * 1300 + "Use SQLite", encoding="utf8")
     pending = wa.stage_write("skills", {"action": "create", "name": "demo"}, summary="trial", origin="foreground")
     parser = argparse.ArgumentParser()
     register_cli(parser)

@@ -34,6 +34,16 @@ class SwarmPolicy:
     max_retries: int | None = None
     worker_model: str | None = None
     worker_provider: str | None = None
+    runtime_pool_seconds: int | None = None
+
+    def card_limit(self, worker_count: int) -> int | None:
+        """Split one round between workers, verification and synthesis."""
+        if self.runtime_pool_seconds is None:
+            return self.max_runtime_seconds
+        share = self.runtime_pool_seconds // (worker_count + 2)
+        if share < 1:
+            raise ValueError("--runtime-pool must allow at least one second per executable card")
+        return min(share, self.max_runtime_seconds or share)
 
     def __post_init__(self):
         if self.max_runtime_seconds is not None and self.max_runtime_seconds < 1:
@@ -164,10 +174,10 @@ def create_swarm(
             ):
                 raise RuntimeError("could not activate the completed swarm topology")
             activated = True
+    # A previous attempt can die between committing the graph and promoting
+    # its workers. Retry promotion on replay without repeating the lifecycle hook.
+    kb.recompute_ready(conn)
     if activated:
-        # After commit: recompute_ready opens its own txn and must never run
-        # under an open write_txn.
-        kb.recompute_ready(conn)
         root = kb.get_task(conn, created.root_id)
         run = kb.latest_run(conn, created.root_id)
         kb._fire_kanban_lifecycle_hook(
@@ -228,6 +238,7 @@ def _create_swarm_uncommitted(
         if worker_ids and verifier_id and synthesizer_id:
             return SwarmCreated(root, worker_ids, str(verifier_id), str(synthesizer_id))
 
+    card_limit = policy.card_limit(len(worker_specs))
     context_suffix = _swarm_context(root, goal)
     common["max_retries"] = policy.max_retries
     worker_ids = [
@@ -239,7 +250,7 @@ def _create_swarm_uncommitted(
             parents=[root],
             priority=spec.priority or priority,
             skills=spec.skills or None,
-            max_runtime_seconds=_runtime_limit(spec.max_runtime_seconds, policy.max_runtime_seconds),
+            max_runtime_seconds=_runtime_limit(spec.max_runtime_seconds, card_limit),
             model_override=policy.worker_model, provider_override=policy.worker_provider,
             **common,
         )
@@ -258,7 +269,7 @@ def _create_swarm_uncommitted(
         parents=worker_ids,
         priority=priority,
         skills=["requesting-code-review"],
-        max_runtime_seconds=policy.max_runtime_seconds,
+        max_runtime_seconds=card_limit,
         **common,
     )
     synthesizer = kb.create_task(
@@ -273,7 +284,7 @@ def _create_swarm_uncommitted(
         parents=[verifier],
         priority=priority,
         skills=["humanizer"],
-        max_runtime_seconds=policy.max_runtime_seconds,
+        max_runtime_seconds=card_limit,
         **common,
     )
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import sys
 import time
@@ -210,7 +211,6 @@ def _cmd_show(args: argparse.Namespace) -> int:
     from rich.console import Console
 
     if getattr(args, "json", False):
-        import json
 
         Console(no_color=bool(getattr(args, "no_color", False))).print_json(json.dumps(_build_payload()))
         return 0
@@ -268,6 +268,12 @@ def _cmd_review(args: argparse.Namespace) -> int:
         print(result.get("message") or result.get("error"))
         return 0 if result.get("success") else 1
     findings = review_memories()
+    if args.memory_report:
+        print(json.dumps({
+            "findings": [{"id": node, "reason": reason} for node, reason in findings if node.startswith("memory:")],
+            "consolidations": [{"key": node, "action": reason} for node, reason in findings if not node.startswith("memory:")],
+        }))
+        return 0
     count = 0
     for node, reason in findings:
         if node.startswith("memory:"):
@@ -298,9 +304,10 @@ def _cmd_list(args: argparse.Namespace) -> int:
     payload = _build_payload()
     nodes = sorted(payload.get("nodes", []), key=lambda n: n.get("timestamp") or 0)
     if args.search:
-        from agent.learning_graph import memory_node_id
-        bodies = {memory_node_id(card, i): card["body"] for i, card in enumerate(payload["memory"])}
-        nodes = [n for n in nodes if args.search.casefold() in bodies.get(n["id"], n["label"]).casefold()]
+        from agent.learning_graph import matching_memory_ids
+        matches = matching_memory_ids(args.search)
+        needle = args.search.casefold()
+        nodes = [n for n in nodes if n["id"] in matches or (n["kind"] == "skill" and needle in n["label"].casefold())]
         if not nodes:
             print("No matching learning nodes.")
             return 0
@@ -399,12 +406,14 @@ def register_cli(parent: argparse.ArgumentParser) -> None:
 
     sub = parent.add_subparsers(dest="journey_action")
 
-    review = sub.add_parser("review", help="Check built-in memories for duplicates and relative dates.")
-    review.add_argument("--consolidate", metavar="KEY", help="Apply a reviewed file's exact duplicate cleanup")
+    review = sub.add_parser("review", help="Check built-in memories for duplicates, conflicts and dates.")
+    mode = review.add_mutually_exclusive_group()
+    mode.add_argument("--consolidate", metavar="KEY", help="Apply a reviewed file's exact duplicate cleanup")
+    mode.add_argument("--json", dest="memory_report", action="store_true", help="Print read-only memory findings for scheduled checks")
     review.set_defaults(func=_cmd_review)
 
     p_list = sub.add_parser("list", help="List node ids (for delete/edit).")
-    p_list.add_argument("--search", help="Search memory previews and skill names for literal text")
+    p_list.add_argument("--search", help="Search full built-in memories and skill names for literal text")
     p_list.add_argument("--no-color", action="store_true")
     p_list.add_argument("--force-color", action="store_true", help=argparse.SUPPRESS)
     p_list.set_defaults(func=_cmd_list)

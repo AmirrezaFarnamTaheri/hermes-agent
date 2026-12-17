@@ -59,6 +59,7 @@ import { LoadErrorNotice } from "@/components/LoadErrorNotice";
 import { Segmented } from "@nous-research/ui/ui/components/segmented";
 import { AutomationBlueprints } from "@/components/AutomationBlueprints";
 import { WorkflowSteps } from "@/components/WorkflowSteps";
+import { useProfileDraft } from "./useProfileDraft";
 import { cn, themedBody } from "@/lib/utils";
 import { errorMessage } from "@/lib/api-error";
 
@@ -167,6 +168,36 @@ function emptyCronJobForm(): CronJobEditorState {
 function editorFormFromJob(job: CronJob): CronJobEditorState {
   const form = cronJobFormFromJob(job);
   return { ...form, scheduleState: parseScheduleString(form.schedule) };
+}
+
+function WorkflowPicker({ jobs, profile, form, onChange }: {
+  jobs: CronJob[];
+  profile: string;
+  form: CronJobEditorState;
+  onChange: (form: CronJobEditorState) => void;
+}) {
+  if (form.steps || form.prompt || form.no_agent) return null;
+  const sources = jobs.filter(job =>
+    getJobProfile(job) === profile && getJobPrompt(job).trim(),
+  );
+  if (!sources.length) return null;
+  return (
+    <div className="grid gap-2">
+      <Label htmlFor="reuse-workflow">Reuse workflow</Label>
+      <select
+        id="reuse-workflow"
+        className="min-h-11 w-full min-w-0 border border-border bg-background px-3 text-sm"
+        value=""
+        onChange={event => {
+          const source = sources.find(job => job.id === event.target.value);
+          if (source) onChange({ ...form, steps: parseWorkflow(getJobPrompt(source)) });
+        }}
+      >
+        <option value="">Choose a job to copy its prompt only</option>
+        {sources.map(job => <option key={job.id} value={job.id}>{job.name || job.id}</option>)}
+      </select>
+    </div>
+  );
 }
 
 function isSubmitDisabled(form: CronJobEditorState, pending: boolean) {
@@ -603,9 +634,7 @@ export default function CronPage() {
   // New job modal state
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createProfile, setCreateProfile] = useState("default");
-  const [createForm, setCreateForm] = useState<CronJobEditorState>(
-    emptyCronJobForm,
-  );
+  const [createForm, setCreateForm] = useProfileDraft(createProfile, emptyCronJobForm);
   const closeCreateModal = useCallback(() => setCreateModalOpen(false), []);
   const createModalRef = useModalBehavior({
     open: createModalOpen,
@@ -1011,6 +1040,7 @@ export default function CronPage() {
                 </Select>
               </div>
 
+              <WorkflowPicker jobs={jobs} profile={createProfile} form={createForm} onChange={setCreateForm} />
               <CronJobFormFields
                 idPrefix="cron"
                 autoFocus

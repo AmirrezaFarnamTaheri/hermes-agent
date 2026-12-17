@@ -9,11 +9,24 @@ description: "Background maintenance for agent-created skills — usage tracking
 ## Review memories and skill trials
 
 Run `hermes journey list --search "sqlite"` to find learned skill names and built-in
-memory previews in the current profile. Matching ignores case and searches the
-first 1,200 characters of each memory. External memory providers are outside this search.
+memories in the current profile. Matching ignores case and searches the entire
+entry, including text beyond the desktop preview. External providers are outside this search.
 
 `hermes journey review` reports IDs for repeated entries within each file and
 possible relative dates in English. Inspect the entries with `hermes journey list`.
+To flag time-sensitive entries or competing versions of a decision, start a line
+in the memory with one of these optional markers.
+
+- `[expires=2027-01-31] Temporary access window` requests review from that UTC date onward.
+  Expired entries remain available until you explicitly edit or delete them.
+- `[key=editor] Use Vim` lets the reviewer flag different entries with the same
+  case-sensitive key in the same file. Compare the indicated IDs before editing.
+
+For a scheduled check, run `hermes journey review --json` in the intended profile.
+The read-only report contains memory IDs, reasons and proposed consolidation keys.
+It omits memory text and pending skill trials. Schedule only the review command
+and inspect proposals before applying them.
+
 When the review offers `hermes journey review --consolidate KEY`, running that
 command keeps the first copy of each identical entry in the indicated file.
 Changing the entries or switching profiles invalidates the key. Ignore the

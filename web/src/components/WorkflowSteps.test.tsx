@@ -4,6 +4,34 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { parseWorkflow } from "@/lib/cron-job";
 import { WorkflowSteps } from "./WorkflowSteps";
+import { useProfileDraft } from "@/pages/useProfileDraft";
+
+it("keeps both unreviewed steps and reviewed prompts in their source profile", async () => {
+  const initial = () => ({ prompt: "", steps: [] as string[] });
+  function Draft({ profile }: { profile: string }) {
+    const [form, update] = useProfileDraft(profile, initial);
+    return <button onClick={() => update(form.steps.length
+      ? { steps: [], prompt: form.steps[0] }
+      : { steps: ["private"], prompt: "" })}>{form.prompt || form.steps.join("")}</button>;
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const show = (profile: string) => act(async () => root.render(<Draft profile={profile} />));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    await show("one");
+    for (let i = 0; i < 2; i++) {
+      await act(async () => host.querySelector("button")!.click());
+      await show("two");
+      expect(host.textContent).toBe("");
+      await show("one");
+      expect(host.textContent).toBe("private");
+    }
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 it("keeps ordinary paragraphs intact and reopens numbered prompts", () => {
   expect(parseWorkflow("one\n\ntwo")).toEqual([{ id: 1, text: "one\n\ntwo" }]);

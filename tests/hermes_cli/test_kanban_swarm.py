@@ -12,6 +12,35 @@ from hermes_cli.kanban_swarm import (
 )
 
 
+def test_retry_after_commit_restores_dispatch_with_original_runtime_shares(tmp_path, monkeypatch):
+    path = tmp_path / "kanban.db"
+    args = dict(goal="Plan", verifier_assignee="reviewer", synthesizer_assignee="writer",
+                workers=[SwarmWorkerSpec("first", "Inspect", "", max_runtime_seconds=12),
+                         SwarmWorkerSpec("second", "Compare", "")],
+                idempotency_key="plan-once", policy=SwarmPolicy(runtime_pool_seconds=83))
+
+    def interrupt(conn):
+        raise InterruptedError("lost after commit")
+
+    conn = kbc.connect(path)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(kb, "recompute_ready", interrupt)
+            with pytest.raises(InterruptedError):
+                create_swarm(conn, **args)
+    finally:
+        conn.close()
+    conn = kbc.connect(path)
+    try:
+        created = create_swarm(conn, **args)
+        rows = swarm_status(conn, created.root_id)
+        assert [row["next_action"] for row in rows] == ["dispatch", "dispatch", "wait", "wait"]
+        assert [row["max_runtime_seconds"] for row in rows] == [12, 20, 20, 20]
+        assert conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 5
+    finally:
+        conn.close()
+
+
 def test_swarm_policy_and_status_survive_restart(tmp_path):
     path = tmp_path / "kanban.db"
     conn = kbc.connect(path)

@@ -13,7 +13,7 @@ import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timezone, UTC
+from datetime import date, datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Optional
 
@@ -164,14 +164,35 @@ def consolidation_key(source: str, entries: list[str]) -> str:
     return source + "-" + hashlib.sha256(snapshot.encode()).hexdigest()[:24]
 
 
+def _review_markers(entry: str, node: str, keys: dict[str, str], today: date) -> list[str]:
+    reasons = []
+    for marker in re.findall(r"^\[(?:expires|key)=[^\]\n]*\]", entry, re.MULTILINE):
+        name, value = marker[1:-1].split("=", 1)
+        if name == "key":
+            if value and (previous := keys.setdefault(value, node)) != node:
+                reasons.append(f"compare same key with {previous}")
+            continue
+        try:
+            expiry = date.fromisoformat(value)
+        except ValueError:
+            expiry = None
+        if expiry is None or value != expiry.isoformat():
+            reasons.append("invalid expiry date")
+        elif expiry <= today:
+            reasons.append("expired")
+    return reasons
+
+
 def review_memories() -> list[tuple[str, str]]:
     """Flag potential cleanup by Journey id without exporting memory content."""
     from tools.memory_tool import MemoryStore
 
     findings = []
     index = 0
+    today = datetime.now(UTC).date()
     for filename, source in (("MEMORY.md", "memory"), ("USER.md", "profile")):
         seen = {}
+        keys = {}
         path = get_hermes_home() / "memories" / filename
         entries = MemoryStore._read_file(path)
         for entry in entries:
@@ -180,14 +201,18 @@ def review_memories() -> list[tuple[str, str]]:
             previous = seen.setdefault(entry.strip(), node)
             if previous != node:
                 findings.append((node, f"duplicate of {previous}"))
-            elif re.search(r"\b(?:today|yesterday|tomorrow|(?:last|next) (?:week|month|year))\b", entry, re.IGNORECASE):
-                findings.append((node, "check relative date"))
+                continue
+            reasons = _review_markers(entry, node, keys, today)
+            if re.search(r"\b(?:today|yesterday|tomorrow|(?:last|next) (?:week|month|year))\b", entry, re.IGNORECASE):
+                reasons.append("check relative date")
+            if reasons:
+                findings.append((node, ", ".join(reasons)))
         if len(entries) > len(seen):
             findings.append((consolidation_key(source, entries), f"remove {len(entries) - len(seen)} extra copies in {filename}"))
     return findings
 
 
-def _memory_cards() -> list[dict[str, Any]]:
+def _memory_cards(*, full_text: bool = False) -> list[dict[str, Any]]:
     """``MEMORY.md`` / ``USER.md`` entries as the memory tool parses them; every
     entry becomes one card (MEMORY.md cards first, then USER.md)."""
     from tools.memory_tool import MemoryStore
@@ -207,11 +232,20 @@ def _memory_cards() -> list[dict[str, Any]]:
             first = chunk.splitlines()[0].strip().lstrip("# ").strip()
             cards.append({
                 "source": source, "timestamp": file_ts + chunk_idx if file_ts is not None else None,
-                "title": (first[:80] + "…") if len(first) > 80 else first, "body": chunk[:1200],
+                "title": (first[:80] + "…") if len(first) > 80 else first, "body": chunk if full_text else chunk[:1200],
                 # Digest the WHOLE chunk, not the truncated ``body`` a long memory renders with.
                 "fingerprint": memory_fingerprint(chunk),
             })
     return cards
+
+
+def matching_memory_ids(query: str) -> set[str]:
+    """Keep long entries out of the desktop graph while searching their complete text."""
+    needle = query.casefold()
+    return {
+        memory_node_id(card, i) for i, card in enumerate(_memory_cards(full_text=True))
+        if needle in card["body"].casefold()
+    }
 
 
 def _tokenize(text: str) -> set[str]:

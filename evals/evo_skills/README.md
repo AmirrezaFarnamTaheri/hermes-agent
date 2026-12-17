@@ -97,6 +97,12 @@ baseline failure, only for effect-free cases within the combined cost limit.
 It charges both attempts and their sequential time. The oracle simulates a
 verifier. Results cannot authorize live routing or a skill promotion.
 
+Combine `--escalation-budget-micros` with `--total-budget-micros` to
+reject strategies whose total cost across all cases exceeds the replay
+budget. Failed attempts count toward both limits. A strategy with an
+unsuccessful recovery is ineligible even if the final answer matches.
+These limits apply to offline recommendations only.
+
 The report selects one `recommended_strategy` across the full replay. Each
 case must pass and fit the per-case budget, including both attempts on a
 retry. Total human interventions cannot exceed the baseline. A direct

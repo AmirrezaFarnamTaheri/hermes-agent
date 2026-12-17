@@ -1109,6 +1109,14 @@ hermes kanban swarm "Design a multi-region failover plan" \
   --verifier reviewer --synthesizer writer
 ```
 
+Use `--runtime-pool 1h` with two workers to allocate 15 minutes each to
+the two workers, verifier and writer. Shares round down to whole seconds.
+A lower per-card cap still applies. This limits one round of attempts.
+Retries get a fresh share, so this is not a lifetime spend limit.
+After interruption, repeat the same command with the original
+`--idempotency-key` to reuse the existing graph and refresh readiness.
+Existing cards retain their original limits.
+
 Add `--max-runtime 15m --max-retries 2` to cap each execution attempt
 and block a card on its second consecutive failure. These settings apply to
 workers, verification and synthesis. Dispatch checks elapsed time on its

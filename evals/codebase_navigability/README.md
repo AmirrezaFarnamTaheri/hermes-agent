@@ -1,5 +1,20 @@
 # Codebase navigability eval
 
+## Repository-wide definition lookup
+
+With an isolated interpreter containing tiktoken, run
+`python evals/codebase_navigability/lookup_cost.py` from the repository root.
+The benchmark checks whether the expected file appears as a possible definition
+within the default 2,000-character response. It counts returned text using
+`cl100k_base` for both commands, across identical tracked source extensions.
+
+On Windows, at base `0067beb7846` with the roadmap changes in progress, all
+20 queries found the expected file. Full matching lines from Git used 237,985
+tokens in aggregate. The ranked locations used 3,507 (98.5% fewer). Common
+names account for much of that difference. These location results omit source
+bodies. This does not measure total task cost, subsequent reads, model quality
+or the accuracy of inferred call edges.
+
 ## Local backend comparison
 
 An offline Windows smoke test on revision `23273e12530` checked whether the

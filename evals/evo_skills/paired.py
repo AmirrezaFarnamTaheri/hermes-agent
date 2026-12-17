@@ -98,7 +98,7 @@ def _escalation(cases, baseline, candidate, passed, budget):
     for key, case in cases.items():
         first, second = baseline[key], candidate[key]
         if (key in passed or case.get("escalation_allowed") is not True or first["claimed_done"]
-                or case["effects"] or first["effects"] or second["effects"]):
+                or first.get("recovery_attempted") or case["effects"] or first["effects"] or second["effects"]):
             continue
         cost = first["cost_micros"] + second["cost_micros"]
         if cost <= budget:
@@ -113,7 +113,7 @@ def _escalation(cases, baseline, candidate, passed, budget):
     return dict(metrics, escalated=sorted(retried))
 
 
-def _recommend(report: dict, cases: dict, budget: int) -> str | None:
+def _recommend(report: dict, cases: dict, budget: int, total_budget: int | None) -> str | None:
     """Choose one strategy across the entire replay, without picking winners per case."""
     if any(case["effects"] for case in cases.values()):
         return None
@@ -124,6 +124,8 @@ def _recommend(report: dict, cases: dict, budget: int) -> str | None:
         arm for arm in arms
         if report[arm]["verified"] == len(cases)
         and report[arm]["max_case_cost_micros"] <= budget
+        and (total_budget is None or report[arm]["total_cost_micros"] <= total_budget)
+        and report[arm]["recovery_success_rate"] in (None, 1.0)
         and report[arm]["human_interventions"] <= report["baseline"]["human_interventions"]
     ]
     return min(eligible, key=lambda arm: (report[arm]["total_cost_micros"], report[arm]["p95_ms"]), default=None)
@@ -175,7 +177,12 @@ def _recover(report, name, baseline, candidate):
 
 def compare(oracle: Path, baseline: Path, candidate: Path, pending_skill: str | None = None,
             escalation_budget_micros: int | None = None, approve_evidence: str | None = None,
-            rollback_skill: str | None = None) -> dict:
+            rollback_skill: str | None = None, total_budget_micros: int | None = None) -> dict:
+    if total_budget_micros is not None:
+        if escalation_budget_micros is None:
+            raise ValueError("--total-budget-micros requires --escalation-budget-micros")
+        if type(total_budget_micros) is not int or total_budget_micros < 0:
+            raise ValueError("Expected a nonnegative total cost limit")
     if approve_evidence is not None and pending_skill is None:
         raise ValueError("Approval requires --pending-skill")
     cases = _records(oracle)
@@ -201,7 +208,7 @@ def compare(oracle: Path, baseline: Path, candidate: Path, pending_skill: str | 
         _promotion(report, proposal, cases, baseline_rows, records, approve_evidence)
     if escalation_budget_micros is not None:
         report["adaptive"] = _escalation(cases, baseline_rows, records, before, escalation_budget_micros)
-        report["recommended_strategy"] = _recommend(report, cases, escalation_budget_micros)
+        report["recommended_strategy"] = _recommend(report, cases, escalation_budget_micros, total_budget_micros)
     if rollback_skill is not None:
         _recover(report, rollback_skill, baseline_rows, records)
     return report
@@ -214,6 +221,7 @@ def main() -> int:
     mode.add_argument("--pending-skill", help="Attach the outcome to this pending skill ID for human review")
     mode.add_argument("--rollback-skill", help="Restore the evaluated baseline of this local skill on regression")
     parser.add_argument("--approve-evidence", help="Approve creation only if the reviewed evidence SHA-256 matches")
+    parser.add_argument("--total-budget-micros", type=int, help="Cap total replay cost including failed attempts")
     for name in ("oracle", "baseline", "candidate"):
         parser.add_argument(name, type=Path)
     try:
