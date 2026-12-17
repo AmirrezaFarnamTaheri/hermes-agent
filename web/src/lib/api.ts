@@ -433,12 +433,12 @@ export const api = {
       ),
     );
   },
-  getSessionMessages: (id: string, profile = getManagementProfile()) =>
+  getSessionMessages: (id: string, profile = getManagementProfile(), signal?: AbortSignal) =>
     fetchJSON<SessionMessagesResponse>(
       appendProfileParam(
-        `/api/sessions/${encodeURIComponent(id)}/messages?limit=500&order=latest`,
-        profile,
+        `/api/sessions/${encodeURIComponent(id)}/messages?limit=500&order=latest`, profile,
       ),
+      { signal },
     ),
   getSessionDetail: (id: string, profile = getManagementProfile()) =>
     fetchJSON<SessionInfo>(

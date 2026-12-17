@@ -135,7 +135,7 @@ describe("SessionsPage per-row profile routing (#99387)", () => {
     // expand → transcript read
     await act(async () => click(button("Delete session")!.closest("div.cursor-pointer")));
     await waitFor(() => apiMocks.getSessionMessages.mock.calls.length > 0);
-    expect(apiMocks.getSessionMessages).toHaveBeenCalledWith("sid-guanli", "guanli");
+    expect(apiMocks.getSessionMessages).toHaveBeenCalledWith("sid-guanli", "guanli", expect.any(AbortSignal));
 
     await act(async () => click(button("Export session")));
     expect(apiMocks.exportSessionUrl).toHaveBeenCalledWith("sid-guanli", "guanli");
@@ -217,6 +217,18 @@ describe("structured reasoning rendering (#59957)", () => {
     await act(async () => click(button("Delete session")!.closest("div.cursor-pointer")));
   }
 
+  it("cancels a collapsed transcript and reloads the latest messages on reopen", async () => {
+    await renderSessionsPage(reasoningSession());
+    apiMocks.getSessionMessages.mockResolvedValueOnce({ messages: [] });
+    await expandFirstSession();
+    const signal = apiMocks.getSessionMessages.mock.calls[0][2] as AbortSignal;
+    await expandFirstSession();
+    expect(signal.aborted).toBe(true);
+    await expandFirstSession();
+    await waitFor(() => Boolean(container.textContent?.includes("Done.")));
+    expect(apiMocks.getSessionMessages).toHaveBeenCalledTimes(2);
+  });
+
   it("retries a failed transcript on its original profile and clears the error", async () => {
     await renderSessionsPage(reasoningSession());
     apiMocks.getSessionMessages.mockRejectedValueOnce(new Error("Connection interrupted"));
@@ -226,8 +238,8 @@ describe("structured reasoning rendering (#59957)", () => {
     await waitFor(() => Boolean(container.textContent?.includes("Done.")));
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(apiMocks.getSessionMessages.mock.calls).toEqual([
-      ["sid-reasoning", "default"],
-      ["sid-reasoning", "default"],
+      ["sid-reasoning", "default", expect.any(AbortSignal)],
+      ["sid-reasoning", "default", expect.any(AbortSignal)],
     ]);
   });
 

@@ -71,8 +71,6 @@ def _windows(reading: AccountUsageSnapshot, entry: PooledCredential) -> list[dic
 
 def _row(entry: PooledCredential, preferred_id: str | None, now: float,
          sole: bool, requests: list[dict] | None) -> dict[str, Any]:
-    from agent.account_routing.preferences import preferred_entry
-
     key = account_id(entry)
     expires = _epoch(entry.expires_at_ms) or _epoch(entry.expires_at)
     cooldown = _epoch(_exhausted_until(entry, sole_credential=sole))
@@ -95,8 +93,7 @@ def _row(entry: PooledCredential, preferred_id: str | None, now: float,
     models = entry.model_cooldowns
     return dict(
         provider=entry.provider, id=key, label=_safe(entry.label, entry) or f"Account {key[:6]}",
-        preferred=key == preferred_id, active=(key == preferred_id and state in ("unknown", "ready")
-                                        and preferred_entry(entry.provider, [entry]) is entry),
+        preferred=key == preferred_id, active=key == preferred_id and state in ("unknown", "ready"),
         state=state, expires_at=expires, plan=_safe(reading.plan, entry) or None if reading else None,
         checked_at=_epoch(reading.fetched_at.timestamp()) if reading else None,
         stale=stale, windows=windows, cooldown_until=cooldown if cooldown and cooldown > now else None,
@@ -133,13 +130,20 @@ def snapshot(refresh: bool = False, *, wait_seconds: float = 0) -> dict[str, Any
             stamp = _epoch(event.get("at"))
             if stamp and isinstance(event.get("at"), (float, int)):
                 history.append({"provider": provider, "action": event["action"], "at": stamp})
-        labels = Counter(entry.label for entry in entries if isinstance(entry.label, str))
-        for entry in entries:
-            account = _row(entry, preferred, now, sole, requests if refresh else None)
-            if provider == "openai-codex" and labels[account["label"]] > 1:
+        rows_for_provider = [_row(entry, preferred, now, sole, requests if refresh else None) for entry in entries]
+        labels = Counter(row["label"] for row in rows_for_provider) if provider == "openai-codex" else {}
+        previous = preference.get("previous_id")
+        # Clearing returns to automatic routing. Offer undo on the account it would restore.
+        undo_row = preferred or previous
+        can_undo = preference.get("can_undo") is True and (
+            previous is None or any(row["id"] == previous and row["state"] in ("unknown", "ready")
+                                    for row in rows_for_provider)
+        )
+        for account in rows_for_provider:
+            if labels.get(account["label"], 0) > 1:
                 # The same email can own a personal workspace and several managed workspaces.
                 account["label"] += f" · {account['id'][:6]}"
-            account.update(preferred_id=preferred, can_undo=preference.get("can_undo") is True)
+            account.update(preferred_id=preferred, can_undo=can_undo and account["id"] == undo_row)
             accounts.append(account)
     workers = refresh_account_usage_entries_async(requests) if requests else []
     if workers and wait_seconds > 0:

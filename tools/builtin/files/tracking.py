@@ -15,11 +15,9 @@ and per-path locks live in ``tools/builtin/files/state.py::FileLedger``.
 
 import contextlib
 import contextvars
-import hashlib
 import logging
 import os
 from pathlib import Path
-import stat
 import threading
 import time
 from typing import Any
@@ -286,29 +284,6 @@ def _file_metadata(resolved: str) -> tuple | None:
     try:
         st = os.stat(resolved)
         return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
-    except OSError:
-        return None
-
-
-def _file_version(resolved: str) -> tuple | None:
-    """Byte snapshot tuple ``(dev, ino, size, mtime_ns, ctime_ns, sha256_bytes)`` on the host."""
-    if not _on_host(resolved):
-        return None
-    try:
-        if not stat.S_ISREG(os.stat(resolved).st_mode):
-            return None
-        fd = os.open(resolved, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
-        with os.fdopen(fd, "rb") as stream:
-            before = os.fstat(stream.fileno())
-            if not stat.S_ISREG(before.st_mode):
-                return None
-            digest = hashlib.file_digest(stream, "sha256").digest()
-            after = os.stat(resolved)
-        fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
-        version = tuple(getattr(before, name) for name in fields)
-        if version == tuple(getattr(after, name) for name in fields):
-            return (*version, digest)
-        return None
     except OSError:
         return None
 

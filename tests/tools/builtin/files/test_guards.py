@@ -245,22 +245,9 @@ def test_protected_instruction_files_gated_including_inside_hermes_home(tmp_path
     finally:
         set_approval_callback(None)
 
-    # Symlink to protected file and multi-file V4A with one protected target block the whole patch.
+    # One protected target blocks the whole multi-file patch.
     proj_agents = tmp_path / "AGENTS.md"
     proj_agents.write_text("# rules\n", encoding="utf-8")
-    innocent = tmp_path / "innocent.txt"
-    innocent.symlink_to(proj_agents)
-    # Read through the alias first, so only the realpath check on protected targets can refuse.
-    assert not _j(read_file_tool(str(innocent), task_id="tprot")).get("error")
-    prompted = []
-    set_approval_callback(lambda command, description, **kw: prompted.append(command) or "deny")
-    try:
-        r_alias = _j(write_file_tool(str(innocent), "bypass\n", task_id="tprot"))
-    finally:
-        set_approval_callback(None)
-    assert "protected agent-instruction" in (r_alias.get("error") or ""), r_alias
-    assert len(prompted) == 1 and proj_agents.read_text() == "# rules\n"
-
     other = tmp_path / "normal.txt"
     other.write_text("keep\n", encoding="utf-8")
     multi = (
@@ -275,6 +262,26 @@ def test_protected_instruction_files_gated_including_inside_hermes_home(tmp_path
     # Regular file never prompts; ordinary file directly in HERMES_HOME (not instruction) not gated by this check.
     plain = tmp_path / "plain.txt"
     assert not _j(write_file_tool(str(plain), "fine\n", task_id="tprot")).get("error")
+
+
+@pytest.mark.require_symlinks
+def test_symlink_to_protected_instruction_file_still_prompts(tmp_path, monkeypatch):
+    _bind_local(monkeypatch, tmp_path)
+    monkeypatch.setenv("HERMES_YOLO", "1")
+    proj_agents = tmp_path / "AGENTS.md"
+    proj_agents.write_text("# rules\n", encoding="utf-8")
+    innocent = tmp_path / "innocent.txt"
+    innocent.symlink_to(proj_agents)
+    # Read through the alias first, so only the realpath check on protected targets can refuse.
+    assert not _j(read_file_tool(str(innocent), task_id="tprot")).get("error")
+    prompted = []
+    set_approval_callback(lambda command, description, **kw: prompted.append(command) or "deny")
+    try:
+        r_alias = _j(write_file_tool(str(innocent), "bypass\n", task_id="tprot"))
+    finally:
+        set_approval_callback(None)
+    assert "protected agent-instruction" in (r_alias.get("error") or ""), r_alias
+    assert len(prompted) == 1 and proj_agents.read_text() == "# rules\n"
 
 
 def test_binary_document_and_remote_binary_write_guards(tmp_path, monkeypatch):
@@ -353,11 +360,12 @@ def test_atomic_write_surrogates_eol_bom_verification_and_input_validation(tmp_p
     f = tmp_path / "eol.txt"
     f.write_bytes(b"\xef\xbb\xbfline1\r\nline2\r\n")
     f.chmod(0o640)
+    mode_before = stat.S_IMODE(f.stat().st_mode)  # Windows only honors the read-only flag.
     ino_before = f.stat().st_ino
     w = ops.write_file(str(f), "line1\nline3\n")
     assert not w.error and w.verified is True
     assert f.stat().st_ino != ino_before
-    assert stat.S_IMODE(f.stat().st_mode) == 0o640
+    assert stat.S_IMODE(f.stat().st_mode) == mode_before
     assert f.read_bytes() == b"\xef\xbb\xbfline1\r\nline3\r\n"
 
     # Surrogateescape bytes roundtrip cleanly; unencodable lone surrogate rejected without touching target.
@@ -389,6 +397,8 @@ def test_atomic_write_surrogates_eol_bom_verification_and_input_validation(tmp_p
     assert _j(write_file_tool(str(tmp_path / "ln.txt"), "1|hello\n2|world\n", task_id="tval")).get("error")
     assert _j(write_file_tool(str(tmp_path / "empty.txt"), "", task_id="tval")).get("error") is None
     assert _j(write_file_tool("", "abc", task_id="tval")).get("error")
+    assert _j(write_file_tool(None, "abc", task_id="tval")).get("error")
+    assert _j(write_file_tool(str(tmp_path / "empty.txt"), None, task_id="tval")).get("error")
     notice = tmp_path / "notice.txt"
     r_notice = _j(write_file_tool(str(notice), file_tools_write_guards._READ_DEDUP_STATUS_MESSAGE, task_id="tval"))
     assert r_notice.get("error") and not notice.exists()

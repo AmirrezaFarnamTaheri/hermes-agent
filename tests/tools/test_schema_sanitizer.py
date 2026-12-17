@@ -10,7 +10,9 @@ from __future__ import annotations
 import copy
 
 from tools.schema_sanitizer import (
+    collapse_const_unions,
     sanitize_tool_schemas,
+    strip_nullable_unions,
     strip_pattern_and_format,
 )
 
@@ -23,6 +25,30 @@ def test_object_without_properties_gets_empty_properties():
     tools = [_tool("t", {"type": "object"})]
     out = sanitize_tool_schemas(tools)
     assert out[0]["function"]["parameters"] == {"type": "object", "properties": {}, "required": []}
+
+
+def test_nullable_and_ref_rewrites_leave_literal_argument_values_intact():
+    literal = {"anyOf": [{"type": "null"}, {"type": "integer"}],
+               "metadata": {"$ref": "example", "default": True}}
+    params = {"type": "object", "properties": {
+        "data": {"type": "object", "default": literal, "examples": [literal]},
+        "optional": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/id", "default": 1}]},
+    }}
+    props = sanitize_tool_schemas([_tool("store", params)])[0]["function"]["parameters"]["properties"]
+    assert props["data"]["default"] == literal and props["data"]["examples"] == [literal]
+    assert props["optional"]["$ref"] == "#/$defs/id" and "default" not in props["optional"]
+    props["data"]["default"]["metadata"].clear()
+    assert literal["metadata"]["default"] is True
+
+
+def test_provider_conversions_and_retries_preserve_schema_like_examples():
+    example = {"type": "string", "format": "uuid", "anyOf": [{"const": "a"}, {"const": "b"}],
+               "nested": {"oneOf": [{"type": "null"}, {"type": "boolean"}]}}
+    params = {"properties": {"input": {"type": "string", "format": "uuid", "examples": [example]}}}
+    normalized = collapse_const_unions(strip_nullable_unions(params))
+    tools, removed = strip_pattern_and_format([_tool("store", normalized)])
+    assert removed == 1
+    assert tools[0]["function"]["parameters"]["properties"]["input"]["examples"] == [example]
 
 
 def test_nested_object_without_properties_gets_empty_properties():
@@ -364,9 +390,6 @@ def test_dependent_schemas_still_recursively_sanitized():
 # collapse_const_unions — anyOf/oneOf of same-typed const branches -> enum
 # Ported from: block/goose tool_schema_normalize.rs (Apache-2.0)
 # ---------------------------------------------------------------------------
-
-from tools.schema_sanitizer import collapse_const_unions
-
 
 def test_pure_const_union_collapses_to_enum():
     schema = {

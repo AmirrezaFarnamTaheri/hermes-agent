@@ -168,7 +168,7 @@ export function AccountPanel({ request }: Props) {
             {row.preferred && <strong>{row.active ? 'Preferred' : 'Preference unavailable'}</strong>}
             <AccountDetails row={row} />
             <div className={confirm?.row === row ? undefined : 'account-health-line'} hidden={confirm?.row === row}>
-              {row.preferred && row.can_undo && preferenceButton(row, 'undo')}
+              {row.can_undo && (row.preferred || !row.preferred_id) && preferenceButton(row, 'undo')}
               {preferenceButton(row, row.preferred ? 'clear' : 'switch')}
             </div>
             {confirm?.row === row && (

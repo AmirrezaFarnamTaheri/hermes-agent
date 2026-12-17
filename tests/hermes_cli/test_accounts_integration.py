@@ -51,7 +51,12 @@ def test_cli_and_dashboard_agree_on_switch_conflict_and_undo(local_accounts, cap
     assert client.post(path, json={**payload, "expected_id": None}).status_code == 409
     cleared = _cli(capsys, "clear", "openai", "--expected", target)
     assert cleared["verified"] and cleared["id"] is None
-    assert _cli(capsys, "list")["history"][0]["action"] == "clear"
+    after_clear = _cli(capsys, "list")
+    assert after_clear["history"][0]["action"] == "clear"
+    assert [row["id"] for row in after_clear["accounts"] if row["can_undo"]] == [target]
+    restored = client.post(path, json={"action": "undo", "provider": "openai", "expected_id": None})
+    assert restored.json()["id"] == target
+    assert _cli(capsys, "clear", "openai", "--expected", target)["verified"]
     assert _cli(capsys, "switch", "openai", target, "--expected", "none")["verified"]
     assert client.post(path, json={"action": "undo", "provider": "openai", "expected_id": target}).json()["verified"]
     assert not any(row["preferred"] for row in _cli(capsys)["accounts"])

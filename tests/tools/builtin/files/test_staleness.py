@@ -27,6 +27,19 @@ def _j(raw: str) -> dict:
     return json.loads(raw)
 
 
+def test_snapshot_tracks_content_with_preserved_mtime(tmp_path):
+    target = tmp_path / "restored.txt"
+    versions = []
+    for data in (b"first", b"other"):
+        target.write_bytes(data)
+        os.utime(target, (1700000000, 1700000000))
+        snapshot = file_state.host_snapshot(str(target))
+        assert snapshot is not None
+        assert snapshot[:-1] == file_tools_read_tracking._file_metadata(str(target))
+        versions.append(file_state.version_from_snapshot(snapshot))
+    assert file_state.version_sha256(versions[0]) != file_state.version_sha256(versions[1])
+
+
 def _bind_local(monkeypatch, tmp_path):
     monkeypatch.setenv("TERMINAL_ENV", "local")
     monkeypatch.setenv("TERMINAL_CWD", str(tmp_path))

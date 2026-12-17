@@ -2,28 +2,25 @@ import { useEffect, useState } from "react";
 import { api, type SessionInfo, type SessionMessage } from "@/lib/api";
 import { errorMessage } from "@/lib/api-error";
 
-export function useSessionTranscript(session: SessionInfo, isExpanded: boolean) {
+export function useSessionTranscript(session: SessionInfo) {
   const [messages, setMessages] = useState<SessionMessage[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!isExpanded || messages !== null) return;
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     api
-      .getSessionMessages(session.id, session.profile)
+      .getSessionMessages(session.id, session.profile, signal)
       .then((resp) => {
-        if (cancelled) return;
-        setError(null);
+        if (signal.aborted) return;
         setMessages(resp.messages);
       })
       .catch((err) => {
-        if (!cancelled) setError(errorMessage(err));
+        if (!signal.aborted) setError(errorMessage(err));
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [isExpanded, session.id, session.profile, messages, attempt]);
+    return () => controller.abort();
+  }, [session.id, session.profile, attempt]);
 
   function retry() {
     setError(null);

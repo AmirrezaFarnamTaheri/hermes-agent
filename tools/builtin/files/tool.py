@@ -45,7 +45,7 @@ from tools.builtin.files.guards import (
 from tools.builtin.files.tracking import (
     _bump_consecutive, _cap_read_tracker_data,
     _check_not_found_cache, _dedup_lookup,
-    _file_metadata, _file_version, _invalidate_dedup_for_path, _on_host,
+    _file_metadata, _invalidate_dedup_for_path, _on_host,
     _mark_verification_stale, _note_read_coverage, _note_read_served, _patch_failure_lock,
     _patch_failure_tracker, _read_tracker, _read_tracker_lock, _record_not_found,
     _record_patch_failure, _reset_patch_failures, _task_data, is_programmatic_read)
@@ -142,7 +142,7 @@ def _current_version_for_ops(
         return None
     if not _on_host(resolved) or not _file_ops_uses_host_paths(file_ops):
         return file_state.UNKNOWN
-    snap = snapshot or _file_version(resolved)
+    snap = snapshot or file_state.host_snapshot(resolved)
     if snap is None:
         return None
     if expected_sha256 is not None and snap[-1].hex() != expected_sha256:
@@ -564,7 +564,7 @@ def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task
         if is_sqlite_database(resolved_str):
             version = file_state.UNKNOWN
         else:
-            snap = _file_version(resolved_str)
+            snap = file_state.host_snapshot(resolved_str)
             version = file_state.version_from_snapshot(snap) if snap is not None else file_state.UNKNOWN
         file_state.get_ledger().saw(task_id, resolved_str, version, complete=True)
     return json.dumps(result_dict, ensure_ascii=False)
@@ -610,7 +610,7 @@ def _record_successful_read(task_data: dict, task_id: str, path: str, resolved_s
                             uses_host: bool = True) -> int:
     """Bookkeeping after a real (non-stub) read; returns the consecutive-read count."""
     ledger = file_state.get_ledger()
-    snap = (snapshot or _file_version(resolved_str)) if (uses_host and version_before is not None) else None
+    snap = (snapshot or file_state.host_snapshot(resolved_str)) if (uses_host and version_before is not None) else None
     stable = snap is not None and snap[:-1] == version_before == _file_metadata(resolved_str)
     ledger_version = file_state.version_from_snapshot(snap) if snap is not None else file_state.UNKNOWN
     complete = False
@@ -1008,6 +1008,11 @@ def write_file_tool(path: str, content: str, task_id: str = "default",
     (unadvertised in the schema; the mirror rejection error teaches it — the
     cross-PROFILE guard it was named for no longer exists).
     """
+    # Direct callers bypass the tool handler. An empty path resolves to the task cwd.
+    if not isinstance(path, str) or not path:
+        return tool_error("write_file: 'path' must be a non-empty string.")
+    if not isinstance(content, str):
+        return tool_error(f"write_file: 'content' must be a string, got {type(content).__name__}.")
     # write_file checks the binary-document guard before the mirror guard.
     err = (_check_sensitive_path(path, task_id)
            or _check_binary_document_write(path, task_id)

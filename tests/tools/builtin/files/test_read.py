@@ -30,6 +30,27 @@ def _bind_local(monkeypatch, tmp_path):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
 
 
+@pytest.mark.platforms("windows")
+def test_drive_absolute_host_reads_skip_bash_without_bypassing_backend_scope(tmp_path, monkeypatch):
+    target = tmp_path / "café notes.txt"
+    target.write_bytes(b"first\r\nsecond\r\nlast")
+    env = LocalEnvironment(cwd=str(tmp_path))
+    ops = ShellFileOperations(env, cwd=str(tmp_path))
+    with patch.object(env, "execute", wraps=env.execute) as execute:
+        page = ops.read_file(str(target), offset=2, limit=1)
+        assert page.content == "2|second" and page.truncated and page.total_lines == 3
+        execute.assert_not_called()
+        monkeypatch.setenv("HERMES_NATIVE_FILE_READ", "0")
+        shell_page = ops.read_file(str(target), offset=2, limit=1)
+        assert execute.called and shell_page.content == page.content
+    monkeypatch.delenv("HERMES_NATIVE_FILE_READ")
+    assert not ops.shell.native_read_enabled("/c/Users/file.txt")
+    assert not ops.shell.native_read_enabled("relative.txt")
+    assert not ops.shell.native_read_enabled(r"\\server\share\file.txt")
+    with patch.object(type(env), "uses_host_filesystem", False):
+        assert not ops.shell.native_read_enabled(str(target))
+
+
 def test_cell_can_follow_line_pages_without_skipping_or_looping(monkeypatch, tmp_path):
     _bind_local(monkeypatch, tmp_path)
     path = tmp_path / "array.json"

@@ -26,7 +26,6 @@ from tools.builtin.files.binary import (
 )
 from terminal_backends.workspace_paths import (
     _expand_tilde, _resolve_path_for_task, _ssh_path_escapes_home, _terminal_env_type_for_task)
-from tools.builtin.files.tracking import _file_version
 import itertools
 
 # Prefixes matched after realpath. macOS: /private/var mirrors /var — block the
@@ -611,7 +610,7 @@ def _stale_overwrite_blocker(
         return None
     resolved_version: file_state.Version | None
     if current_version is _UNSET:
-        snap = _file_version(resolved)
+        snap = file_state.host_snapshot(resolved)
         resolved_version = file_state.version_from_snapshot(snap) if snap is not None else None
     elif current_version is None:
         resolved_version = None

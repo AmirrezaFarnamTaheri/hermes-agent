@@ -57,6 +57,19 @@ it('allows clearing a preference independently of undo and restores focus on Esc
   }))
 })
 
+it('offers undo after clearing and confirms against automatic routing', async () => {
+  const cleared = inventory(false)
+  cleared.accounts![0]!.can_undo = true
+  const request = vi.fn(async (body: AccountRequest) =>
+    body.action === 'list' ? cleared : { verified: true })
+  render(<AccountPanel request={request} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo preference for Research' }))
+  fireEvent.click(screen.getByText('Confirm'))
+  await waitFor(() => expect(request).toHaveBeenCalledWith({
+    action: 'undo', provider: 'openai-codex', expected_id: null
+  }))
+})
+
 it('drops pending confirmation on profile change and hides stale data on failed reads', async () => {
   const request = vi.fn(async () => inventory(false))
   const other = vi.fn(async () => { throw new Error('private data') })

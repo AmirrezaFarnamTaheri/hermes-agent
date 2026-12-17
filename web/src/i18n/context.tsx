@@ -1,45 +1,28 @@
 import { applyDocumentLocale, LOCALE_ENDONYMS } from "@hermes/shared/i18n";
-import { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, useEffect, type ReactNode } from "react";
 import type { Locale, Translations } from "./types";
 import { en } from "./en";
-import { zh } from "./zh";
-import { zhHant } from "./zh-hant";
-import { ja } from "./ja";
-import { de } from "./de";
-import { es } from "./es";
-import { fr } from "./fr";
-import { tr } from "./tr";
-import { uk } from "./uk";
-import { af } from "./af";
-import { ko } from "./ko";
-import { it } from "./it";
-import { ga } from "./ga";
-import { pt } from "./pt";
-import { ru } from "./ru";
-import { hu } from "./hu";
-import { ar } from "./ar";
 
-const TRANSLATIONS: Record<Locale, Translations> = {
-  en,
-  zh,
-  "zh-hant": zhHant,
-  ja,
-  de,
-  es,
-  fr,
-  tr,
-  uk,
-  af,
-  ko,
-  it,
-  ga,
-  pt,
-  ru,
-  hu,
-  ar,
+const loaders: Record<Exclude<Locale, "en">, () => Promise<Translations>> = {
+  zh: () => import("./zh").then(m => m.zh),
+  "zh-hant": () => import("./zh-hant").then(m => m.zhHant),
+  ja: () => import("./ja").then(m => m.ja),
+  de: () => import("./de").then(m => m.de),
+  es: () => import("./es").then(m => m.es),
+  fr: () => import("./fr").then(m => m.fr),
+  tr: () => import("./tr").then(m => m.tr),
+  uk: () => import("./uk").then(m => m.uk),
+  af: () => import("./af").then(m => m.af),
+  ko: () => import("./ko").then(m => m.ko),
+  it: () => import("./it").then(m => m.it),
+  ga: () => import("./ga").then(m => m.ga),
+  pt: () => import("./pt").then(m => m.pt),
+  ru: () => import("./ru").then(m => m.ru),
+  hu: () => import("./hu").then(m => m.hu),
+  ar: () => import("./ar").then(m => m.ar),
 };
 
-const SUPPORTED_LOCALES = Object.keys(TRANSLATIONS) as Locale[];
+const SUPPORTED_LOCALES: Locale[] = ["en", ...Object.keys(loaders) as Locale[]];
 
 // Display metadata for the language picker — endonyms from @hermes/shared so the
 // desktop and web pickers can never disagree on a language's native name.
@@ -76,29 +59,37 @@ const I18nContext = createContext<I18nContextValue>({
 });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(getInitialLocale);
-
-  const setLocale = useCallback((l: Locale) => {
-    setLocaleState(l);
-    try {
-      localStorage.setItem(STORAGE_KEY, l);
-    } catch {
-      // ignore
-    }
-  }, []);
+  const [request, setRequest] = useState(() => ({ locale: getInitialLocale(), persist: false }));
+  const setLocale = useCallback((locale: Locale) => setRequest({ locale, persist: true }), []);
+  const [active, setActive] = useState<I18nContextValue>({ locale: "en", t: en, setLocale });
 
   useEffect(() => {
-    applyDocumentLocale(locale);
-  }, [locale]);
-
-  const value: I18nContextValue = {
-    locale,
-    setLocale,
-    t: TRANSLATIONS[locale],
-  };
+    let cancelled = false;
+    const { locale, persist } = request;
+    function activate(t: Translations) {
+      if (cancelled) return;
+      applyDocumentLocale(locale);
+      setActive(current => current.locale === locale ? current : { locale, t, setLocale });
+      if (!persist) return;
+      try {
+        localStorage.setItem(STORAGE_KEY, locale);
+      } catch {
+        // Locale selection still works in privacy mode.
+      }
+    }
+    if (locale === "en") {
+      activate(en);
+    } else {
+      void loaders[locale]().then(activate, () => {
+        // Keep the current translation and saved preference if the chunk is offline.
+        if (!cancelled && !persist) applyDocumentLocale("en");
+      });
+    }
+    return () => { cancelled = true; };
+  }, [request, setLocale]);
 
   return (
-    <I18nContext.Provider value={value}>
+    <I18nContext.Provider value={active}>
       {children}
     </I18nContext.Provider>
   );

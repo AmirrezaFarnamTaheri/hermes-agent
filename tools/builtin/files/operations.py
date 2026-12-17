@@ -266,15 +266,13 @@ class Shell:
             getattr(self.env, "host_cwd_mount", None) or "/workspace",
         )
 
-    def native_read_enabled(self) -> bool:
-        """Whether ``read_file`` and ``search_files`` may bypass the shell: only POSIX + a backend whose
-        files are the host's (``uses_host_filesystem``: the file is on this host, path already native;
-        Windows keeps the shell path since the file tools hold Git-Bash-style paths there).
-        ``HERMES_NATIVE_FILE_READ=0`` turns the fast path off."""
+    def native_read_enabled(self, read_path: str = "") -> bool:
+        """Only host backends can bypass the shell. On Windows only a file read with an
+        absolute drive path is unambiguous. Git Bash owns relative and MSYS paths."""
         flag = os.environ.get("HERMES_NATIVE_FILE_READ", "1").strip().lower()
         if flag in ("0", "false", "no", "off"):
             return False
-        return sys.platform != "win32" and self.host_fs
+        return self.host_fs and (not _IS_WINDOWS or bool(re.fullmatch(r"[a-zA-Z]:[\\/][^:]*", read_path)))
 
     def native_path(self, path: str) -> str:
         """``path`` resolved the way the shell resolves it: against the live backend cwd."""
@@ -1031,13 +1029,13 @@ class ShellFileOperations(FileOperations):
         One shell round-trip answers every question the read needs (existence, size,
         binary sample, page, line count, trailing newline; see ``_read_probe_cmd``).
         An unparseable reply falls back to ``_read_file_sequential`` (one probe per
-        question), so an exotic shell can never do worse than before. On a local
-        POSIX environment the read never touches the shell (``_read_file_native``).
+        question), so an exotic shell can never do worse than before. Host reads
+        with a native path can skip the shell entirely (``_read_file_native``).
         """
         path = self._expand_path(path)  # before shell escaping: ~ doesn't expand in quotes
         offset, limit = normalize_read_pagination(offset, limit)
 
-        if self._native_read_enabled():
+        if self.shell.native_read_enabled(path):
             return self._read_file_native(path, offset, limit)
 
         # Images / known-binary extensions never inline content; the sequential

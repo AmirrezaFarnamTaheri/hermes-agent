@@ -401,7 +401,6 @@ function SessionRow({
   onExport,
   resumeInChatEnabled,
 }: SessionRowProps) {
-  const { messages, error, retry } = useSessionTranscript(session, isExpanded);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(session.title ?? "");
   const [renameSaving, setRenameSaving] = useState(false);
@@ -645,34 +644,34 @@ function SessionRow({
         </div>
       </div>
 
-      {isExpanded && (
-        <div className="min-w-0 border-t border-border bg-background/50 p-4">
-          {messages === null && !error && (
-            <div className="flex items-center justify-center py-8">
-              <Spinner className="text-xl text-primary" />
-            </div>
-          )}
-          {error && (
-            <div role="alert" className="flex flex-wrap items-center justify-center gap-3 py-4">
-              <span className="min-w-0 break-words text-sm text-destructive">{error}</span>
-              <Button
-                ghost
-                className="min-h-11"
-                onClick={retry}
-              >
-                {t.common.retry}
-              </Button>
-            </div>
-          )}
-          {messages && messages.length === 0 && (
-            <p className="text-sm text-muted-foreground py-4 text-center">
-              {t.sessions.noMessages}
-            </p>
-          )}
-          {messages && messages.length > 0 && (
-            <MessageList messages={messages} highlight={searchQuery} />
-          )}
+      {isExpanded && <SessionTranscript session={session} searchQuery={searchQuery} />}
+    </div>
+  );
+}
+
+function SessionTranscript({ session, searchQuery }: Pick<SessionRowProps, "session" | "searchQuery">) {
+  const { messages, error, retry } = useSessionTranscript(session);
+  const { t } = useI18n();
+  return (
+    <div className="min-w-0 border-t border-border bg-background/50 p-4">
+      {messages === null && !error && (
+        <div className="flex items-center justify-center py-8">
+          <Spinner className="text-xl text-primary" />
         </div>
+      )}
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center justify-center gap-3 py-4">
+          <span className="min-w-0 break-words text-sm text-destructive">{error}</span>
+          <Button ghost className="min-h-11" onClick={retry}>
+            {t.common.retry}
+          </Button>
+        </div>
+      )}
+      {messages?.length === 0 && (
+        <p className="text-sm text-muted-foreground py-4 text-center">{t.sessions.noMessages}</p>
+      )}
+      {messages && messages.length > 0 && (
+        <MessageList messages={messages} highlight={searchQuery} />
       )}
     </div>
   );

@@ -550,6 +550,7 @@ def test_failed_request_does_not_poison_later_validation_and_promotion(tmp_path)
         sys.modules.pop("hermes_dashboard_plugin_transient-connector", None)
 
 
+@pytest.mark.require_symlinks
 def test_revision_tracks_file_and_directory_links_but_not_their_contents(tmp_path):
     """A link inside the plugin names a file outside it: that file is not read, so an edit to it is
     not this plugin's update; re-pointing the link is. The plugin directory itself may be a link."""

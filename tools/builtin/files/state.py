@@ -100,11 +100,12 @@ def _current_scope_key() -> str:
     return current_sandbox_key() or ""
 
 
-def _host_version_for_compat(resolved: str) -> Version | None:
-    """Stat + hash *resolved* on the host for legacy module-level wrappers.
+def _metadata(st: os.stat_result) -> tuple:
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
-    Returns None when hosted or absent so compat callers stay host-only.
-    """
+
+def host_snapshot(resolved: str) -> tuple | None:
+    """Hash a stable regular file, using the same metadata as path-based read deduplication."""
     if hosted_scope() is not None:
         return None
     try:
@@ -114,17 +115,24 @@ def _host_version_for_compat(resolved: str) -> Version | None:
         fd = os.open(resolved, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
         with os.fdopen(fd, "rb") as stream:
             before = os.fstat(stream.fileno())
-            if not stat.S_ISREG(before.st_mode):
+            # Windows stat and fstat may report different ctimes for the same file.
+            # Check each against its own source and still require the same file, size and mtime.
+            if not stat.S_ISREG(before.st_mode) or _metadata(before)[:-1] != _metadata(st0)[:-1]:
                 return None
             digest = hashlib.file_digest(stream, "sha256").digest()
+            if _metadata(before) != _metadata(os.fstat(stream.fileno())):
+                return None
             after = os.stat(resolved)
-        fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
-        snap = tuple(getattr(before, name) for name in fields)
-        if snap == tuple(getattr(after, name) for name in fields):
-            return version_from_snapshot((*snap, digest))
+        if _metadata(st0) == _metadata(after):
+            return (*_metadata(after), digest)
         return None
     except OSError:
         return None
+
+
+def _host_version_for_compat(resolved: str) -> Version | None:
+    snap = host_snapshot(resolved)
+    return version_from_snapshot(snap) if snap is not None else None
 
 
 class FileLedger:
@@ -564,6 +572,7 @@ __all__ = [
     "get_ledger",
     "get_registry",
     "guard_disabled",
+    "host_snapshot",
     "known_reads",
     "lock_path",
     "note_write",
