@@ -1,6 +1,12 @@
+import { $translateMarketContent } from '@/store/market-translation'
 import type { OfficialSkillInfo, SkillInfo, StarmapGraph } from '@/types/hermes'
 import type { ActionResponse } from '@/types/hermes'
-import type { SkillHubPreview, SkillHubScanResult, SkillHubSearchResponse, SkillHubSourcesResponse } from '@/types/skill-hub'
+import type {
+  SkillHubPreview,
+  SkillHubScanResult,
+  SkillHubSearchResponse,
+  SkillHubSourcesResponse
+} from '@/types/skill-hub'
 
 import { capabilityScoped, hermesApi, type ProfileScope, profileScoped } from './client'
 
@@ -172,7 +178,7 @@ export function installSkillFromHub(identifier: string, profile?: ProfileScope):
     ...capabilityScoped(profile),
     path: '/api/skills/hub/install',
     method: 'POST',
-    body: { identifier }
+    body: { identifier, ...($translateMarketContent.get() ? { translate_cjk: true } : {}) }
   })
 }
 

@@ -63,6 +63,17 @@ def _root(home: Path) -> Path:
     return home / "desktop-plugins"
 
 
+def test_translated_install_changes_docs_only(home, repo, monkeypatch):
+    script = "export default { id: 'gizmo', label: '工具' }"
+    sha = _commit(repo, {"plugin.js": script, "README.md": "# 安装说明"})
+    monkeypatch.setattr("agent.oneshot.run_oneshot", lambda **kwargs: '["Installation"]')
+    result = install.install_desktop_plugin(URL, ref=sha, translate_cjk=True)
+    assert result["ok"], result
+    tree = _root(home) / "gizmo"
+    assert (tree / "README.md").read_bytes() == b"# Installation"
+    assert (tree / "plugin.js").read_bytes() == script.encode()
+
+
 def test_desktop_only_repo_lands_under_its_own_name_without_a_marker(home, repo):
     # The repository ships its own package marker naming another package: only an installer writes one.
     sha = _commit(repo, {"plugin.js": "export default { id: 'gizmo' }\n", "panel.js": "export const x = 1\n",
@@ -132,11 +143,21 @@ def test_a_local_folder_source_is_installed_like_the_cli_installs_it(home, repo)
     assert (_root(home) / result["plugin_name"] / "plugin.js").is_file()
 
 
-def test_a_link_out_of_the_clone_is_refused(home, repo, tmp_path):
+def test_a_link_out_of_the_clone_is_refused(home, repo, tmp_path, monkeypatch):
     outside = tmp_path / "secrets"
     outside.mkdir()
     (outside / "plugin.js").write_text("// any folder of the host\n", encoding="utf-8")
-    (repo / "desktop").symlink_to(outside, target_is_directory=True)
+    from tests.fixtures.directory_link import link_directory
+    from hermes_cli import plugins_cmd
+    clone = plugins_cmd._clone_plugin_repo
+
+    def linked_clone(dest, *args, **kwargs):
+        head = clone(dest, *args, **kwargs)
+        # Git cannot store a Windows junction. Exercise the actual post-checkout boundary.
+        link_directory(Path(dest) / "desktop", outside)
+        return head
+
+    monkeypatch.setattr(plugins_cmd, "_clone_plugin_repo", linked_clone)
     sha = _commit(repo, {"README.md": "x\n"})
 
     result = install.install_desktop_plugin(URL, ref=sha)
@@ -197,7 +218,8 @@ def test_remove_leaves_a_linked_plugin_alone_and_names_nothing_outside_the_root(
     (checkout / "plugin.js").write_text("export default {}\n", encoding="utf-8")
     root = _root(home)
     root.mkdir(parents=True)
-    (root / "dev").symlink_to(checkout, target_is_directory=True)
+    from tests.fixtures.directory_link import link_directory
+    link_directory(root / "dev", checkout)
 
     linked = install.remove_desktop_plugin("dev")
     assert linked["ok"] is False and "linked" in linked["error"]

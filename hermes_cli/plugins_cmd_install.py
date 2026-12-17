@@ -468,6 +468,18 @@ def _clone_at_reviewed_commit(tmp_clone: Path, git_url: str, requested_revision:
     return head
 
 
+def _prepare_translation(tree: Path, enabled: bool, reviewed: bool) -> bool:
+    """A translated tree needs a fresh review even at a catalog pin."""
+    if not enabled:
+        return reviewed
+    from hermes_cli.market_translation import translate_staged_markdown
+    try:
+        changed = translate_staged_markdown(tree)
+    except (OSError, ValueError) as exc:
+        raise _pc().PluginOperationError(str(exc), failure_class="invalid_source") from exc
+    return reviewed and not changed
+
+
 def _install_plugin_core(
     identifier: str,
     *,
@@ -486,6 +498,7 @@ def _install_plugin_core(
     app_title: Optional[str] = None,
     inspected_sha: Optional[str] = None,
     capability_consent: Optional[dict] = None,
+    translate_cjk: bool = False,
 ) -> tuple[Path, dict, str]:
     """Clone a Git plugin and atomically record its source and exact revision.
 
@@ -576,6 +589,7 @@ def _install_plugin_core(
             def _carry(_manifest, tree):
                 return _carry_user_files(target, tree, local)
             before_swap = _carry
+        at_reviewed_pin = _prepare_translation(tmp_target, translate_cjk, at_reviewed_pin)
         # A callback may merge user-owned state into the candidate tree; run it first so one scan
         # admits the final bytes.
         merged = before_swap(manifest, tmp_target) if before_swap is not None else None
@@ -985,7 +999,8 @@ def _resolve_source(identifier: str, catalog_name: Optional[str]) -> tuple:
 
 def _place_tree(entry, identifier: str, *, force: bool, ref: Optional[str], assume_deps_consent: bool,
                 step: Callable[[InstallPhase], None], inspected_sha: Optional[str] = None,
-                scan_notes: Optional[list] = None, capability_consent: Optional[dict] = None) -> tuple | dict:
+                scan_notes: Optional[list] = None, capability_consent: Optional[dict] = None,
+                translate_cjk: bool = False) -> tuple | dict:
     """``(target, manifest, installed_name)`` of the tree to enable, or the error result. A catalog
     entry already on disk and not enabled (an earlier enable was refused) is used as it is, unless
     an approved *ref* names another commit; a fresh install clones at *ref* when set, else the pin.
@@ -1007,12 +1022,13 @@ def _place_tree(entry, identifier: str, *, force: bool, ref: Optional[str], assu
         return on_disk
 
     def _install() -> tuple:
+        translation = {"translate_cjk": True} if translate_cjk else {}
         if entry is not None:
             return catalog.install_catalog_entry(entry, force=force, ref=ref, allow_removed=False,
                                                  assume_deps_consent=assume_deps_consent, inspected_sha=inspected_sha,
-                                                 scan_notes=scan_notes, capability_consent=capability_consent)
+                                                 scan_notes=scan_notes, capability_consent=capability_consent, **translation)
         return _pc()._install_plugin_core(identifier, force=force, ref=ref, assume_deps_consent=assume_deps_consent,
-                                          inspected_sha=inspected_sha, capability_consent=capability_consent)
+                                          inspected_sha=inspected_sha, capability_consent=capability_consent, **translation)
 
     step(InstallPhase.downloading)
     try:
@@ -1059,7 +1075,7 @@ def dashboard_install_plugin(
     identifier: str, *, force: bool, enable: bool, catalog_name: Optional[str] = None,
     ref: Optional[str] = None, assume_deps_consent: Optional[bool] = None,
     on_step: Optional[Callable[[InstallPhase], None]] = None, inspected_sha: Optional[str] = None,
-    unattended: bool = False, capability_consent: Optional[dict] = None,
+    unattended: bool = False, capability_consent: Optional[dict] = None, translate_cjk: bool = False,
 ) -> dict[str, Any]:
     """Non-interactive install for the dashboard/TUI. *catalog_name* installs a curated entry at its
     pinned SHA (identifier may be empty); *ref* pins either source to one full commit SHA (same
@@ -1089,7 +1105,7 @@ def dashboard_install_plugin(
     with nullcontext() if unattended else install_origin("user"):
         placed = _place_tree(entry, identifier, force=force, ref=ref, assume_deps_consent=assume_deps_consent,
                              step=step, inspected_sha=inspected_sha, scan_notes=warnings,
-                             capability_consent=capability_consent)
+                             capability_consent=capability_consent, translate_cjk=translate_cjk)
     if isinstance(placed, dict):
         return placed
     target, _, _ = placed

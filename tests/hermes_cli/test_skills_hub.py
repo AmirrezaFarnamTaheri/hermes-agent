@@ -716,11 +716,12 @@ def test_install_by_name_resolves_to_the_skill_it_names(monkeypatch, tmp_path, i
         skills_sync._get_bundled_dir()))[name].parent.name
     (outside := tmp_path / "outside").mkdir()
     category.parent.mkdir(parents=True, exist_ok=True)
-    category.symlink_to(outside, target_is_directory=True)
+    from tests.fixtures.directory_link import link_directory, unlink_directory
+    link_directory(category, outside)
     console, sink = _sink_console()
     assert cli_hub.do_install(identifier, console=console, skip_confirm=True) is False
     assert not any(outside.iterdir())
-    category.unlink()
+    unlink_directory(category)
 
     assert cli_hub.do_install(identifier, console=console, skip_confirm=True) is True
     assert "Restored built-in skill" in sink.getvalue()
@@ -772,7 +773,8 @@ def test_built_in_restore_survives_leftovers_and_records_every_outcome_as_bundle
 
     real = tmp_path / "real-category"
     dest.parent.rename(real)
-    dest.parent.symlink_to(real, target_is_directory=True)
+    from tests.fixtures.directory_link import link_directory
+    link_directory(dest.parent, real)
     assert cli_hub.do_install("obsidian", console=console, skip_confirm=True) is None  # present, no-op
 
     (real / "obsidian" / "SKILL.md").unlink()  # missing behind the symlink: refused, and still bundled
@@ -792,11 +794,25 @@ def test_built_in_restore_into_a_leftover_dir_never_writes_through_links_or_over
     victim = tmp_path / "victim.txt"
     victim.write_text("USER SECRET\n")
     (dest / "scripts").mkdir(parents=True)
-    (dest / "scripts" / "search_arxiv.py").symlink_to(victim)
+    from tests.fixtures.directory_link import link_directory, unlink_directory
+    try:
+        (dest / "scripts" / "search_arxiv.py").symlink_to(victim)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        victim = victim.rename(outside / "search_arxiv.py")
+        (dest / "scripts").rmdir()
+        link_directory(dest / "scripts", outside)
     assert ensure_bundled_skill("arxiv")["action"] == "not_restored"
     assert victim.read_text() == "USER SECRET\n" and not (dest / "SKILL.md").exists()
 
-    (dest / "scripts" / "search_arxiv.py").unlink()
+    if victim.parent == tmp_path:
+        (dest / "scripts" / "search_arxiv.py").unlink()
+    else:
+        unlink_directory(dest / "scripts")
+        (dest / "scripts").mkdir()
     (dest / "scripts" / "search_arxiv.py").write_text("# my local edits\n")
     assert ensure_bundled_skill("arxiv")["action"] == "restored"
     assert (dest / "scripts" / "search_arxiv.py").read_text() == "# my local edits\n"

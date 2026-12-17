@@ -89,7 +89,7 @@ def _resolve_source(identifier: str, catalog_name: Optional[str]) -> tuple[str, 
 
 
 def install_desktop_plugin(identifier: str, *, ref: Optional[str], catalog_name: Optional[str] = None,
-                           force: bool = False) -> dict[str, Any]:
+                           force: bool = False, translate_cjk: bool = False) -> dict[str, Any]:
     """Clone a repository's desktop half into ``desktop-plugins/<name>`` on this host.
 
     *ref* is the commit the install dialog showed (``inspect``'s ``sha``): the clone is checked out at
@@ -127,6 +127,12 @@ def install_desktop_plugin(identifier: str, *, ref: Optional[str], catalog_name:
             package_name = _checked_name(found["agent_name"]) if found["agent"] else None
             folder = package_name or _checked_name(_desktop_folder_name(git_url, subdir))
             source_dir = _desktop_tree(plugin_root)
+            if translate_cjk:
+                from hermes_cli.market_translation import translate_staged_markdown
+                try:
+                    translate_staged_markdown(source_dir)
+                except ValueError as exc:
+                    return _failure(str(exc))
             target = root / folder
             # A package's half keeps the marker Electron writes (the Plugins page pairs it to the agent
             # row); a standalone plugin carries none.

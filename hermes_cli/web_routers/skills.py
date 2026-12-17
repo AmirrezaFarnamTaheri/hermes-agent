@@ -101,7 +101,7 @@ async def install_skill_hub(body: SkillInstallRequest, profile: Optional[str] = 
     identifier = require(body.identifier, "identifier is required")
     target_profile = body.profile or profile
     return spawn_profile_action(
-        target_profile, ["skills", "install", identifier, "--yes"],
+        target_profile, ["skills", "install", identifier, "--yes", *(["--translate-cjk"] if body.translate_cjk else [])],
         _hub_action_name("install", identifier, target_profile), log_msg="Failed to spawn skills install",
         prefix="Failed to install skill")
 

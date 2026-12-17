@@ -1,0 +1,48 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+
+import { setModelAssignment } from '@/hermes'
+import { requestOneShot } from '@/lib/oneshot'
+
+import { PlanDialog } from './plan-dialog'
+
+vi.mock('@/hermes', () => ({
+  profileScopeKey: String,
+  getAuxiliaryModels: async () => ({ tasks: [{ task: 'planner', provider: 'auto', model: '' }] }),
+  setModelAssignment: vi.fn()
+}))
+vi.mock('@/lib/oneshot', () => ({ requestOneShot: vi.fn(async () => 'Verify the change') }))
+vi.mock('./model-pill', () => ({ ModelPill: () => null }))
+vi.mock('./reasoning-pill', () => ({ ReasoningPill: () => null }))
+
+it('routes planning to the selected profile and waits for review before handing off', async () => {
+  const insert = vi.fn()
+  const model = {
+    provider: 'worker',
+    model: 'fast',
+    canSwitch: true,
+    quickModels: [{ provider: 'other', providerName: 'Other', model: 'deep' }]
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PlanDialog draft="Fix the bug" model={model} onClose={vi.fn()} onInsert={insert} profile="dev" sessionId="s" />
+    </QueryClientProvider>
+  )
+  const select = screen.getByLabelText('Planner model') as HTMLSelectElement
+  await waitFor(() => expect(select.disabled).toBe(false))
+  fireEvent.change(select, { target: { value: select.options[1].value } })
+  fireEvent.change(screen.getByLabelText('Planner effort'), { target: { value: 'high' } })
+  fireEvent.click(screen.getByText('Generate plan'))
+  const accept = await screen.findByText('Insert plan')
+  expect(setModelAssignment).toHaveBeenCalledWith(
+    { scope: 'auxiliary', task: 'planner', provider: 'other', model: 'deep', reasoning_effort: 'high' },
+    'dev'
+  )
+  expect(requestOneShot).toHaveBeenCalledWith(
+    expect.objectContaining({ sessionId: 's', task: 'planner', input: 'Fix the bug' })
+  )
+  expect(insert).not.toHaveBeenCalled()
+  fireEvent.click(accept)
+  expect(insert).toHaveBeenCalledWith(expect.stringContaining('Verify the change'))
+})

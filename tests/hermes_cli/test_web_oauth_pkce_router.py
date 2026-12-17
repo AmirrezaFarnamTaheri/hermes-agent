@@ -403,7 +403,8 @@ def test_account_card_presentation_metadata_passes_through_validated(pkce_app, r
     assert set(rows[provider]) == _BASE_ROW_KEYS
     codex = rows.pop("openai-codex")
     assert set(codex) == _BASE_ROW_KEYS | {"plan_notice", "links"}
-    assert [link["url"] for link in codex["links"]] == ["https://chatgpt.com/", "https://chatgpt.com/codex"]
+    assert [link["url"] for link in codex["links"]] == ["https://chatgpt.com/"]
+    assert "share a usage" in codex["plan_notice"]
     assert all(set(row) - {"completion"} == _BASE_ROW_KEYS for pid, row in rows.items() if pid in builtin_ids)
 
 

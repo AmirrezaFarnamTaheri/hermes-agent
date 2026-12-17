@@ -79,7 +79,8 @@ export function TranslationReview({ entry, cancel, proceed }: ReviewProps) {
       <DialogContent>
         <DialogTitle>Review English translation</DialogTitle>
         <DialogDescription>
-          Translate the listing with your model before installing. The original package and its code stay unchanged.
+          Translate the listing with your model before installing. Use Translate content in the toolbar to also
+          translate installed Markdown prose.
           {listing.length > 2400 && ' Long listings may need multiple requests.'}
         </DialogDescription>
         <div className="max-h-[45vh] overflow-auto text-sm whitespace-pre-wrap">{text || listing}</div>

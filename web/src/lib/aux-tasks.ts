@@ -21,6 +21,7 @@ export const BUILTIN_AUX_TASKS: readonly AuxTaskMeta[] = [
   { key: "review", label: "Review", hint: "/review subagent" },
   { key: "voice_chat", label: "Voice Chat", hint: "Spoken voice-mode replies" },
   { key: "triage_specifier", label: "Triage Specifier", hint: "Kanban spec fleshing" },
+  { key: "planner", label: "Orchestrator planner", hint: "Draft plans for Desktop. The chat model executes them." },
   { key: "kanban_decomposer", label: "Kanban Decomposer", hint: "Task decomposition" },
   { key: "profile_describer", label: "Profile Describer", hint: "Auto profile descriptions" },
   { key: "curator", label: "Curator", hint: "Skill-usage review" },

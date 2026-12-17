@@ -4835,6 +4835,7 @@ export interface PluginToolsetRow {
 export interface PluginsManageParams {
   profile?: string | null
   action?: PluginsAction
+  translate_cjk?: boolean
   key?: string | null
   name?: string | null
   enable?: boolean | null

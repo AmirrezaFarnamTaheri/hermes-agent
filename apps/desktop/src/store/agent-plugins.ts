@@ -7,6 +7,7 @@ import {
   prunePendingRestartForList,
   settleAgentPluginToggleRestart
 } from '@/store/agent-plugin-restart'
+import { $translateMarketContent } from '@/store/market-translation'
 import { notifyError } from '@/store/notifications'
 
 /**
@@ -461,6 +462,7 @@ export async function installAgentPlugin(
   const params = withProfile(
     {
       action: 'install',
+      ...($translateMarketContent.get() ? { translate_cjk: true } : {}),
       identifier: opts.identifier,
       force: Boolean(opts.force),
       enable: opts.enable ?? true,
@@ -630,6 +632,7 @@ export async function installDesktopPluginHalf(
       withProfile(
         {
           action: 'install_desktop',
+          ...($translateMarketContent.get() ? { translate_cjk: true } : {}),
           identifier: opts.identifier,
           force: Boolean(opts.force),
           ...(opts.catalogName ? { catalog_name: opts.catalogName } : {}),

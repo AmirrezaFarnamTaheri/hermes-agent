@@ -31649,6 +31649,11 @@
             "$ref": "#/components/schemas/PluginsAction",
             "default": "list"
           },
+          "translate_cjk": {
+            "default": false,
+            "title": "Translate Cjk",
+            "type": "boolean"
+          },
           "key": {
             "anyOf": [
               {

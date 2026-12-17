@@ -13,6 +13,7 @@ import {
   loadAgentPlugins,
   type PluginCapabilityConsent
 } from '@/store/agent-plugins'
+import { $translateMarketContent } from '@/store/market-translation'
 import { notify } from '@/store/notifications'
 import type { PluginInstallRequest } from '@/store/plugin-install-request'
 
@@ -235,7 +236,11 @@ async function cloneDesktopHalf(
   // Native Desktop clones it in Electron; a browser-hosted tab asks the host that serves it, and the
   // plugin lands in the folder this Webapp already loads. A tab installing a package's agent half never
   // clones the desktop half here: the host copies it out of that one checkout (`desktopHalfFromPackage`).
-  const installFn = window.hermesDesktop?.installDesktopPlugin
+  const translate = $translateMarketContent.get()
+  if (translate && plan.remote && window.hermesDesktop?.installDesktopPlugin) {
+    throw new Error('Content translation requires a local desktop backend for this plugin.')
+  }
+  const installFn = translate ? undefined : window.hermesDesktop?.installDesktopPlugin
 
   const result: DesktopHalfInstallResult = installFn
     ? await installFn({

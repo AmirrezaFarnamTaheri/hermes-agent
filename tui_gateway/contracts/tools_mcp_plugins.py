@@ -681,6 +681,7 @@ class PluginsManageParams(ProfileParams):
     ``auto_update``: ``enable`` to set ``plugins.auto_apply`` (omit to read it); ``check``: no fields."""
 
     action: PluginsAction = PluginsAction.list
+    translate_cjk: bool = False
     key: str | None = None
     name: str | None = None
     enable: bool | None = None

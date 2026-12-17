@@ -35,7 +35,7 @@ function codexRow(loggedIn: boolean): OAuthProvider {
     docs_url: 'https://platform.openai.com/docs',
     flow: 'device_code',
     id: 'openai-codex',
-    name: 'ChatGPT or Codex Subscription',
+    name: 'ChatGPT and Codex subscription',
     status: { last_refresh: loggedIn ? '2026-12-08T10:00:00Z' : null, logged_in: loggedIn, source: 'openai_codex' }
   }
 }

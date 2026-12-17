@@ -460,7 +460,7 @@ describe('signed-out OAuth provider auth surfaces (HADESK-207)', () => {
   it('routes OAuth-only providers to sign-in even when an older backend omitted auth_kind', () => {
     for (const [provider, label] of [
       ['nous', 'Nous Portal'],
-      ['openai-codex', 'ChatGPT or Codex Subscription'],
+      ['openai-codex', 'ChatGPT and Codex subscription'],
       ['xai-oauth', 'xAI Grok'],
       ['minimax-oauth', 'MiniMax']
     ] as const) {

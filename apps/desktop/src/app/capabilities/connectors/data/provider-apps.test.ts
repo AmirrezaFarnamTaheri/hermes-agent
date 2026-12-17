@@ -28,7 +28,7 @@ const codex = (loggedIn: boolean, email: string): OAuthProvidersResponse =>
         docs_url: '',
         flow: 'device_code',
         id: 'openai-codex',
-        name: 'ChatGPT or Codex Subscription',
+        name: 'ChatGPT and Codex subscription',
         status: { email, logged_in: loggedIn }
       }
     ]

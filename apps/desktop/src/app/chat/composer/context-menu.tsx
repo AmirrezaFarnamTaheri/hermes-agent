@@ -20,11 +20,15 @@ import { cn } from '@/lib/utils'
 
 import { useComposerAttachmentProviders } from './contrib'
 import { GHOST_ICON_BTN } from './controls'
+import { PlanDialog } from './plan-dialog'
 import type { ChatBarState } from './types'
 
 const SNIPPET_KEYS = ['codeReview', 'implementationPlan', 'explainThis']
 
 export function ContextMenu({
+  profile,
+  sessionId,
+  readDraft,
   sessionKey,
   state,
   onInsertText,
@@ -40,9 +44,11 @@ export function ContextMenu({
   // reliably when the parent menu was positioned at the bottom of the
   // window (composer "+" anchor), so we promoted it to a real Dialog —
   // easier to grow with search / descriptions, and no positioning math.
+  const [planning, setPlanning] = useState(false)
   const [snippetsOpen, setSnippetsOpen] = useState(false)
 
   useEffect(() => {
+    setPlanning(false)
     setSnippetsOpen(false)
   }, [sessionKey])
   // `composer.attachments` contributions — plugin/core-registered rows that
@@ -95,6 +101,11 @@ export function ContextMenu({
 
           <DropdownMenuSeparator />
 
+          {readDraft && (
+            <ContextMenuItem icon={FileText} onSelect={() => setPlanning(true)}>
+              Orchestrator · Plan first
+            </ContextMenuItem>
+          )}
           <ContextMenuItem icon={MessageSquareText} onSelect={() => setSnippetsOpen(true)}>
             {c.promptSnippets}
           </ContextMenuItem>
@@ -121,6 +132,17 @@ export function ContextMenu({
         </DropdownMenuContent>
       </DropdownMenu>
 
+      {planning && readDraft && (
+        <PlanDialog
+          draft={readDraft()}
+          key={sessionKey}
+          model={state.model}
+          onClose={() => setPlanning(false)}
+          onInsert={onInsertText}
+          profile={profile}
+          sessionId={sessionId}
+        />
+      )}
       <PromptSnippetsDialog onInsertText={onInsertText} onOpenChange={setSnippetsOpen} open={snippetsOpen} />
     </>
   )
@@ -190,6 +212,9 @@ interface ContextMenuItemProps {
 }
 
 interface ContextMenuProps {
+  sessionId?: string | null
+  profile?: string | null
+  readDraft?: () => string
   onInsertText: (text: string) => void
   onOpenUrlDialog: () => void
   onPasteClipboardImage?: (opts?: { silent?: boolean }) => Promise<boolean> | void

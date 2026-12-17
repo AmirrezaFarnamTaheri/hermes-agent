@@ -26,6 +26,11 @@ const AUX_TASKS: readonly AuxTaskMeta[] = [
   { key: 'approval' },
   { key: 'mcp' },
   { key: 'title_generation' },
+  {
+    key: 'planner',
+    label: 'Orchestrator · Planner',
+    hint: 'Draft a plan from the chat + menu. The chat model and its effort setting control execution.'
+  },
   { key: 'review' },
   { key: 'voice_chat' },
   // Same three canonical slots the backend serves but the list below used to

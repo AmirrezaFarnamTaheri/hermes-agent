@@ -235,13 +235,12 @@ _OAUTH_PROVIDER_CATALOG: tuple[dict[str, Any], ...] = (
     # status_fn None → dispatched via auth.get_<provider>_auth_status.
     {"id": "nous", "name": "Nous Portal", "flow": "device_code", "cli_command": "hermes auth add nous",
      "docs_url": "https://portal.nousresearch.com", "status_fn": None},
-    {"id": "openai-codex", "name": "ChatGPT or Codex Subscription", "flow": "device_code",
+    {"id": "openai-codex", "name": "ChatGPT and Codex subscription", "flow": "device_code",
      "cli_command": "hermes auth login chatgpt", "docs_url": "https://developers.openai.com/codex/auth/",
      "card_extras": {
-         "plan_notice": "Choose your personal or work workspace in ChatGPT. Hermes uses Codex access for "
-                        "chat and coding. Your ChatGPT conversations and Codex tasks stay in their own apps.",
-         "links": [{"label": "Open ChatGPT", "url": "https://chatgpt.com/"},
-                   {"label": "Open Codex", "url": "https://chatgpt.com/codex"}],
+         "plan_notice": "Choose your personal or work workspace. ChatGPT and Codex share a usage "
+                        "allowance on Plus, Pro and Business plans.",
+         "links": [{"label": "Open ChatGPT", "url": "https://chatgpt.com/"}],
      },
      "status_fn": None},
     {"id": "qwen-oauth", "name": "Qwen (legacy Qwen CLI login, discontinued)", "flow": "external",

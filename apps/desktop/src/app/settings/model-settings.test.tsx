@@ -1192,7 +1192,7 @@ describe('ModelSettings MoA slots on providers that are not set up', () => {
   })
 
   it('marks the stock preset on a fresh install with the state, not a verdict', async () => {
-    answer([nous, skeleton('openai-codex', 'ChatGPT or Codex Subscription', 'oauth_external'), skeleton('openrouter', 'OpenRouter')])
+    answer([nous, skeleton('openai-codex', 'ChatGPT and Codex subscription', 'oauth_external'), skeleton('openrouter', 'OpenRouter')])
     getMoaModels.mockResolvedValue({
       default_preset: 'default',
       active_preset: '',

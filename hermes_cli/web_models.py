@@ -518,6 +518,7 @@ class HookDelete(BaseModel):
     command: str
 
 class SkillInstallRequest(BaseModel):
+    translate_cjk: bool = False
     identifier: str
     profile: Optional[str] = None
 

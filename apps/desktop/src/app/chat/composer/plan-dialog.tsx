@@ -1,0 +1,167 @@
+import { REASONING_EFFORT_VALUES } from '@hermes/shared'
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { getAuxiliaryModels, profileScopeKey, setModelAssignment } from '@/hermes'
+import { requestOneShot } from '@/lib/oneshot'
+
+import { ModelPill } from './model-pill'
+import { ReasoningPill } from './reasoning-pill'
+import type { ChatBarState } from './types'
+
+interface PlanProps {
+  model: ChatBarState['model']
+  sessionId?: string | null
+  profile?: string | null
+  draft: string
+  onClose: () => void
+  onInsert: (text: string) => void
+}
+
+export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert }: PlanProps) {
+  const routes = useQuery({
+    queryKey: ['orchestrator', profileScopeKey(profile)],
+    queryFn: () => getAuxiliaryModels(profile),
+    staleTime: 0
+  })
+  const planner = routes.data?.tasks.find(row => row.task === 'planner')
+  const [choice, setChoice] = useState('')
+  const [effort, setEffort] = useState<string>()
+  const [source] = useState(draft)
+  const [plan, setPlan] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  async function generate() {
+    setBusy(true)
+    setFailed(false)
+    try {
+      if (choice || effort !== undefined) {
+        const selected = model.quickModels?.find(row => JSON.stringify([row.provider, row.model]) === choice)
+        if (!planner || (choice && !selected)) {
+          throw new Error('Planner unavailable')
+        }
+        await setModelAssignment(
+          {
+            task: 'planner',
+            scope: 'auxiliary',
+            provider: selected?.provider ?? planner.provider,
+            model: selected?.model ?? planner.model,
+            ...(!selected && planner.base_url ? { base_url: planner.base_url } : {}),
+            reasoning_effort: effort === undefined ? planner.reasoning_effort : effort || null
+          },
+          profile
+        )
+        await routes.refetch()
+        setChoice('')
+        setEffort(undefined)
+      }
+      const result = await requestOneShot({
+        task: 'planner',
+        sessionId: sessionId ?? null,
+        instructions:
+          'Draft a concise execution plan for the requested task in the user’s language. Include constraints, assumptions to check and verification. Do not execute anything or claim access to files.',
+        input: source,
+        maxTokens: 2000
+      })
+      setPlan(result.trim())
+      setFailed(!result.trim())
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog
+      onOpenChange={open => {
+        if (!open) {
+          onClose()
+        }
+      }}
+      open
+    >
+      <DialogContent>
+        <DialogTitle>Orchestrator</DialogTitle>
+        <DialogDescription>
+          Planner settings save to this profile when you generate a plan. Only the draft text goes to the planner. Your
+          chat model executes when you send.
+        </DialogDescription>
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 text-sm">
+          <span>Planner</span>
+          <select
+            aria-label="Planner model"
+            className="min-w-0 bg-transparent"
+            disabled={busy || !planner}
+            onChange={event => setChoice(event.target.value)}
+            value={choice}
+          >
+            <option value="">{planner?.model ? planner.provider + ' · ' + planner.model : 'Use main model'}</option>
+            {model.quickModels?.map(row => (
+              <option key={JSON.stringify([row.provider, row.model])} value={JSON.stringify([row.provider, row.model])}>
+                {row.providerName} · {row.model}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Planner effort"
+            className="bg-transparent"
+            disabled={busy || !planner || (!choice && !planner.model)}
+            onChange={event => setEffort(event.target.value)}
+            value={effort ?? planner?.reasoning_effort ?? ''}
+          >
+            <option value="">Default effort</option>
+            {REASONING_EFFORT_VALUES.map(value => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
+          <span>Executor</span>
+          <ModelPill disabled={busy} model={model} />
+          <ReasoningPill disabled={busy} model={model} />
+        </div>
+        {!routes.isPending && !planner && (
+          <p role="alert">Planner unavailable. Check your backend version and profile connection.</p>
+        )}
+        {source.trim() ? (
+          <p className="max-h-28 overflow-auto whitespace-pre-wrap">{source}</p>
+        ) : (
+          <p>Type your task in the chat box first.</p>
+        )}
+        {plan !== '' && (
+          <textarea
+            aria-label="Execution plan"
+            className="min-h-48 w-full rounded-md border p-2"
+            onChange={event => setPlan(event.target.value)}
+            value={plan}
+          />
+        )}
+        {failed && <p role="alert">Couldn’t generate a plan. Check your planner model and retry.</p>}
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose} variant="ghost">
+            Cancel
+          </Button>
+          {plan ? (
+            <Button
+              disabled={!plan.trim() || source !== draft}
+              onClick={() => {
+                onInsert('\n\nProposed execution plan:\n' + plan + '\n')
+                onClose()
+              }}
+            >
+              Insert plan
+            </Button>
+          ) : (
+            <Button disabled={busy || !planner || !source.trim()} onClick={() => void generate()}>
+              {busy ? 'Planning…' : 'Generate plan'}
+            </Button>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}

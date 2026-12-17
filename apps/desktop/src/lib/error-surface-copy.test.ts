@@ -90,17 +90,17 @@ it('words a rate limit that names its reset as a usage quota, and one that names
     layer: 'provider',
     code: 'rate_limit',
     retryable: true,
-    provider_label: 'ChatGPT or Codex Subscription'
+    provider_label: 'ChatGPT and Codex subscription'
   }
 
   const busy = errorCardText(thread, parseErrorSurface(base))
-  expect(busy.title).toBe('ChatGPT or Codex Subscription is busy right now')
+  expect(busy.title).toBe('ChatGPT and Codex subscription is busy right now')
 
   const quota = errorCardText(thread, parseErrorSurface({ ...base, resets_at: now + 3600 }))
-  expect(quota.title).toBe('ChatGPT or Codex Subscription usage limit reached')
+  expect(quota.title).toBe('ChatGPT and Codex subscription usage limit reached')
   expect(quota.body).toMatch(/resets at \d\d:\d\d/)
 
   const reset = errorCardText(thread, parseErrorSurface({ ...base, resets_at: now - 60 }))
-  expect(reset.title).toBe('ChatGPT or Codex Subscription usage limit reached')
-  expect(reset.body).toBe('Your ChatGPT or Codex Subscription usage limit has reset. Retry to send it again.')
+  expect(reset.title).toBe('ChatGPT and Codex subscription usage limit reached')
+  expect(reset.body).toBe('Your ChatGPT and Codex subscription usage limit has reset. Retry to send it again.')
 })

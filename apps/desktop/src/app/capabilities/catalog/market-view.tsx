@@ -3,6 +3,7 @@ import { type ReactNode, useMemo, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Codecs, persistentAtom } from '@/lib/persisted'
+import { $translateMarketContent } from '@/store/market-translation'
 
 import type { CatalogEntry } from './catalog-data'
 import { CatalogMoreButton } from './catalog-more-button'
@@ -41,6 +42,7 @@ export function MarketActions({ entry, close }: { entry: CatalogEntry; close?: (
 
 export function useMarketView(rows: CatalogEntry[], plugins: boolean, enabled: boolean, reset: () => void) {
   const [view, setView] = useState('browse')
+  const translate = useStore($translateMarketContent)
   const compact = useStore($compact) && enabled
   const favorites = useStore($favorites)
   const hidden = useStore($hidden)
@@ -73,6 +75,24 @@ export function useMarketView(rows: CatalogEntry[], plugins: boolean, enabled: b
           <option value="hidden">Hidden</option>
         </select>
       )}
+      <Button
+        aria-pressed={translate}
+        onClick={() => {
+          if (
+            translate ||
+            window.confirm(
+              'Send Chinese, Japanese and Korean Markdown prose to the configured model for English translation before skill and plugin installs this session? Code and configuration stay unchanged. Translation errors stop installation.'
+            )
+          ) {
+            $translateMarketContent.set(!translate)
+          }
+        }}
+        size="sm"
+        title="Translate Chinese, Japanese and Korean Markdown prose before installing"
+        variant={translate ? 'secondary' : 'ghost'}
+      >
+        {translate ? 'Translation on' : 'Translate content'}
+      </Button>
       <Button
         aria-pressed={compact}
         onClick={() => {

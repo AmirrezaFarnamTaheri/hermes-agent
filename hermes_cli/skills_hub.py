@@ -839,7 +839,8 @@ def _record_skill_install(identifier: str, bundle, outcome: str, attempt: Option
 def do_install(identifier: str, category: str = "", force: bool = False,
                console: Optional[Console] = None, skip_confirm: bool = False,
                invalidate_cache: bool = True, name_override: str = "",
-               source_id: Optional[str] = None, reinstall_existing: bool = False) -> Optional[bool]:
+               source_id: Optional[str] = None, reinstall_existing: bool = False,
+               translate_cjk: bool = False) -> Optional[bool]:
     """Fetch, quarantine, scan, confirm, and install a skill. ``source_id`` pins resolution to one
     adapter; callers that know the provenance (``do_update``) must pass it so a bare identifier
     cannot resolve to a same-named skill elsewhere. ``reinstall_existing`` lets update flows replace
@@ -877,7 +878,8 @@ def do_install(identifier: str, category: str = "", force: bool = False,
         try:
             bundle, outcome, installed = _install_skill(identifier, category, force, console or _console,
                                                         skip_confirm, invalidate_cache, name_override, source_id,
-                                                        attempt=attempt, reinstall_existing=reinstall_existing)
+                                                        attempt=attempt, reinstall_existing=reinstall_existing,
+                                                        translate_cjk=translate_cjk)
         except Exception as exc:
             if fresh:
                 _record_skill_install(identifier, None, "failed", attempt, error=exc)
@@ -887,9 +889,36 @@ def do_install(identifier: str, category: str = "", force: bool = False,
         return installed
 
 
+def _review_install(c, q_path, bundle, meta, identifier, _matched_source, force, translate_cjk, attempt):
+    from tools.skills_guard import should_allow_install
+    result = _scan_quarantined(c, q_path, bundle, meta, identifier, _matched_source)
+    allowed, _reason = should_allow_install(result, force=force)
+    if not allowed:
+        _install_blocked(c, bundle, _scan_block_message(result, identifier), result.verdict,
+                         f"{len(result.findings)}_findings", q_path=q_path, lead="\n", label="Not installed:")
+        attempt["failure_class"] = "scan_blocked"
+        return None
+    if translate_cjk:
+        from hermes_cli.market_translation import translate_staged_markdown
+        try:
+            changed = translate_staged_markdown(q_path)
+        except (OSError, ValueError) as exc:
+            c.print(f"[bold red]Not installed:[/] {exc}")
+            attempt["failure_class"] = "invalid_bundle"
+            return None
+        if changed:
+            result = _scan_quarantined(c, q_path, bundle, meta, identifier, _matched_source)
+            if not should_allow_install(result, force=False)[0]:
+                c.print("[bold red]Translated skill did not pass the security scan.[/]")
+                attempt["failure_class"] = "scan_blocked"
+                return None
+    return result
+
+
 def _install_skill(identifier: str, category: str, force: bool, c: Console, skip_confirm: bool,
                    invalidate_cache: bool, name_override: str, source_id: Optional[str],
-                   attempt: Optional[dict] = None, reinstall_existing: bool = False) -> tuple:
+                   attempt: Optional[dict] = None, reinstall_existing: bool = False,
+                   translate_cjk: bool = False) -> tuple:
     """``do_install``'s body: ``(bundle, outcome, installed)``. ``outcome`` is the extension-install
     event (None when this was no new install); ``installed`` is ``do_install``'s return value.
     ``attempt`` collects the metric's ``registry`` (adapter id) and, on a failed exit, its
@@ -898,7 +927,6 @@ def _install_skill(identifier: str, category: str, force: bool, c: Console, skip
     attempt["registry"] = "none"
     from tools.skills_hub import HubLockFile, ensure_hub_dirs, skills_hub_http_session
     from tools.skills_hub_install import discard_quarantine, install_from_quarantine, quarantine_bundle
-    from tools.skills_guard import should_allow_install
     ensure_hub_dirs()
     from tools.skills_sync_bundled_ops import bundled_skill_for_install
     if not source_id and not name_override and (builtin := bundled_skill_for_install(identifier)):
@@ -965,12 +993,8 @@ def _install_skill(identifier: str, category: str, force: bool, c: Console, skip
     # Each quarantine is a unique staging dir; drop it on every exit (scan error, Ctrl-C at the
     # prompt) so leftovers don't pile up as "pending review" in ``hermes doctor``.
     try:
-        result = _scan_quarantined(c, q_path, bundle, meta, identifier, _matched_source)
-        allowed, _reason = should_allow_install(result, force=force)
-        if not allowed:
-            _install_blocked(c, bundle, _scan_block_message(result, identifier), result.verdict,
-                             f"{len(result.findings)}_findings", q_path=q_path, lead="\n", label="Not installed:")
-            attempt["failure_class"] = "scan_blocked"
+        result = _review_install(c, q_path, bundle, meta, identifier, _matched_source, force, translate_cjk, attempt)
+        if result is None:
             return bundle, failed, False
         # Advisory second opinion — warn-and-continue by design (PII-class findings are
         # informational); the install confirmation below is where the user decides.
@@ -1627,6 +1651,7 @@ _CLI_ACTIONS = {
     "search": lambda a: do_search(a.query, source=a.source, limit=a.limit,
                                   as_json=getattr(a, "json", False)),
     "install": lambda a: do_install(a.identifier, category=a.category, force=a.force,
+                                    translate_cjk=getattr(a, "translate_cjk", False),
                                     skip_confirm=getattr(a, "yes", False),
                                     name_override=getattr(a, "name", "") or ""),
     "inspect": lambda a: do_inspect(a.identifier),

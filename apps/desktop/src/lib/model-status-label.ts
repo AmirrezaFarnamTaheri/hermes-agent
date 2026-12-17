@@ -41,7 +41,7 @@ export const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   'google-ai-ultra': 'Google AI Ultra plan',
   'minimax-oauth': 'MiniMax',
   nous: 'Nous Portal',
-  'openai-codex': 'ChatGPT or Codex Subscription',
+  'openai-codex': 'ChatGPT and Codex subscription',
   'qwen-oauth': 'Qwen Code',
   xai: 'xAI',
   'xai-oauth': 'xAI Grok'

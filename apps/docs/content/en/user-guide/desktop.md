@@ -1233,3 +1233,10 @@ time. Grants are stable from then on. If a permission gets stuck, reset it with
 - [Web Dashboard](./features/web-dashboard.md) — browser admin panel with an embedded chat tab
 - [Configuration](./configuration.mdx) — config that the desktop app reads and writes
 - [Windows (Native)](./windows-native.md) — native Windows install path
+## Plan before executing
+
+Type a task and choose **+ > Orchestrator > Plan first**. Choose a planner provider, model and reasoning effort. Generating a plan saves the planner selection for this profile under `auxiliary.planner`. The executor uses the current chat model and its reasoning settings. The planner receives the draft text only. Review or edit its suggestions, insert them into the draft and send when ready.
+
+## Translate Market content
+
+Turn on **Translate content** in Hermes Market to send Chinese, Japanese and Korean Markdown prose from new installs to your configured model for English translation during this desktop session. Listing translation is separate. This changes staged Markdown files including SKILL.md and plugin documentation. Scripts, configuration, front matter and code blocks stay in their original language. Review translated instructions before use. Translation errors stop the install. For hub skills in the CLI use `hermes skills install <identifier> --translate-cjk`.

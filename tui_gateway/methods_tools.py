@@ -1763,6 +1763,7 @@ def _plugins_install(rid, params):
     _ensure_plugin_activation_listener()
     result = _tools_mod("hermes_cli.plugins_cmd").dashboard_install_plugin(
         ident, force=bool(params.get("force")), enable=params.get("enable", True), catalog_name=catalog_name or None,
+        **({"translate_cjk": True} if params.get("translate_cjk") else {}),
         ref=str(params.get("ref") or "").strip() or None, capability_consent=params.get("capability_consent"),
         inspected_sha=str(params.get("inspected_sha") or "").strip() or None)
     if not result.get("ok"):
@@ -1790,7 +1791,8 @@ def _plugins_install_desktop(rid, params):
     if not ident and not catalog_name:
         return _err(rid, 4019, "plugins.manage install_desktop requires 'identifier', 'repo', or 'catalog_name'")
     result = _tools_mod("hermes_cli.desktop_plugin_install").install_desktop_plugin(
-        ident, ref=params.get("ref"), catalog_name=catalog_name or None, force=bool(params.get("force")))
+        ident, ref=params.get("ref"), catalog_name=catalog_name or None, force=bool(params.get("force")),
+        **({"translate_cjk": True} if params.get("translate_cjk") else {}))
     if not result.get("ok"):
         return _err(rid, 5026, result.get("error") or "desktop install failed", data=_refusal_data(result))
     return _ok(rid, result)
