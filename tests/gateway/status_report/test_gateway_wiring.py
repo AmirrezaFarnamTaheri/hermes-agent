@@ -119,7 +119,7 @@ def test_a_gateway_without_the_stamp_loads_no_status_report_code(tmp_path):
     """Off is off at import too: neither ``import gateway.run`` nor the watcher spawn loads any of
     the reporter when reports are off, and the report code never loads the dashboard's routers."""
     env = hermes_child_env(("PATH", "SYSTEMROOT", "WINDIR"))
-    env.update(HOME=str(tmp_path), HERMES_HOME=str(tmp_path / "home"), PYTHONDONTWRITEBYTECODE="1",
+    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), HERMES_HOME=str(tmp_path / "home"), PYTHONDONTWRITEBYTECODE="1",
                PYTHONPATH=str(Path(__file__).resolve().parents[3]))
     code = ("import json, sys; import gateway.run as run; "
             "run.GatewayRunner._start_status_report_watcher(run.GatewayRunner.__new__(run.GatewayRunner)); "

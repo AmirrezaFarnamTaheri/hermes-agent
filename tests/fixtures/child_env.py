@@ -37,6 +37,9 @@ def hermes_child_env(keep: Iterable[str] | Callable[[str], bool], **overrides: s
     """
     wanted = keep if callable(keep) else frozenset(keep).__contains__
     env = {name: value for name, value in os.environ.items() if wanted(name)}
+    # Winsock needs SystemRoot to load its providers, even for an asyncio import.
+    if os.name == "nt" and "SYSTEMROOT" in os.environ:
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     env.update({name: os.environ.get(name) or default for name, default in SUITE_OPT_OUTS.items()})
     env.update(overrides)
     return env

@@ -29,6 +29,7 @@ def test_archive_readback_reuses_the_original_pointer(tmp_path, monkeypatch, pat
     home = tmp_path / "home" / "hermes"
     home.mkdir(parents=True)
     monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     archive = _own_archive(home)
     path = str(archive) if path_style == "absolute" else "~/hermes/cache/pruned/x.json"
@@ -45,6 +46,7 @@ def test_a_reused_call_id_keeps_the_older_results_own_original(tmp_path, monkeyp
     home = tmp_path / "home" / "hermes"
     home.mkdir(parents=True)
     monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     archive = _own_archive(home)
     messages = [{"role": "system", "content": "sys"}, {"role": "user", "content": "go"}]
@@ -67,6 +69,7 @@ def test_a_path_that_is_not_an_existing_archive_is_archived_normally(tmp_path, m
     home = tmp_path / "home" / "hermes"
     home.mkdir(parents=True)
     monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     if case == "lookalike_elsewhere":
         other = tmp_path / "work" / "cache" / "pruned" / "x.json"

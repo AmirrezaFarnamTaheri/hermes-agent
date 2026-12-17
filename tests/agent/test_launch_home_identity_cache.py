@@ -10,6 +10,8 @@ import pathlib
 
 import pytest
 
+from tests.fixtures.directory_link import link_directory
+
 from hermes_cli.profile_env import is_process_home
 from hermes_constants import reset_hermes_home_key_cache
 
@@ -53,7 +55,7 @@ def test_symlinked_launch_home_keeps_symlink_identity(tmp_path, monkeypatch):
     real_home = tmp_path / "real"
     real_home.mkdir()
     link = tmp_path / "link"
-    link.symlink_to(real_home, target_is_directory=True)
+    link_directory(link, real_home)
     monkeypatch.setenv("HERMES_HOME", str(link))
     reset_hermes_home_key_cache()
     assert is_process_home(real_home) is True

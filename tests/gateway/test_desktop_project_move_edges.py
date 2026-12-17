@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.fixtures.directory_link import link_directory
+
 from gateway import local_desktop_ui
 from tests.gateway.test_session_resume_config_refresh import (
     _Backend, _call, _connect, _home, _owner_authority, _policy)
@@ -254,7 +256,7 @@ async def test_a_move_to_the_chats_own_folder_by_another_path_changes_nothing(tm
     chat = await _chat(tmp_path, monkeypatch)
     try:
         link = tmp_path / 'link'
-        link.symlink_to(chat.start, target_is_directory=True)
+        link_directory(link, chat.start)
         sub = chat.start / 'sub'
         sub.mkdir()
         _in_turn(chat, lambda: terminal_tool.terminal_tool(f'cd {sub}', task_id=chat.sid))

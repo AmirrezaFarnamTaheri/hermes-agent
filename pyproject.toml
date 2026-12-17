@@ -597,6 +597,7 @@ dev = [
 test = [
   "distlib==0.4.4; sys_platform == 'win32'",
   "anthropic==0.125.0",
+  "keyring==25.7.0",
 ]
 
 [build-system]

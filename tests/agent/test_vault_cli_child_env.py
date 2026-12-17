@@ -2,6 +2,7 @@
 provider credentials. Each test drives the real spawn site and inspects the env the
 child would receive."""
 
+import os
 from pathlib import Path
 from unittest import mock
 
@@ -39,7 +40,6 @@ def _assert_no_provider_keys(env):
 @pytest.mark.usefixtures("provider_env")
 @pytest.mark.parametrize("multiplex", [False, True], ids=["single-profile", "multiplex"])
 def test_bws_fetch_child_gets_only_allowlisted_env(monkeypatch, tmp_path, multiplex):
-    import os
 
     # bws global options that pick a self-hosted server must survive the allowlist.
     monkeypatch.setenv("BWS_CONFIG_FILE", "/etc/bws/config")
@@ -116,7 +116,8 @@ def test_op_whoami_probe_gets_only_allowlisted_env(monkeypatch):
     ambient, candidate = seen
     for env in seen:
         _assert_no_provider_keys(env)
-        assert env["OP_SESSION_demo"] == "session"
+        # Windows normalizes environment variable names when they are set.
+        assert env["OP_SESSION_DEMO" if os.name == "nt" else "OP_SESSION_demo"] == "session"
         # Proxy / CA-bundle settings reach op, as they did before the allowlist.
         assert env["HTTPS_PROXY"] == "http://proxy.example:3128"
         assert env["SSL_CERT_FILE"] == "/etc/corp-ca.pem"

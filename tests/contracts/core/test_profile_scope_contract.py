@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixtures.directory_link import link_directory, unlink_directory
+
 from persistence import ProfileScope
 from persistence.authority.runtime import SessionRuntimeRepository
 from persistence.conversation.messages import MessageRepository
@@ -25,7 +27,7 @@ def test_scope_identity_is_the_canonical_key_of_the_home_folder(tmp_path):
     home = tmp_path / "profiles" / "coder"
     home.mkdir(parents=True)
     link = tmp_path / "linked-home"
-    link.symlink_to(home, target_is_directory=True)
+    link_directory(link, home)
     # CONTRACT: the key is the normalized resolved profile_dir; two folders resolving to one home are one scope.
     assert ProfileScope(profile_dir=home, name="coder").hermes_home_key == os.path.normcase(str(home.resolve()))
     assert ProfileScope(profile_dir=link, name="coder") == ProfileScope(profile_dir=home, name="coder")
@@ -44,10 +46,10 @@ def test_a_scope_keeps_the_folder_it_resolved_when_its_symlink_is_repointed(tmp_
     home_a.mkdir(parents=True)
     home_b.mkdir(parents=True)
     link = tmp_path / "active-home"
-    link.symlink_to(home_a, target_is_directory=True)
+    link_directory(link, home_a)
     scope = ProfileScope(profile_dir=link, name="active")
-    link.unlink()
-    link.symlink_to(home_b, target_is_directory=True)
+    unlink_directory(link)
+    link_directory(link, home_b)
     # CONTRACT: a scope names the folder it resolved when built; repointing a symlink on its path moves neither its directory nor its key.
     assert scope.profile_dir == home_a.resolve()
     assert scope.hermes_home_key == os.path.normcase(str(home_a.resolve()))

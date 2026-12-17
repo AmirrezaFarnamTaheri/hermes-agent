@@ -59,6 +59,14 @@ def test_control_files_and_lookalikes_outside_home_stay_writable(hermes_layout, 
     assert fs.is_write_denied(str(_touch(tmp_path / "myproject", "vault/vault.key"))) is False
 
 
+def _account_home() -> Path:
+    if os.name == "nt":
+        return Path(os.environ["USERPROFILE"])
+    import pwd
+
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
 class TestProfileHomeProcessHome:
     """With the process HOME pinned to ``{HERMES_HOME}/home`` (TERMINAL_HOME_MODE=profile,
     containers, spawned workers) the write guards must still cover every home a write can
@@ -75,22 +83,21 @@ class TestProfileHomeProcessHome:
         return profile
 
     def test_every_home_is_guarded(self, profile_home_env):
-        import pwd
-
-        real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        real_home = _account_home()
         for rel in (".aws/credentials", ".ssh/id_ed25519", ".netrc", ".config/gh/hosts.yml"):
             assert fs.is_write_denied(str(real_home / rel)), rel
             assert fs.is_write_denied(str(profile_home_env / "home" / rel)), rel
         assert fs.is_write_denied("~/.aws/credentials")
-        assert fs.is_write_denied("~root/.ssh/authorized_keys")
         # ``~/.ssh/config`` stays approval-gated (not hard-denied) on the real home too.
         assert fs.is_write_approval_required(str(real_home / ".ssh" / "config"))
         assert fs.is_write_denied(str(real_home / ".ssh" / "config")) is False
 
-    def test_benign_paths_stay_writable(self, profile_home_env, tmp_path):
-        import pwd
+    @pytest.mark.platforms("linux", "macos")
+    def test_named_root_account_is_guarded(self, profile_home_env):
+        assert fs.is_write_denied("~root/.ssh/authorized_keys")
 
-        real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    def test_benign_paths_stay_writable(self, profile_home_env, tmp_path):
+        real_home = _account_home()
         for benign in (tmp_path / "scratch" / "notes.txt", real_home / "projects" / "notes.md"):
             assert fs.is_write_denied(str(benign)) is False, benign
             assert fs.is_write_approval_required(str(benign)) is False, benign

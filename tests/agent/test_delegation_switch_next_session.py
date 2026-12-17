@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixtures.directory_link import link_directory
+
 from tests.e2e.core.history._helpers import NO_BACKGROUND_REVIEW, OFFLINE_CONFIG
 from tests.fakes.fake_llm_provider import FakeLLMServer, write_hermes_home
 from tests.fixtures.storage_seed import seed_session
@@ -34,7 +36,7 @@ def options_backend(monkeypatch):
     (plugin_dir / "__init__.py").write_text(PROBE_PLUGIN)
     bundled = home.parent / "bundled"
     bundled.mkdir()
-    (bundled / "delegation").symlink_to(REPO_PLUGINS / "delegation", target_is_directory=True)
+    link_directory((bundled / "delegation"), REPO_PLUGINS / "delegation")
     monkeypatch.setattr(plugins_mod, "get_bundled_plugins_dir", lambda: bundled)
     srv = FakeLLMServer([]).__enter__()
     extra = yaml.safe_dump({"plugins": {"enabled": ["probe-options"]}, "delegation": {

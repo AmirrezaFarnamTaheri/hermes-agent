@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.fixtures.directory_link import link_directory
+
 from agent.secret_scope import reset_multiplex_context, set_multiplex_context
 from gateway import session_policy
 from gateway.config import Platform
@@ -34,6 +36,7 @@ def homes(tmp_path, monkeypatch):
     (root / "SOUL.md").write_text("DEFAULT-SOUL\n")
     (tmp_path / "todo.md").write_text("WORKSPACE-FILE\n")
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("HERMES_HOME", str(root))
     monkeypatch.setenv("TERMINAL_CWD", str(tmp_path))
@@ -99,7 +102,7 @@ async def test_local_session_on_a_secondary_profile_keeps_cross_profile_reads(ho
 async def test_a_sibling_profile_linked_outside_the_root_stays_unreadable(homes, tmp_path):
     data = tmp_path / "alice-data"
     (homes / "profiles" / "alice").rename(data)
-    (homes / "profiles" / "alice").symlink_to(data, target_is_directory=True)
+    link_directory((homes / "profiles" / "alice"), data)
     text = await _expand(homes, "bob", "alice-data/memories/MEMORY.md")
     assert "ALICE-SECRET" not in text and "another Hermes profile" in text
 
@@ -141,7 +144,7 @@ async def test_git_references_refuse_other_layouts_holding_other_profiles(homes,
     elif layout == "linked-sibling-repo":
         data = tmp_path / "alice-data"
         (homes / "profiles" / "alice").rename(data)
-        (homes / "profiles" / "alice").symlink_to(data, target_is_directory=True)
+        link_directory((homes / "profiles" / "alice"), data)
         git(data, "init", "-q")
         git(data, "add", "memories/MEMORY.md")
         git(data, "commit", "-qm", "alice")
