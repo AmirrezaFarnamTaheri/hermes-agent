@@ -10,6 +10,7 @@ import { voiceTurnId, voiceTurnKey } from '@/store/voice-spoken-lines'
 import { contentHasVisibleText, messageContentText, PROCESS_NOTIFICATION_RE } from './content'
 import { ReviewNoteGroup } from './review-note-group'
 import { receiptRows, renderedRowIds, responseKeys, TranscriptRowKeysContext } from './row-keys'
+import { threadMessageIndex } from './thread-message-index'
 import {
   finiteSeconds,
   type TurnWorkFold,
@@ -82,18 +83,10 @@ interface ResponseSection {
 
 type ThreadMessages = readonly (GroupMessage & { id: string })[]
 
-const messagesById = new WeakMap<ThreadMessages, Map<string, ThreadMessages[number]>>()
-
-/** One id index per message list, shared by every row that reads that list. */
 function messageById(messages: ThreadMessages, id: string) {
-  let index = messagesById.get(messages)
+  const index = threadMessageIndex(messages, id)
 
-  if (!index) {
-    index = new Map(messages.map(message => [message.id, message]))
-    messagesById.set(messages, index)
-  }
-
-  return index.get(id)
+  return index < 0 ? undefined : messages[index]
 }
 
 const isVoiceAside = (message: GroupMessage) => message.role === 'user' && message.metadata?.custom?.voiceAside === true

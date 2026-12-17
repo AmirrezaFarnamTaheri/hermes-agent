@@ -589,6 +589,12 @@ export function TreeSplit({
       // ordinary preview starts from React's own clamps again.
       let previewedFold: null | (typeof foldSides)[number] = null
 
+      // When repeated relayouts block input, move just the divider until release.
+      // The final size still uses the same clamped plan as the live preview.
+      let queuedAt = 0
+      let slowFrames = 0
+      let previewOffset = 0
+      const originalTranslate = handle.style.translate
       const previewFrame = ({
         fold,
         plan
@@ -596,6 +602,21 @@ export function TreeSplit({
         fold: null | (typeof foldSides)[number]
         plan: ReturnType<typeof planFor>
       }) => {
+        const delay = performance.now() - queuedAt
+        queuedAt = 0
+        if (slowFrames < 2) {
+          slowFrames = delay > 50 ? slowFrames + 1 : 0
+        }
+
+        if (slowFrames >= 2 && !fold && !previewedFold) {
+          const offset = plan.moved - previewOffset
+          handle.style.translate = horizontal ? `${offset}px 0` : `0 ${offset}px`
+
+          return
+        }
+
+        handle.style.translate = originalTranslate
+        previewOffset = plan.moved
         if (fold !== previewedFold) {
           restoreStyles()
           previewedFold = fold
@@ -622,6 +643,7 @@ export function TreeSplit({
       let done = false
 
       const onMove = (ev: PointerEvent) => {
+        queuedAt ||= performance.now()
         const shift = ((horizontal ? ev.clientX : ev.clientY) - start) / scale
         const direction = Math.sign(shift) as -1 | 0 | 1
 
@@ -657,6 +679,7 @@ export function TreeSplit({
           try {
             resize.finish()
           } finally {
+            handle.style.translate = originalTranslate
             restoreStyles()
           }
 

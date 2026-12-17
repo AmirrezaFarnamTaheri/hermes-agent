@@ -42,6 +42,8 @@ export default {
   async run(cdp) {
     await cdp.send('Runtime.enable')
 
+    // A background benchmark window otherwise deliberately pauses terminal layout.
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
     const result = await cdp.eval(`
       (async () => {
         ${measure}
@@ -122,7 +124,7 @@ export default {
             const focused = document.hasFocus()
             const fontReady = typeof document.fonts?.check === 'function' ? document.fonts.check("400 11px 'JetBrains Mono'") : null
             window.__TERMINAL_BOOT__ = { reveal: performance.now() }
-            tree().reveal('terminal')
+            window.__PERF_DRIVE__.rightPaneOpen(true)
             const deadline = performance.now() + 4000
             // A warm terminal stays mounted with its box while hidden (visibility and
             // opacity): wait for the overlay to be revealed, not just for a box.
@@ -136,7 +138,14 @@ export default {
             while (performance.now() < deadline && !shown()) {
               await new Promise(resolve => requestAnimationFrame(resolve))
             }
-            if (!shown()) return { timeout: true }
+            if (!shown()) {
+              const host = document.querySelector('[data-persistent-terminal]')
+              return {
+                timeout: true, focused, mounted: !!host, hidden: host?.getAttribute('aria-hidden'),
+                width: host?.clientWidth, terminals: document.querySelectorAll('.xterm').length,
+                boot: Object.keys(window.__TERMINAL_BOOT__ || {})
+              }
+            }
             const boot = window.__TERMINAL_BOOT__ || {}
             const at = boot.reveal || 0
             const span = name => (boot[name] ? Math.round((boot[name] - at) * 10) / 10 : null)
@@ -170,6 +179,7 @@ export default {
               : { label: 'terminal-shell', ms: Math.round((boot.ptyStarted - boot.reveal) * 10) / 10, extra: null })
           }
           samples.push(await measure('chat-return', async () => {
+            window.__PERF_DRIVE__.rightPaneOpen(false)
             tree().reveal('session-tile:' + opened[round % opened.length].sid)
             return null
           }))
@@ -183,7 +193,7 @@ export default {
 
         return { samples }
       })()
-    `)
+    `).finally(() => cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false }))
 
     if (!result || result.error) {
       throw new Error(`nav-surfaces failed: ${result?.error || 'no result'}`)

@@ -377,6 +377,14 @@ describe('graftRefreshedTailOntoBackfill', () => {
 })
 
 describe('extendRefreshPageToOverlap', () => {
+  it('joins multiple pages oldest first even beyond the JS argument limit', async () => {
+    const previous = Array.from({ length: 150_000 }, (_, rowId) => ({ rowId }) as ChatMessage)
+    const pages = [[chat('middle', 150_000)], [chat('overlap', 149_999)]]
+    const result = await extendRefreshPageToOverlap([chat('tail', 150_001)], previous, async () => pages.shift() ?? [])
+
+    expect(result.map(message => message.rowId)).toEqual([149_999, 150_000, 150_001])
+  })
+
   it('reads older pages until a long refresh shares a durable row with the rendered transcript', async () => {
     const previous = [chat('earlier', 1), chat('prompt', 2), chat('reply', 3)]
     const readOlderPage = vi.fn().mockResolvedValueOnce([chat('reply-refetched', 3), chat('tool-fold', 4)])

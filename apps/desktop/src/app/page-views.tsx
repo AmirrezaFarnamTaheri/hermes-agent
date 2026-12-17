@@ -52,7 +52,7 @@ const RAIL_PAGE_PRELOADS: Record<string, (() => Promise<unknown>)[]> = {
 }
 
 /** In likely-click order. */
-const RAIL_PRELOADS = Object.values(RAIL_PAGE_PRELOADS).flat()
+const RAIL_PRELOADS = new Set(Object.values(RAIL_PAGE_PRELOADS).flat())
 
 /** Warm one rail destination now (the pointer is on its button, or focus is), so a click that lands
  *  before the idle warm-up reached it still paints its page at once. */

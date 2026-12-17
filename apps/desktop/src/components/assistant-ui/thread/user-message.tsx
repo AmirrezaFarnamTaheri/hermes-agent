@@ -14,7 +14,7 @@ import {
 import { MessageHoverTime } from '@/components/assistant-ui/thread/message-hover-time'
 import { ReactionBadge, ReactionPicker } from '@/components/assistant-ui/thread/message-reactions'
 import { BackgroundResult } from '@/components/assistant-ui/thread/system-message'
-import { threadUserOrdinal } from '@/components/assistant-ui/thread/thread-message-index'
+import { latestThreadUserId, threadUserOrdinal } from '@/components/assistant-ui/thread/thread-message-index'
 import { MessageTimelineTimestamp } from '@/components/assistant-ui/thread/timeline-timestamp'
 import { type RestoreMessageTarget } from '@/components/assistant-ui/thread/types'
 import { useMessageReactions } from '@/components/assistant-ui/thread/use-message-reactions'
@@ -535,9 +535,7 @@ function useUserBubbleClamp(readOnly: boolean, touch: boolean) {
       outer.classList.add('sticky-human-clamp')
       const max = parseFloat(getComputedStyle(outer).maxHeight)
       outer.classList.toggle('sticky-human-clamp', clamped)
-      const lineHeight = parseFloat(getComputedStyle(inner).lineHeight) || 20
-
-      clampHeightRef.current = Number.isFinite(max) ? max : lineHeight * 2
+      clampHeightRef.current = Number.isFinite(max) ? max : (parseFloat(getComputedStyle(inner).lineHeight) || 20) * 2
     }
 
     outer.style.setProperty('--human-msg-full', `${fullHeight}px`)
@@ -587,20 +585,8 @@ export const UserMessage: FC<{
   const messageId = useAuiState(s => s.message.id)
   const content = useAuiState(s => s.message.content)
   const messageText = messageContentText(content)
-  const threadRunning = useAuiState(s => s.thread.isRunning)
-
-  const latestUserId = useAuiState(s => {
-    for (let i = s.thread.messages.length - 1; i >= 0; i--) {
-      const message = s.thread.messages[i] as { id?: string; role?: string }
-
-      if (message.role === 'user') {
-        return message.id ?? null
-      }
-    }
-
-    return null
-  })
-
+  // Older prompts need no notification when a different turn starts or settles.
+  const ownsRunningTurn = useAuiState(s => s.thread.isRunning && latestThreadUserId(s.thread.messages) === s.message.id)
   const runtimeUserOrdinal = useAuiState(s => threadUserOrdinal(s.thread.messages, s.message.id))
 
   const attachmentRefs = useAuiState(s => {
@@ -657,8 +643,7 @@ export const UserMessage: FC<{
 
   const hasBody = messageText.trim().length > 0
   const chipOnlyTurn = isChipOnlyTurn(hasBody, attachmentRefs)
-  const isLatestUser = messageId === latestUserId
-  const showStop = !readOnly && isLatestUser && threadRunning && Boolean(onCancel)
+  const showStop = !readOnly && ownsRunningTurn && Boolean(onCancel)
   // Restore (re-run this exact prompt) is available everywhere the Stop button
   // isn't — including mid-stream on older prompts, since the action interrupts
   // the live turn before rewinding.

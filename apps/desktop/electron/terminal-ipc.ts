@@ -261,11 +261,8 @@ export function registerTerminalIpc({
 
     terminalSessions.delete(id)
 
-    try {
-      sessionInfo.pty.kill()
-    } catch {
-      // Process may already be gone.
-    }
+    sessionInfo.detach()
+    sessionInfo.release()
 
     return true
   }
@@ -274,24 +271,15 @@ export function registerTerminalIpc({
   // The tab survives as disconnected: Enter re-resolves its gateway, so an
   // edited gateway reconnects and a removed one says so.
   function disposeTerminalSessionsForSshScope(scope: string) {
-    for (const [id, info] of [...terminalSessions.entries()]) {
+    for (const info of [...terminalSessions.values()]) {
       if (info.sshScope !== scope) {
         continue
       }
 
       info.outputGate.exit({ code: null, signal: 'disconnected' })
 
-      // An attached tab got the exit and the flush already disposed the
-      // session. An unattached one keeps its entry (as a normal exit does) so
-      // the late attach still delivers `disconnected` and arms Enter; only the
-      // shell stops now.
-      if (terminalSessions.has(id)) {
-        try {
-          info.pty.kill()
-        } catch {
-          // Already gone.
-        }
-      }
+      // A late attach still needs the buffered disconnect after the shell stops.
+      info.release()
     }
   }
 
@@ -414,7 +402,26 @@ export function registerTerminalIpc({
       sendExit: payload => send('exit', payload)
     })
 
+    // Exit, late attachment and explicit disposal can race. Each ConPTY
+    // kill launches a console helper, so release the native handle only once.
+    let released = false
+    const release = () => {
+      if (released) {
+        return
+      }
+
+      released = true
+      try {
+        ptyProcess.kill()
+      } catch {
+        // Already reaped.
+      }
+    }
+    const onDestroyed = () => disposeTerminalSession(id)
+
     terminalSessions.set(id, {
+      detach: () => event.sender.removeListener('destroyed', onDestroyed),
+      release,
       outputGate,
       pty: ptyProcess,
       webContentsId: event.sender.id,
@@ -430,13 +437,9 @@ export function registerTerminalIpc({
       // close (or the renderer to attach), or repeated `exit`s exhaust macOS
       // PTYs (#128942). The map entry stays until the gate flushes the
       // buffered exit, so a late attach still receives it.
-      try {
-        ptyProcess.kill()
-      } catch {
-        // Already reaped.
-      }
+      release()
     })
-    event.sender.once('destroyed', () => disposeTerminalSession(id))
+    event.sender.once('destroyed', onDestroyed)
 
     return { connectionId: spawnedOn(owner, sshTarget), cwd: sshTarget ? null : cwd, id, shell: sshTarget ? 'ssh' : name }
   })

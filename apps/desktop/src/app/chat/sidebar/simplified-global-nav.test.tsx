@@ -233,11 +233,15 @@ it('settles a released drag on its target width in the same frame', () => {
   const nav = screen.getByRole('navigation')
 
   startDrag(200)
+  const root = nav.ownerDocument.documentElement
+  const initialWidth = root.style.getPropertyValue('--portal-rail-width')
   moveTo(280)
   expect(Number.parseFloat(nav.style.width)).toBe(250)
+  expect(root.style.getPropertyValue('--portal-rail-width')).toBe(initialWidth)
   fireEvent.pointerUp(window)
 
   expect(nav.style.width).toBe('240px')
+  expect(root.style.getPropertyValue('--portal-rail-width')).toBe('240px')
   expect($globalNavDragWidth.get()).toBeNull()
 })
 

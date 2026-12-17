@@ -9,6 +9,7 @@ import { triggerHaptic } from '@/lib/haptics'
 import { $backgroundStatusBySession } from '@/store/composer-status'
 import { useTheme } from '@/themes/context'
 
+import { observeActiveTerminalResize } from './active-resize'
 import {
   registerAgentTerminalWriter,
   seedAgentTerminalCommand,
@@ -54,7 +55,6 @@ export function useAgentTerminal({ active, id, procId }: { active: boolean; id: 
     }
 
     let disposed = false
-    let observer: ResizeObserver | null = null
     let mounted = false
     let mountWatchFrame = 0
 
@@ -175,8 +175,6 @@ export function useAgentTerminal({ active, id, procId }: { active: boolean; id: 
       }
 
       fitRef.current?.()
-      observer = new ResizeObserver(() => fitRef.current?.())
-      observer.observe(host)
 
       // Stream live output straight into the terminal (replays backlog on attach).
       unregister = registerAgentTerminalWriter(procId, chunk => term.write(chunk))
@@ -248,7 +246,6 @@ export function useAgentTerminal({ active, id, procId }: { active: boolean; id: 
       unregisterWebglRefresh()
       selectionDisposable.dispose()
       contextMenuDisposable()
-      observer?.disconnect()
       fitRef.current = null
       term.dispose()
       termRef.current = null
@@ -277,22 +274,19 @@ export function useAgentTerminal({ active, id, procId }: { active: boolean; id: 
 
   // A visibility:hidden xterm doesn't paint — refit + redraw on re-activation.
   useEffect(() => {
-    if (!active) {
+    const host = hostRef.current
+
+    if (!active || !host) {
       return
     }
 
-    const frame = requestAnimationFrame(() => {
-      const term = termRef.current
-
-      fitRef.current?.()
-      redrawAllTerminals()
-      // Take focus on activation (parity with the user terminal) so the active
-      // agent tab holds focus and ⌘W's isFocusWithin('[data-terminal]') routes
-      // the close to this tab rather than to a preview.
-      term?.focus()
+    return observeActiveTerminalResize(host, {
+      onFit: () => fitRef.current?.(),
+      onActivate: () => {
+        redrawAllTerminals()
+        termRef.current?.focus()
+      }
     })
-
-    return () => cancelAnimationFrame(frame)
   }, [active])
 
   return { hostRef }

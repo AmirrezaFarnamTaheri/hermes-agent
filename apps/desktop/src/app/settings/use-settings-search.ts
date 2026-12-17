@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 
 import { useGatewayRequest } from '@/app/gateway/hooks/use-gateway-request'
 import { $pluginRecords } from '@/contrib/plugins-store'
@@ -77,7 +77,7 @@ export function useSettingsSearchCatalog(enabled: boolean) {
   const profile = useStore($activeGatewayProfile)
   const desktopPluginRecords = useStore($pluginRecords)
 
-  const { data: agentPlugins = [] } = useQuery({
+  const { data: agentPlugins } = useQuery({
     queryKey: ['desktop-settings-search-plugins', connectionId, profile],
     queryFn: async () => {
       const result = await requestGateway<{ plugins?: AgentPluginRow[] }>('plugins.manage', { action: 'list' })
@@ -88,105 +88,112 @@ export function useSettingsSearchCatalog(enabled: boolean) {
     retry: false
   })
 
-  // Installed plugin rows (both halves) — they live on Capabilities → Plugins,
-  // so each entry carries the `?plugin=` row selector for that page.
-  const pluginEntries: PluginSearchEntry[] = [
-    ...Object.values(desktopPluginRecords).map(record => ({
-      context: t.settings.plugins.title,
-      description: record.description,
-      icon: Monitor,
-      id: `plugin:desktop:${record.id}`,
-      keywords: ['plugin', 'extension', 'desktop', record.id],
-      label: record.name,
-      plugin: record.id
-    })),
-    ...agentPlugins.filter(isDesktopRelevantPlugin).map(row => ({
-      context: t.skills.plugins.agentTitle,
-      description: row.description || undefined,
-      icon: Package,
-      id: `plugin:agent:${row.key ?? row.name}`,
-      keywords: ['plugin', 'extension', 'agent', ...(row.key ? [row.key] : [])],
-      label: row.name,
-      plugin: row.key ?? row.name
-    }))
-  ]
+  return useMemo(() => {
+    // Installed plugin rows (both halves) — they live on Capabilities → Plugins,
+    // so each entry carries the `?plugin=` row selector for that page.
+    const pluginEntries: PluginSearchEntry[] = [
+      ...Object.values(desktopPluginRecords).map(record => ({
+        context: t.settings.plugins.title,
+        description: record.description,
+        icon: Monitor,
+        id: `plugin:desktop:${record.id}`,
+        keywords: ['plugin', 'extension', 'desktop', record.id],
+        label: record.name,
+        plugin: record.id
+      })),
+      ...(agentPlugins ?? []).filter(isDesktopRelevantPlugin).map(row => ({
+        context: t.skills.plugins.agentTitle,
+        description: row.description || undefined,
+        icon: Package,
+        id: `plugin:agent:${row.key ?? row.name}`,
+        keywords: ['plugin', 'extension', 'agent', ...(row.key ? [row.key] : [])],
+        label: row.name,
+        plugin: row.key ?? row.name
+      }))
+    ]
 
-  // Never expose stale profile-scoped targets while a catalog is refreshing.
-  // Field/key results wait for the current profile's data rather than briefly
-  // pointing into the previous one.
-  const configEntries =
-    configQuery.isFetching || schemaQuery.isFetching || configQuery.isError || schemaQuery.isError
-      ? []
-      : buildConfigSearchEntries(schemaQuery.data?.fields, configQuery.data, {
-          fieldDescriptions: t.settings.fieldDescriptions,
-          fieldLabels: t.settings.fieldLabels,
-          sections: t.settings.sections
-        })
+    // Never expose stale profile-scoped targets while a catalog is refreshing.
+    // Field/key results wait for the current profile's data rather than briefly
+    // pointing into the previous one.
+    const configEntries =
+      configQuery.isFetching || schemaQuery.isFetching || configQuery.isError || schemaQuery.isError
+        ? []
+        : buildConfigSearchEntries(schemaQuery.data?.fields, configQuery.data, {
+            fieldDescriptions: t.settings.fieldDescriptions,
+            fieldLabels: t.settings.fieldLabels,
+            sections: t.settings.sections
+          })
 
-  const credentialEntries = buildCredentialSearchEntries(
-    envVarsFetching || envVarsError ? null : envVars,
-    {
-      custom: t.settings.nav.keysCustom,
-      settings: t.settings.nav.keysSettings,
-      tools: t.settings.nav.keysTools
-    },
-    { custom: SlidersHorizontal, settings: Settings2, tools: Wrench }
-  )
+    const credentialEntries = buildCredentialSearchEntries(
+      envVarsFetching || envVarsError ? null : envVars,
+      {
+        custom: t.settings.nav.keysCustom,
+        settings: t.settings.nav.keysSettings,
+        tools: t.settings.nav.keysTools
+      },
+      { custom: SlidersHorizontal, settings: Settings2, tools: Wrench }
+    )
 
-  const pageLabels: Record<string, string> = t.settings.nav
+    const pageLabels: Record<string, string> = t.settings.nav
 
-  // The pages that own rows: config sections and the standalone views.
-  const parents = [
-    ...SECTIONS.map(section => ({
-      view: `config:${section.id}` as SettingsView,
-      label: t.settings.sections[section.id] ?? section.label,
-      icon: section.icon
-    })),
-    ...Object.keys(OTHER_SUBPAGES).map(view => ({
-      view: view as SettingsView,
-      label: pageLabels[view],
-      icon: Settings2
-    }))
-  ]
+    // The pages that own rows: config sections and the standalone views.
+    const parents = [
+      ...SECTIONS.map(section => ({
+        view: `config:${section.id}` as SettingsView,
+        label: t.settings.sections[section.id] ?? section.label,
+        icon: section.icon
+      })),
+      ...Object.keys(OTHER_SUBPAGES).map(view => ({
+        view: view as SettingsView,
+        label: pageLabels[view],
+        icon: Settings2
+      }))
+    ]
 
-  const parentOf = (view: SettingsView) => parents.find(parent => parent.view === view)
+    const parentOf = (view: SettingsView) => parents.find(parent => parent.view === view)
 
-  // Every hand-built settings row, straight from the manifest that also
-  // routes and ids them — the palette cannot drift from the pages.
-  const settingEntries: SettingsSearchEntry[] = settingSearchTargets(t, portal, locale).map(({ id, view, ...entry }) => {
-    const parent = parentOf(view)
+    // Every hand-built settings row, straight from the manifest that also
+    // routes and ids them — the palette cannot drift from the pages.
+    const settingEntries: SettingsSearchEntry[] = settingSearchTargets(t, portal, locale).map(({ id, view, ...entry }) => {
+      const parent = parentOf(view)
+
+      return {
+        ...entry,
+        context: parent?.label ?? view,
+        icon: parent?.icon ?? Settings2,
+        id: `setting:${id}`,
+        target: { setting: id, view }
+      }
+    })
+
+    // A page named after its one setting (Appearance › Theme) would show up as
+    // two identical rows; the setting wins because it lands on the row itself.
+    const settingLabels = new Set(settingEntries.map(entry => `${entry.context}\u0000${entry.label}`))
+
+    const subpageEntries: SettingsSearchEntry[] = parents
+      .flatMap(parent =>
+        settingsSubpages(parent.view).map(page => ({
+          context: parent.label,
+          icon: parent.icon,
+          id: `settings-page:${parent.view}:${page.id}`,
+          keywords: [parent.label, page.id],
+          label: t.settings.subpages[page.labelKey],
+          target: { view: parent.view, subpage: page.id }
+        }))
+      )
+      .filter(entry => !settingLabels.has(`${entry.context}\u0000${entry.label}`))
 
     return {
-      ...entry,
-      context: parent?.label ?? view,
-      icon: parent?.icon ?? Settings2,
-      id: `setting:${id}`,
-      target: { setting: id, view }
+      subpageEntries,
+      settingEntries,
+      configEntries,
+      credentialEntries,
+      pluginEntries
     }
-  })
-
-  // A page named after its one setting (Appearance › Theme) would show up as
-  // two identical rows; the setting wins because it lands on the row itself.
-  const settingLabels = new Set(settingEntries.map(entry => `${entry.context}\u0000${entry.label}`))
-
-  const subpageEntries: SettingsSearchEntry[] = parents
-    .flatMap(parent =>
-      settingsSubpages(parent.view).map(page => ({
-        context: parent.label,
-        icon: parent.icon,
-        id: `settings-page:${parent.view}:${page.id}`,
-        keywords: [parent.label, page.id],
-        label: t.settings.subpages[page.labelKey],
-        target: { view: parent.view, subpage: page.id }
-      }))
-    )
-    .filter(entry => !settingLabels.has(`${entry.context}\u0000${entry.label}`))
-
-  return {
-    subpageEntries,
-    settingEntries,
-    configEntries,
-    credentialEntries,
-    pluginEntries
-  }
+  }, [
+    agentPlugins, desktopPluginRecords, locale, portal, t,
+    configQuery.data, configQuery.isFetching, configQuery.isError,
+    schemaQuery.data, schemaQuery.isFetching, schemaQuery.isError,
+    envVars, envVarsFetching, envVarsError
+  ])
 }

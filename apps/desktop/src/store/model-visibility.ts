@@ -234,10 +234,9 @@ export function defaultVisibleKeys(providers: readonly ModelOptionProvider[]): S
 function expandProviderDefaults(
   provider: ModelOptionProvider,
   target: Set<string>,
+  families = collapseModelFamilies(provider),
   admit: (key: string) => boolean = () => true
 ): void {
-  const families = collapseModelFamilies(provider)
-
   const featured = provider.featured_models ?? []
 
   const defaults = featured.length
@@ -282,7 +281,8 @@ export function resolveVisibleKeys(
   for (const provider of providers) {
     const providerPrefix = `${provider.slug}::`
 
-    foldSiblingKeys(provider, next)
+    const families = collapseModelFamilies(provider)
+    foldSiblingKeys(provider, next, families)
 
     if (stored.has(emptyProviderSentinelKey(provider.slug))) {
       continue
@@ -291,9 +291,9 @@ export function resolveVisibleKeys(
     const hasStoredProvider = [...stored].some(key => key.startsWith(providerPrefix) && !isProviderSentinel(key))
 
     if (!hasStoredProvider) {
-      expandProviderDefaults(provider, next)
+      expandProviderDefaults(provider, next, families)
     } else if (known) {
-      expandProviderDefaults(provider, next, key => !known.has(key))
+      expandProviderDefaults(provider, next, families, key => !known.has(key))
     }
   }
 
@@ -302,8 +302,8 @@ export function resolveVisibleKeys(
 
 /** A `…-900k` row the user kept visible before it folded into its base row counts as the base's
  *  key, so the picker and Edit Models read and edit one choice (the next save drops the old key). */
-function foldSiblingKeys(provider: ModelOptionProvider, keys: Set<string>): void {
-  for (const family of collapseModelFamilies(provider)) {
+function foldSiblingKeys(provider: ModelOptionProvider, keys: Set<string>, families: ModelFamily[]): void {
+  for (const family of families) {
     const siblingKey = family.contextId ? modelVisibilityKey(provider.slug, family.contextId) : null
 
     if (siblingKey && keys.delete(siblingKey)) {
@@ -322,7 +322,7 @@ export function effectiveVisibleKeys(
   const next = resolveVisibleKeys(stored, providers, known)
 
   // Strip sentinel keys — they are bookkeeping, not real visibility entries.
-  for (const key of [...next]) {
+  for (const key of next) {
     if (isProviderSentinel(key)) {
       next.delete(key)
     }
@@ -389,7 +389,7 @@ export function setProviderVisibility(
 
   // Drop every existing entry for this provider (real keys + sentinel); we
   // rebuild its state from scratch below.
-  for (const key of [...next]) {
+  for (const key of next) {
     if (key.startsWith(`${providerSlug}::`)) {
       next.delete(key)
     }

@@ -55,6 +55,7 @@ function makeSender(id: number) {
     id,
     isDestroyed: () => false,
     once: vi.fn(),
+    removeListener: vi.fn(),
     send: vi.fn()
   }
 }
@@ -102,7 +103,7 @@ test('an exited shell releases its PTY handle without waiting for tab dispose', 
   // Waiting for the tab to close (or the renderer to attach) leaks PTYs until
   // macOS cannot allocate one (#128942).
   fireExit(fake, { exitCode: 0, signal: null })
-  assert.equal(fake.pty.kill.mock.calls.length >= 1, true)
+  assert.equal(fake.pty.kill.mock.calls.length, 1)
 
   // Killing the handle must not break the buffered-exit delivery: a renderer
   // attaching after the fast exit still gets the output gate's exit payload…
@@ -112,6 +113,8 @@ test('an exited shell releases its PTY handle without waiting for tab dispose', 
   ) => boolean
 
   assert.equal(attach({ sender }, session.id), true)
+  assert.equal(fake.pty.kill.mock.calls.length, 1)
+  assert.equal(sender.removeListener.mock.calls.length, 1)
 
   const exitSend = sender.send.mock.calls.find(([channel]) => String(channel).endsWith(':exit'))
 
@@ -129,7 +132,7 @@ test('explicit dispose kills the PTY and drops the session', async () => {
   const dispose = handles.map.get('hermes:terminal:dispose') as (event: unknown, id: string) => boolean
 
   assert.equal(dispose({}, session.id), true)
-  assert.equal(fake.pty.kill.mock.calls.length >= 1, true)
+  assert.equal(fake.pty.kill.mock.calls.length, 1)
 
   const write = handles.map.get('hermes:terminal:write') as (event: unknown, id: string, data: string) => boolean
 

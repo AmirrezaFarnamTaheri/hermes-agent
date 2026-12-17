@@ -482,7 +482,7 @@ export function ModelCatalogMenu({
         q ? null : favoriteSet,
         !(portal && filterState.favoritesOnly)
       ),
-    [displayedProviders, search, current.model, current.provider, shownKeys, q, favoriteSet, portal, filterState]
+    [displayedProviders, search, current.model, current.provider, shownKeys, q, favoriteSet, portal, filterState.favoritesOnly]
   )
 
   const hideCatalog = slugEntry && !search
@@ -971,6 +971,10 @@ function resolveFavoriteRows(
   keys: readonly string[],
   catalogOrder = false
 ): FavoriteRow[] {
+  if (!keys.length) {
+    return []
+  }
+
   if (catalogOrder) {
     const favorites = new Set(keys)
 

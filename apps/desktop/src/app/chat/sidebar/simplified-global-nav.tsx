@@ -476,17 +476,20 @@ function useGlobalNavResize() {
     }
   }, [cancelTipTimer])
 
-  // Mirror live sidebar width onto :root so workspace frames, overlays, and status bar stay aligned.
+  // Preview on the rail itself. Publishing every pointer position on :root
+  // restyles every mounted transcript and its overlays during the gesture.
+  const savedWidth = useStore($globalNavWidth)
+  const workspaceWidth = collapsed ? GLOBAL_NAV_COLLAPSED_WIDTH : savedWidth
   useLayoutEffect(() => {
     const root = document.documentElement
-    root.style.setProperty('--portal-rail-width', `${effectiveWidth}px`)
+    root.style.setProperty('--portal-rail-width', `${workspaceWidth}px`)
     root.dataset.globalNavCollapsed = collapsed ? 'true' : 'false'
 
     return () => {
       root.style.removeProperty('--portal-rail-width')
       delete root.dataset.globalNavCollapsed
     }
-  }, [collapsed, effectiveWidth])
+  }, [collapsed, workspaceWidth])
 
   // `[` toggles the global nav sidebar between collapsed (80px) and remembered expanded width (§4).
   // Capture phase runs ahead of chat type-to-focus in use-keybinds.ts so `[` works on Chat too.

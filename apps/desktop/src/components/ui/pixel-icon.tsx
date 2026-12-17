@@ -1,6 +1,6 @@
 import './pixel-icon.css'
 
-import { forwardRef } from 'react'
+import { forwardRef, memo } from 'react'
 import type * as React from 'react'
 
 import { PIXEL_ICONS, type PixelIconName } from '@/lib/pixel-icon-registry'
@@ -14,7 +14,7 @@ export interface PixelIconProps extends React.SVGProps<SVGSVGElement> {
 /** A Pixelarticons glyph: `currentColor` fill on the set's 24-unit grid. Rendered with the
  *  browser's default anti-aliasing, as Figma draws these at 12–20px: `crispEdges` snaps the
  *  2-unit strokes to uneven 1/2px widths at every size that is not a multiple of 24. */
-export function PixelIcon({ name, ...props }: PixelIconProps) {
+export const PixelIcon = memo(function PixelIcon({ name, ...props }: PixelIconProps) {
   const Glyph = PIXEL_ICONS[name]
 
   return (
@@ -27,7 +27,7 @@ export function PixelIcon({ name, ...props }: PixelIconProps) {
       {...props}
     />
   )
-}
+})
 
 /** The props a classic icon component (Tabler, lucide) shares with the pixel glyph. */
 interface ClassicIconProps extends Omit<React.SVGProps<SVGSVGElement>, 'ref' | 'stroke'> {

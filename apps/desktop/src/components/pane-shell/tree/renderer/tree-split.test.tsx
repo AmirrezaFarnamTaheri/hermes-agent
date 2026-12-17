@@ -202,6 +202,27 @@ describe('TreeSplit sash drag cleanup', () => {
     expect(kidB.getAttribute('style')).toBe(styleB)
   })
 
+  it('keeps the divider responsive after two blocked frames and commits the final width', () => {
+    disposers = registerPanes()
+    const { kidA } = renderSplit()
+    const handle = screen.getByRole('separator')
+    const initial = handle.style.translate
+    let now = 100
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    pressSash(SIDEBAR_PX)
+    for (const shift of [20, 50]) {
+      moveTo(SIDEBAR_PX + shift)
+      now += 80
+      flushRaf()
+    }
+
+    expect(kidA.style.flexBasis).toBe(`${SIDEBAR_PX + 20}px`)
+    expect(handle.style.translate).toBe('30px 0')
+    releaseAt(SIDEBAR_PX + 50)
+    expect(handle.style.translate).toBe(initial)
+    expect(panesMock.setPaneWidthOverride).toHaveBeenCalledWith(SIDEBAR_ID, SIDEBAR_PX + 50)
+  })
+
   it('runs the full drag teardown when the store commit throws', () => {
     disposers = registerPanes()
 

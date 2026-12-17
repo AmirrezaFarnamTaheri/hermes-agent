@@ -380,7 +380,15 @@ function pageCoversWindow(previous: ChatMessage[], refreshedIds: Set<string>, re
 }
 
 function durableRowIds(messages: ChatMessage[]): Set<number> {
-  return new Set(messages.flatMap(message => (message.rowId === undefined ? [] : [message.rowId])))
+  const ids = new Set<number>()
+
+  for (const message of messages) {
+    if (message.rowId !== undefined) {
+      ids.add(message.rowId)
+    }
+  }
+
+  return ids
 }
 
 /** A text-only refresh can omit the live tool bubble after the turn settles. */
@@ -488,10 +496,11 @@ function mergeOverlappingTail(previous: ChatMessage[], refreshedTail: ChatMessag
     return refreshedTail
   }
 
-  const refreshedIds = new Set(refreshedTail.map(message => message.id))
+  const refreshedIds = new Set<string>()
   const refreshedBySource = new Map<number, ChatMessage>()
 
   for (const message of refreshedTail) {
+    refreshedIds.add(message.id)
     for (const rowId of transcriptRowIds(message)) {
       refreshedBySource.set(rowId, message)
     }
@@ -703,8 +712,14 @@ export async function extendRefreshPageToOverlap(
     return refreshedTail
   }
 
-  const oldestPrevious = Math.min(...previousRowIds)
-  let extended = refreshedTail
+  let oldestPrevious = Infinity
+
+  for (const id of previousRowIds) {
+    oldestPrevious = Math.min(oldestPrevious, id)
+  }
+
+  // Only materialize the joined transcript once an overlap is confirmed.
+  const pages = [refreshedTail]
 
   for (let page = 0; page < REFRESH_OVERLAP_PAGE_LIMIT; page += 1) {
     let older: ChatMessage[]
@@ -720,10 +735,10 @@ export async function extendRefreshPageToOverlap(
       return refreshedTail
     }
 
-    extended = [...older, ...extended]
+    pages.push(older)
 
     if (sharesPrevious(older)) {
-      return extended
+      return pages.reverse().flat()
     }
 
     if (older.some(message => message.rowId !== undefined && message.rowId < oldestPrevious)) {

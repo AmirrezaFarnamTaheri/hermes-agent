@@ -9,50 +9,53 @@
 
 type Row = { readonly id: string; readonly role: string }
 
-const indexCache = new WeakMap<readonly Row[], Map<string, number>>()
-const userOrdinalCache = new WeakMap<readonly Row[], Map<string, number>>()
+interface ThreadIndex {
+  positions: Map<string, number>
+  userOrdinals: Map<string, number>
+  latestUserId: string | null
+}
 
-function memo(
-  cache: WeakMap<readonly Row[], Map<string, number>>,
-  messages: readonly Row[],
-  build: () => Map<string, number>
-) {
-  let map = cache.get(messages)
+const cache = new WeakMap<readonly Row[], ThreadIndex>()
 
-  if (!map) {
-    map = build()
-    cache.set(messages, map)
+function threadIndex(messages: readonly Row[]): ThreadIndex {
+  const cached = cache.get(messages)
+
+  if (cached) {
+    return cached
   }
 
-  return map
+  const positions = new Map<string, number>()
+  const userOrdinals = new Map<string, number>()
+  let latestUserId: string | null = null
+
+  for (let i = 0; i < messages.length; i++) {
+    const { id, role } = messages[i]
+    positions.set(id, i)
+
+    if (role === 'user') {
+      latestUserId = id
+      if (!userOrdinals.has(id)) {
+        userOrdinals.set(id, userOrdinals.size)
+      }
+    }
+  }
+
+  const index = { positions, userOrdinals, latestUserId }
+  cache.set(messages, index)
+
+  return index
 }
 
 /** Index of the LAST row with `id`, or -1. */
 export function threadMessageIndex(messages: readonly Row[], id: string): number {
-  return (
-    memo(indexCache, messages, () => {
-      const map = new Map<string, number>()
-
-      messages.forEach((message, index) => map.set(message.id, index))
-
-      return map
-    }).get(id) ?? -1
-  )
+  return threadIndex(messages).positions.get(id) ?? -1
 }
 
 /** Position of `id` among the user rows (first occurrence), or null. */
 export function threadUserOrdinal(messages: readonly Row[], id: string): null | number {
-  return (
-    memo(userOrdinalCache, messages, () => {
-      const map = new Map<string, number>()
+  return threadIndex(messages).userOrdinals.get(id) ?? null
+}
 
-      for (const message of messages) {
-        if (message.role === 'user' && !map.has(message.id)) {
-          map.set(message.id, map.size)
-        }
-      }
-
-      return map
-    }).get(id) ?? null
-  )
+export function latestThreadUserId(messages: readonly Row[]): string | null {
+  return threadIndex(messages).latestUserId
 }

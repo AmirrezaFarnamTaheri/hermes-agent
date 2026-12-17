@@ -135,7 +135,32 @@ function hasHighTextOverlap(left: string, right: string): boolean {
     return false
   }
 
-  const [shorter, longer] = left.length < right.length ? [left, right] : [right, left]
+  // Equal ends cost no edits. Keep the tolerance based on the full reply.
+  let startAt = 0
+  const commonLimit = Math.min(left.length, right.length)
+
+  while (startAt < commonLimit && left[startAt] === right[startAt]) {
+    startAt++
+  }
+
+  if (startAt === commonLimit) {
+    return true
+  }
+
+  let suffix = 0
+
+  while (suffix < commonLimit - startAt && left.at(-suffix - 1) === right.at(-suffix - 1)) {
+    suffix++
+  }
+
+  const a = left.slice(startAt, left.length - suffix)
+  const b = right.slice(startAt, right.length - suffix)
+
+  if (!a.length || !b.length) {
+    return true
+  }
+
+  const [shorter, longer] = a.length < b.length ? [a, b] : [b, a]
 
   let previous = Array.from({ length: shorter.length + 1 }, (_, index) =>
     index <= maxEdits ? index : Number.POSITIVE_INFINITY

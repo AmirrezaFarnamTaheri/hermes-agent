@@ -55,15 +55,25 @@ export const projectTreeCwd = (project: SidebarProjectTree): null | string =>
 
 // Overview rows carry their activity stamp from the backend (lanes are empty in
 // overview mode), falling back to loaded session times when present.
-const projectActivityTime = (project: SidebarProjectTree): number =>
-  Math.max(
-    project.lastActive ?? 0,
-    projectSessions(project).reduce((latest, s) => Math.max(latest, sessionRecency(s)), 0)
-  )
+const projectActivityTime = (project: SidebarProjectTree): number => {
+  let latest = Math.max(0, project.lastActive ?? 0)
+
+  for (const repo of project.repos) {
+    for (const group of repo.groups) {
+      for (const session of group.sessions) {
+        latest = Math.max(latest, sessionRecency(session))
+      }
+    }
+  }
+
+  return latest
+}
+
+const projectLabels = new Intl.Collator(undefined, { sensitivity: 'base' })
 
 // The project's most-recent sessions, for the overview preview under each row.
 export const latestProjectSessions = (project: SidebarProjectTree, limit: number): SessionInfo[] =>
-  [...projectSessions(project)].sort((a, b) => sessionRecency(b) - sessionRecency(a)).slice(0, limit)
+  projectSessions(project).sort((a, b) => sessionRecency(b) - sessionRecency(a)).slice(0, limit)
 
 // The overview payload carries only the most-recent preview rows per project.
 // Once the user asks for the rest, the project's full lanes are fetched on
@@ -86,6 +96,7 @@ export function sortProjectsForOverview(
   projects: SidebarProjectTree[],
   activeProjectId: null | string
 ): SidebarProjectTree[] {
+  const activity = new Map(projects.map(project => [project, projectActivityTime(project)]))
   const sorted = [...projects].sort((a, b) => {
     const aActive = Boolean(activeProjectId && a.id === activeProjectId && !a.isAuto)
     const bActive = Boolean(activeProjectId && b.id === activeProjectId && !b.isAuto)
@@ -106,8 +117,7 @@ export function sortProjectsForOverview(
     }
 
     return (
-      projectActivityTime(b) - projectActivityTime(a) ||
-      a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })
+      (activity.get(b) ?? 0) - (activity.get(a) ?? 0) || projectLabels.compare(a.label, b.label)
     )
   })
 

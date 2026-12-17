@@ -58,6 +58,7 @@ declare global {
       rightPaneGit: (path: string, kind?: 'added' | 'conflicted' | 'modified') => void
       rightPaneReset: () => void
       rightPaneSelect: (id: string) => void
+      rightPaneOpen: (open: boolean) => void
       rightPaneWrite: (procId: string, chunk: string) => void
       reset: () => void
       snapshotMsgs: () => number
@@ -242,6 +243,7 @@ if (typeof window !== 'undefined' && !window.__PERF_DRIVE__) {
     },
     rightPaneReset: resetRightPane,
     rightPaneSelect: selectTerminal,
+    rightPaneOpen: setTerminalTakeover,
     rightPaneSetup: ({ cwd, open = true, terminals = 3 }) => {
       resetRightPane()
       rightPaneBaseline = {

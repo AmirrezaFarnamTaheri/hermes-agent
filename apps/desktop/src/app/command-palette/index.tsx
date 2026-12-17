@@ -708,6 +708,33 @@ function usePaletteInputs() {
   }
 }
 
+function useSettingsEntryItem(go: (path: string) => () => void) {
+  return useCallback(
+    (entry: SettingsSearchEntry): PaletteItem => ({
+      detail: entry.context,
+      icon: entry.icon,
+      id: `sp-${entry.id}`,
+      keywords: [entry.context, entry.description ?? '', ...entry.keywords],
+      label: entry.label,
+      run: go(`${SETTINGS_ROUTE}?${settingsSearchTargetQuery(entry.target)}`)
+    }),
+    [go]
+  )
+}
+
+function useSettingsFieldItems(
+  searching: boolean,
+  settingsCatalog: ReturnType<typeof useSettingsSearchCatalog>,
+  settingsEntryItem: (entry: SettingsSearchEntry) => PaletteItem
+) {
+  return useMemo(
+    () => searching
+      ? [...settingsCatalog.subpageEntries, ...settingsCatalog.settingEntries, ...settingsCatalog.configEntries].map(settingsEntryItem)
+      : [],
+    [searching, settingsCatalog, settingsEntryItem]
+  )
+}
+
 function CommandPaletteBody({ onExited }: { onExited: () => void }) {
   useEnsurePaletteProjects()
   const { t, locale } = useI18n()
@@ -1217,17 +1244,8 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
   // mounts per open, so the catalog queries fire on open and stay warm.
   const settingsCatalog = useSettingsSearchCatalog(true)
 
-  const settingsEntryItem = useCallback(
-    (entry: SettingsSearchEntry): PaletteItem => ({
-      detail: entry.context,
-      icon: entry.icon,
-      id: `sp-${entry.id}`,
-      keywords: [entry.context, entry.description ?? '', ...entry.keywords],
-      label: entry.label,
-      run: go(`${SETTINGS_ROUTE}?${settingsSearchTargetQuery(entry.target)}`)
-    }),
-    [go]
-  )
+  const settingsEntryItem = useSettingsEntryItem(go)
+  const fieldItems = useSettingsFieldItems(Boolean(search.trim()), settingsCatalog, settingsEntryItem)
 
   const searchGroups = useMemo<PaletteGroup[]>(() => {
     if (!search.trim()) {
@@ -1389,12 +1407,6 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
       })
     }
 
-    const fieldItems = [
-      ...settingsCatalog.subpageEntries,
-      ...settingsCatalog.settingEntries,
-      ...settingsCatalog.configEntries
-    ].map(settingsEntryItem)
-
     if (fieldItems.length > 0) {
       result.push({ heading: t.commandCenter.settingsFields, items: fieldItems })
     }
@@ -1469,6 +1481,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
     sessions,
     setMode,
     setTheme,
+    fieldItems,
     settingsCatalog,
     settingsEntryItem,
     t,
@@ -1520,11 +1533,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
     if (search.trim()) {
       result.push({
         heading: cc.settingsFields,
-        items: [
-          ...settingsCatalog.subpageEntries,
-          ...settingsCatalog.settingEntries,
-          ...settingsCatalog.configEntries
-        ].map(settingsEntryItem)
+        items: fieldItems
       })
 
       if (settingsCatalog.credentialEntries.length > 0) {
@@ -1540,7 +1549,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
     }
 
     return result
-  }, [agentSettingsItems, connections, go, locale, portal, search, settingsCatalog, settingsEntryItem, t])
+  }, [agentSettingsItems, connections, fieldItems, go, locale, portal, search, settingsCatalog, settingsEntryItem, t])
 
   // Nested palette pages (VS Code-style submenus). Reusable: add an entry here
   // and point a root item at it via `to`.

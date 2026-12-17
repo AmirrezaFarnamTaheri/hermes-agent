@@ -905,6 +905,28 @@ function useTranscriptPaneBudget() {
   return { paneBudget: transcriptPaneBudget(mountedPanes, paneHidden), paneHidden, paneVisible }
 }
 
+// A thread also notifies for composer, selection and status changes. Reuse
+// signatures until the runtime publishes a different immutable message array.
+type SignatureRow = Parameters<typeof responseMessageRole>[0] & { id: string }
+const signatures = new WeakMap<readonly SignatureRow[], { structure: string; weight: string; identity: string }>()
+
+function transcriptSignatures(messages: readonly SignatureRow[]) {
+  const cached = signatures.get(messages)
+
+  if (cached) {
+    return cached
+  }
+
+  const next = {
+    structure: messages.map((message, index) => `${index}:${message.id}:${responseMessageRole(message)}`).join('\n'),
+    weight: messages.map(message => messagePaintWeight(message.content)).join(','),
+    identity: transcriptIdentitySignature(messages)
+  }
+  signatures.set(messages, next)
+
+  return next
+}
+
 const ThreadMessageListInner: FC<ThreadMessageListProps> = ({
   clampToComposer,
   components,
@@ -923,20 +945,15 @@ const ThreadMessageListInner: FC<ThreadMessageListProps> = ({
   // new resetKey per appended part, which reconciled every turn's subtree on
   // every tick (measured: 540 wasted Block renders per explain() sample with
   // two threads streaming).
-  const structuralSignature = useAuiState(s =>
-    s.thread.messages.map((message, index) => `${index}:${message.id}:${responseMessageRole(message)}`).join('\n')
-  )
-
-  const weightSignature = useAuiState(s =>
-    s.thread.messages.map(message => messagePaintWeight(message.content)).join(',')
-  )
+  const structuralSignature = useAuiState(s => transcriptSignatures(s.thread.messages).structure)
+  const weightSignature = useAuiState(s => transcriptSignatures(s.thread.messages).weight)
 
   const { t } = useI18n()
   // Row structure is memoized on the STRUCTURAL signature only, so streaming
   // part-appends can't churn group identity (that would defeat the rows memo
   // below on every tick). Weights are folded in separately for the budget.
   const groups = useMemo(() => buildGroups(structuralSignature), [structuralSignature])
-  const identitySignature = useAuiState(s => transcriptIdentitySignature(s.thread.messages))
+  const identitySignature = useAuiState(s => transcriptSignatures(s.thread.messages).identity)
   const [rowKeyLedger] = useState(() => new TranscriptRowKeys())
   const renderEmpty = groups.length === 0 && Boolean(emptyPlaceholder)
 
