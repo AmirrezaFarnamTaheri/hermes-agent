@@ -724,6 +724,13 @@ Manage credential pools for same-provider key rotation. See [Credential Pools](.
 hermes auth                                              # Interactive wizard
 hermes auth list                                         # Show all pools
 hermes auth list openrouter                              # Show specific provider
+hermes auth login chatgpt                                # Browser login to the Hermes Codex pool
+hermes auth login chatgpt --no-browser                   # Manual login using the configured flow
+hermes auth login claude                                 # Run the installed Claude Code CLI's own login
+hermes auth login agy                                    # Run Google Antigravity's own login
+hermes auth login antigravity --no-browser               # Print the sign-in URL for manual authorization
+# Claude and Antigravity keep their credentials. These commands do not add
+# a Hermes API key, switch models or authorize unrelated model calls.
 hermes auth add openrouter --api-key sk-or-v1-xxx        # Add API key
 hermes auth add openrouter --type oauth                  # Browser login (OpenRouter PKCE) mints a key for you
 hermes auth add anthropic --type oauth                   # Add OAuth credential

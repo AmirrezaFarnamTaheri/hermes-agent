@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
 import json
 import re
@@ -11,6 +12,43 @@ from unittest.mock import patch
 
 import pytest
 import hermes_yaml as yaml
+
+
+def _login_args(*argv):
+    from hermes_cli.subcommands.auth import build_auth_parser
+
+    parser = argparse.ArgumentParser()
+    build_auth_parser(parser.add_subparsers(), cmd_auth=lambda args: None)
+    return parser.parse_args(["auth", "login", *argv])
+
+
+@pytest.mark.parametrize(("args", "command", "flags"), [
+    (["claude"], "claude", ["auth", "login"]),
+    (["agy"], "agy", ["login"]),
+    (["antigravity", "--no-browser"], "agy", ["login", "--no-browser"]),
+])
+def test_subscription_cli_owns_login(args, command, flags):
+    from hermes_cli import auth_commands as auth
+
+    with patch.object(auth, "resolve_external_process_command", return_value="resolved") as resolve, \
+            patch.object(auth.subprocess, "run") as run:
+        run.return_value.returncode = 7
+        with pytest.raises(SystemExit) as exc:
+            auth.auth_command(_login_args(*args))
+        assert exc.value.code == 7
+        resolve.assert_called_once_with(command)
+        run.assert_called_once_with(["resolved", *flags], check=False, timeout=600)
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_chatgpt_login_uses_codex_pool(manual):
+    from hermes_cli import auth_commands as auth
+
+    with patch.object(auth, "auth_add_command") as add:
+        auth.auth_command(_login_args("chatgpt", *(["--no-browser"] if manual else [])))
+    args = add.call_args.args[0]
+    assert args.provider == "openai-codex" and args.auth_type == "oauth"
+    assert args.browser is not manual and args.no_browser is manual
 
 
 def _write_auth_store(tmp_path, payload: dict) -> None:

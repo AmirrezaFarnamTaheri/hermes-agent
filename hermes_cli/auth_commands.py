@@ -6,6 +6,7 @@ from hermes_cli.cli_output import line_input
 
 import json
 import math
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from agent.credential_pool import (
     load_pool)
 from agent.credential_pool_health import DEFAULT_CREDENTIAL_WEIGHT, entry_weight
 from agent.credential_pool_admin import CredentialNotSavedError
+from hermes_cli.auth_external_process import resolve_external_process_command
 from hermes_cli.auth_pool_commands import (
     STRATEGY_DESCRIPTIONS, add_api_keys_batch, auth_health_command, auth_limits_command, auth_probe_command,
     auth_strategy_command, auth_weight_command, save_pool_strategy, weight_extra_for_add,
@@ -1125,7 +1127,34 @@ def auth_accounts_command(args) -> None:
     print(json.dumps(result, indent=2, allow_nan=False))
 
 
+def auth_login_command(args) -> None:
+    """Keep external subscriptions in their own CLI's credential store."""
+    if args.provider in ("chatgpt", "openai-codex"):
+        auth_add_command(SimpleNamespace(provider="openai-codex", auth_type="oauth",
+                                         browser=not args.no_browser, no_browser=args.no_browser))
+        return
+    command = {"agy": "agy", "antigravity": "agy", "claude": "claude"}[args.provider]
+    if command == "claude" and args.no_browser:
+        raise SystemExit("Claude Code manages its own browser login. Omit --no-browser.")
+    executable = resolve_external_process_command(command)
+    if not executable:
+        raise SystemExit(f"Install the official {command} CLI before signing in.")
+    argv = ["auth", "login"] if command == "claude" else ["login"]
+    if args.no_browser:
+        argv.append("--no-browser")
+    print(f"Signing in to {command}. Its CLI keeps the credentials. Hermes model settings stay unchanged.", flush=True)
+    try:
+        status = subprocess.run([executable, *argv], check=False, timeout=600).returncode
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit(f"{command} login timed out after 10 minutes.") from exc
+    except OSError as exc:
+        raise SystemExit(f"Cannot launch {command}: {exc}") from exc
+    if status:
+        raise SystemExit(status)
+
+
 _AUTH_ACTIONS = {
+    "login": auth_login_command,
     "accounts": auth_accounts_command,
     "add": auth_add_command, "list": auth_list_command, "remove": auth_remove_command,
     "reset": auth_reset_command, "priority": auth_priority_command, "refresh": auth_refresh_command, "status": auth_status_command,

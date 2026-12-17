@@ -56,6 +56,17 @@ The map uses relative paths and SHA-256 digests. Any extra, missing or
 changed file fails the case. Empty directories and permissions are outside
 the comparison. Keep the report outside OUT. Use trusted, static fixtures.
 
+Use `allowed_memory` to enumerate every ID a case may retrieve, including
+the required IDs. Any other recall fails the isolation check. To check
+claims independently of the final answer, put `expected_claims` in the
+held-out oracle and `claims` in both runs. Use opaque IDs assigned by an
+independent reviewer or extractor. The scorer compares exact sets. It
+cannot detect facts the extractor missed. Empty sets are valid.
+
+Run `python -m unittest evals.evo_skills.test_recall` to replay the offline
+controls for cross-profile retrieval, restricted recall, invented claims
+and omissions. The weekly workflow exercises the verifier without model calls.
+
 For memory tasks, add `"required_memory": ["decision-1", "correction-2"]`
 and/or `"forbidden_memory": ["other-profile-3"]` to an oracle row. Record
 `"recalled_memory"` in both arms from the IDs actually exposed to the

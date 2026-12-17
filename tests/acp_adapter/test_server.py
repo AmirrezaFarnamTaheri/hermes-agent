@@ -1,7 +1,6 @@
 """Tests for acp_adapter.server — HermesACPAgent ACP server."""
 
 import asyncio
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, AsyncMock, patch
 
@@ -636,11 +635,11 @@ class TestRegisterSessionMcpServers:
 
 
     @pytest.mark.asyncio
-    async def test_registers_stdio_servers(self, agent, mock_manager):
+    async def test_registers_stdio_servers(self, agent, mock_manager, tmp_path):
         """McpServerStdio servers are converted and passed to register_mcp_servers."""
         from acp.schema import McpServerStdio, EnvVariable
 
-        state = mock_manager.create_session(cwd="/tmp")
+        state = mock_manager.create_session(cwd=str(tmp_path))
         # Give the mock agent the attributes _register_session_mcp_servers reads
         state.agent.enabled_toolsets = ["hermes-acp"]
         state.agent.disabled_toolsets = None
@@ -672,7 +671,7 @@ class TestRegisterSessionMcpServers:
         assert cfg["args"] == ["--flag"]
         assert cfg["env"] == {"KEY": "val"}
         # Registration runs under the session's logical cwd so IDE-provided stdio servers spawn there.
-        assert pinned_cwd["value"] == Path("/tmp")
+        assert pinned_cwd["value"] == tmp_path
 
 
     @pytest.mark.asyncio

@@ -9,6 +9,9 @@ def build_auth_parser(subparsers, *, cmd_auth: Callable) -> None:
     """Attach the ``auth`` subcommand to ``subparsers``."""
     auth_parser = subparsers.add_parser("auth", help="Manage pooled provider credentials")
     auth_subparsers = auth_parser.add_subparsers(dest="auth_action")
+    login = auth_subparsers.add_parser("login", help="Sign in to ChatGPT or launch Claude Code / Antigravity login")
+    login.add_argument("provider", choices=("chatgpt", "openai-codex", "claude", "agy", "antigravity"))
+    login.add_argument("--no-browser", action="store_true", help="Use manual login (ChatGPT or Antigravity)")
     accounts = auth_subparsers.add_parser("accounts", help="Inspect pooled accounts or change a routing preference")
     accounts.add_argument("operation", choices=("list", "refresh", "switch", "clear", "undo"), nargs="?", default="list")
     accounts.add_argument("provider", nargs="?")

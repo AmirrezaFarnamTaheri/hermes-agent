@@ -10,7 +10,9 @@ attempt error it recovered from (a retried timeout, a fallback past a 429).
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Callable
+
+from agent.run_budget import RunBudgetExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -58,3 +60,22 @@ def error_class(error: BaseException, *, provider: str = "", model: str = "") ->
     except Exception:
         logger.debug("Auxiliary error classification failed", exc_info=True)
         return "unknown"
+
+
+def outcome(call: Callable[..., Any], *args: Any, **kwargs: Any) -> tuple[Any, Exception | None]:
+    """``(result, None)`` or ``(None, error)``: a failure handled after ``except`` ends never chains into the next."""
+    try:
+        return call(*args, **kwargs), None
+    except RunBudgetExceeded:
+        raise
+    except Exception as exc:  # health: allow BLE001 -- returned to the caller, which classifies and re-raises it
+        return None, exc
+
+
+async def aoutcome(awaitable: Any) -> tuple[Any, Exception | None]:
+    try:
+        return await awaitable, None
+    except RunBudgetExceeded:
+        raise
+    except Exception as exc:  # health: allow BLE001 -- returned to the caller, which classifies and re-raises it
+        return None, exc

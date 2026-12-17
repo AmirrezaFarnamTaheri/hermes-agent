@@ -211,12 +211,12 @@ class ConnectorClient:
             toolkit=toolkit, tool=tool, filename=filename, mimetype=mimetype, size=size,
         ).model_dump(by_alias=True)
         reply = self._post(wire.CONNECTOR_FILE_UPLOAD_PATH, body, retries=0,
-                           on_dispatch=lambda: require_connector(toolkit))
+                           on_dispatch=lambda: require_connector(toolkit, tool))
         return self._checked(wire.ConnectorFileUploadResponse, reply, "connector file upload").model_dump()
 
     def stage_files(self, request: wire.ConnectorFileStageRequest) -> wire.ConnectorFileStageResponse:
         reply = self._post(wire.CONNECTOR_FILE_STAGE_PATH, request.model_dump(by_alias=True),
-                           idempotency_key=str(uuid.uuid4()), on_dispatch=lambda: require_connector(request.toolkit))
+                           idempotency_key=str(uuid.uuid4()), on_dispatch=lambda: require_connector(request.toolkit, request.tool))
         return self._checked(wire.ConnectorFileStageResponse, reply, "connector stage")
 
     def put_file(self, url: str, headers: Mapping[str, str], body: Any) -> None:
@@ -314,7 +314,7 @@ class ConnectorClient:
         results: list[dict[str, Any]] = [{} for _ in planned]
         authorized: list[tuple[int, PlannedCall]] = []
         for idx, plan in enumerate(planned):
-            if denied := connector_denial(plan.connector):
+            if denied := connector_denial(plan.connector, tool=plan.tool):
                 results[idx] = {"data": None, "error": denied}
             else:
                 authorized.append((idx, plan))
@@ -379,7 +379,7 @@ class ConnectorClient:
             # Disk writes can block while another process changes profile access.
             if reservation:
                 for item in group:
-                    require_connector(item.connector)
+                    require_connector(item.connector, item.tool)
             attempted.update(positions)
 
         origin = self._endpoint_resolver()
@@ -439,7 +439,7 @@ class ConnectorClient:
         idempotency_key = str(uuid.uuid4())
 
         def authorize():
-            require_connector(plan.connector)
+            require_connector(plan.connector, plan.tool)
             if on_dispatch:
                 on_dispatch()
 
@@ -494,7 +494,7 @@ class ConnectorClient:
             nonlocal attempts
             cfg = load_config()
             for plan in planned:
-                if denied := connector_denial(plan.connector, cfg=cfg):
+                if denied := connector_denial(plan.connector, cfg=cfg, tool=plan.tool, dispatch=True):
                     raise ConnectorDenied(denied)
             attempts += 1
             if on_dispatch:

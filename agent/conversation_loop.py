@@ -19,7 +19,7 @@ from agent.agent_runtime_helpers_placeholders import hidden_interrupt_placeholde
 from agent.codex_responses_adapter import _summarize_user_message_for_log, extract_developer_prompt
 from agent.fast_mode import begin_turn as begin_fast_mode_turn
 from agent.iteration_budget import allows_another_model_call
-from agent.run_budget import RunBudgetExceeded
+from agent.run_budget import RunBudgetExceeded, turn_budget
 from agent.message_metadata import append_message, without_persistence_fields
 from agent.message_sanitization import _repair_tool_call_arguments, _sanitize_surrogates
 from agent.model_metadata import MINIMUM_CONTEXT_LENGTH, _estimate_tools_tokens_rough
@@ -1635,6 +1635,10 @@ def _turn_without_loop(agent: Any, s: _LoopState, block_message: str) -> Optiona
 def _codex_app_server_turn(agent: Any, s: Any) -> Optional[dict[str, Any]]:
     """The codex app-server's result for this turn, or None when its failure activated a fallback and the
     generic loop retries the same user turn."""
+    if getattr(agent, "_run_budget", None) is not None:
+        s.final_response = "Codex app-server cannot enforce the shared run budget."
+        s._turn_exit_reason = "run_budget_exhausted"
+        return _finalize_from_state(agent, s)
     # The codex thread takes no api_content sidecar and keeps every input, so only the spoken-reply
     # note rides it (the reply must be brief); per-turn pre_llm_call context would pile up there.
     user_input = s.user_message
@@ -1846,7 +1850,7 @@ def run_conversation(
     agent._voice_review_reasoning = None
     # Images attached natively to this user turn stay visible to vision_analyze for the turn, so
     # it does not embed the same pixels a second time into the same request (#76411).
-    with native_turn_images(user_message), observe_turn_completion(agent) as observation:
+    with turn_budget(agent), native_turn_images(user_message), observe_turn_completion(agent) as observation:
         try:
             result = _run_conversation_turn(
                 agent,
@@ -1879,7 +1883,10 @@ def run_conversation(
     if isinstance(result, dict):
         result["user_intervened"] = bool(getattr(agent, "_turn_user_intervened", False))
         if getattr(agent, "_run_budget", None) is not None:
-            result["run_budget"] = agent._run_budget.snapshot()
+            snapshot = agent._run_budget.snapshot()
+            if result.get("completed") and not getattr(agent, "_inherited_run_budget", None):
+                snapshot["cost_per_task_usd"] = snapshot["estimated_usd"]
+            result["run_budget"] = snapshot
     turn_tool_tally.export(agent, result)
     _close_durable_failed_turn(agent, result)
     from agent.reply_delivery import export_pending_reply

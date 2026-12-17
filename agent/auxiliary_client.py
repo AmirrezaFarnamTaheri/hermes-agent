@@ -25,6 +25,8 @@ from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tu
 from urllib.parse import urlparse, parse_qs, urlunparse
 
 from agent.conversation_compression_deadline import compression_call_clock
+from agent.run_budget import auxiliary_attempt
+from agent.auxiliary_call_outcome import outcome as _outcome, aoutcome as _aoutcome
 from agent.local_prompt_progress import (
     PromptReadingClock, current_prompt_reading_hook, prompt_progress, prompt_reading_hook, with_prompt_progress)
 from agent import auxiliary_call_outcome, auxiliary_error_policy as aux_errors
@@ -2553,17 +2555,23 @@ def _provider_outcome(response: Any, error: Optional[Exception], judged: list) -
     raise error
 
 
-def _provider_callback(create: Callable[[dict[str, Any]], Any], judged: list) -> Callable[[dict[str, Any]], Any]:
+def _provider_callback(create: Callable[[dict[str, Any]], Any], judged: list, client: Any, provider: str | None, api_mode: str | None) -> Callable[[dict[str, Any]], Any]:
     def call(request: dict[str, Any]) -> Any:
         judged.clear()
-        return _provider_outcome(*_outcome(create, request), judged)
+        with auxiliary_attempt(client, provider, api_mode, request) as responses:
+            response = _provider_outcome(*_outcome(create, request), judged)
+            responses.append(response)
+            return response
     return call
 
 
-def _provider_callback_async(create: Callable[[dict[str, Any]], Any], judged: list) -> Callable[[dict[str, Any]], Any]:
+def _provider_callback_async(create: Callable[[dict[str, Any]], Any], judged: list, client: Any, provider: str | None, api_mode: str | None) -> Callable[[dict[str, Any]], Any]:
     async def call(request: dict[str, Any]) -> Any:
         judged.clear()
-        return _provider_outcome(*await _aoutcome(create(request)), judged)
+        with auxiliary_attempt(client, provider, api_mode, request) as responses:
+            response = _provider_outcome(*await _aoutcome(create(request)), judged)
+            responses.append(response)
+            return response
     return call
 
 
@@ -2583,7 +2591,7 @@ def _relay_sync_completion(
     relay_context["stream_provider"] = provider or relay_context.get("provider")
     judged: list[_ClassifiedAttempt] = []
     callback = _provider_callback(
-        create or (lambda request: _create_with_progress(client, request, task, provider=provider or "")), judged)
+        create or (lambda request: _create_with_progress(client, request, task, provider=provider or "")), judged, client, provider, api_mode)
     route = _relay_auxiliary_metadata(provider=provider, api_mode=api_mode)
     # Isolate only the provider callback so the owning thread can unwind its lease/DB
     # transaction on hard cancel without touching the shared client.
@@ -2620,7 +2628,7 @@ async def _relay_async_completion(
     task = (_RELAY_AUX_CALL_CONTEXT.get() or {}).get("task")
     judged: list[_ClassifiedAttempt] = []
     callback = _provider_callback_async(
-        create or (lambda request: _acreate_with_progress(client, request, task, provider=provider or "")), judged)
+        create or (lambda request: _acreate_with_progress(client, request, task, provider=provider or "")), judged, client, provider, api_mode)
     route = _relay_auxiliary_metadata(provider=provider, api_mode=api_mode)
     if route is None:
         return await callback(kwargs)
@@ -2652,7 +2660,11 @@ def _relay_sync_stream(
     kwargs = prepare_chat_messages(client, kwargs)
     # The bypass runs inside the provider callback, AFTER Relay has seen (and possibly
     # rewritten) the real conversation; applying it to `kwargs` would hand Relay an empty one.
-    create = lambda request: client.chat.completions.create(**bypass_chat_sdk_request_transform(request, client))
+    def create(request):
+        with auxiliary_attempt(client, provider, api_mode, request) as responses:
+            response = client.chat.completions.create(**bypass_chat_sdk_request_transform(request, client))
+            responses.append(response)
+            return response
     route = _relay_auxiliary_metadata(provider=provider, api_mode=api_mode)
     if route is None:
         return create(kwargs)
@@ -7247,21 +7259,6 @@ def _prepare_aux_request(
         client, final_model, kwargs, resolved_provider, request_provider, resolved_model,
         resolved_base_url, resolved_api_key, resolved_api_mode, effective_timeout,
         effective_extra_body, base_info)
-
-
-def _outcome(call: Callable[..., Any], *args: Any, **kwargs: Any) -> tuple[Any, Optional[Exception]]:
-    """``(result, None)`` or ``(None, error)``: a failure handled after ``except`` ends never chains into the next."""
-    try:
-        return call(*args, **kwargs), None
-    except Exception as exc:  # health: allow BLE001 -- returned to the caller, which classifies and re-raises it
-        return None, exc
-
-
-async def _aoutcome(awaitable: Any) -> tuple[Any, Optional[Exception]]:
-    try:
-        return await awaitable, None
-    except Exception as exc:  # health: allow BLE001 -- returned to the caller, which classifies and re-raises it
-        return None, exc
 
 
 class _LadderStep(NamedTuple):

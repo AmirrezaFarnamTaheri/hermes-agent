@@ -156,7 +156,7 @@ def budget_for_context_window(context_length: int | None) -> BudgetConfig:
     return BudgetConfig(
         default_result_size=max(_MIN_RESULT_SIZE_CHARS, min(int(window_chars * _PER_RESULT_WINDOW_FRACTION), DEFAULT_RESULT_SIZE_CHARS)),
         turn_budget=max(_MIN_TURN_BUDGET_CHARS, min(int(window_chars * _PER_TURN_WINDOW_FRACTION), DEFAULT_TURN_BUDGET_CHARS)),
-        preview_size=DEFAULT_PREVIEW_SIZE_CHARS,
+        preview_size=max(800, min(window_chars // 100, DEFAULT_PREVIEW_SIZE_CHARS)),
         mcp_result_size=mcp_result_size,
     )
 
@@ -885,6 +885,9 @@ _DIAGNOSTIC = re.compile(
 )
 
 
+_DIFF_HEADER = re.compile(r"^diff --git ", re.MULTILINE)
+
+
 def _fold_repeats(window: str) -> str:
     parts = []
     for line, copies in groupby(window.splitlines(keepends=True)):
@@ -895,16 +898,19 @@ def _fold_repeats(window: str) -> str:
 
 
 def _diagnostic_excerpt(output: str, start: int, end: int, budget: int) -> str:
-    """Keep distinct error lines in source order without splitting the entire archive."""
+    """Keep distinct diagnostics or Git paths without splitting the entire archive."""
     if budget < 96:
         return ""
     lines = []
-    for match in _DIAGNOSTIC.finditer(output, start, end):
+    pattern = _DIFF_HEADER if output.startswith("diff --git ") else _DIAGNOSTIC
+    for match in pattern.finditer(output, start, end):
         left = output.rfind("\n", max(start, match.start() - 96), match.start()) + 1
         left = max(left, start, match.start() - 96)
         limit = min(end, left + 240)
         right = output.find("\n", match.end(), limit)
         line = output[left:right if right >= 0 else limit].strip()
+        if pattern is _DIFF_HEADER:
+            line = line.removeprefix("diff --git ")
         if line in lines:
             continue
         if len(line) + 1 > budget:
@@ -953,7 +959,8 @@ def _head_tail_preview(page: _Pageable, max_chars: int):
     # Neutral on purpose: the inline fallback for a failed save reuses this preview.
     marker = f"\n[... {hidden:,} chars elided ...]\n"
     if excerpt:
-        marker += f"[Diagnostic excerpts]\n{excerpt}[Tail]\n"
+        label = "Changed files" if output.startswith("diff --git ") else "Diagnostic excerpts"
+        marker += f"[{label}]\n{excerpt}[Tail]\n"
     return f"{lead}{head}{marker}{tail}", True
 
 

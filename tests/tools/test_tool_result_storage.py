@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 from tools.results import (
     DEFAULT_PREVIEW_SIZE_CHARS,
     BudgetConfig,
+    budget_for_context_window,
 )
 from tools.results import (
     PERSISTED_OUTPUT_TAG,
@@ -820,6 +821,18 @@ class TestMcpEnvelopeSpillover:
 
         assert PERSISTED_OUTPUT_TAG in msgs[0]["content"]
         assert (get_spillover_dir() / "tc_budget_mcp.txt").read_text(encoding="utf-8") == markdown
+
+    def test_small_window_diff_preview_names_buried_files_and_preserves_patch(self):
+        config = budget_for_context_window(8192)
+        assert 0 < config.preview_size < budget_for_context_window(200000).preview_size
+        output = "".join(f"diff --git a/item{i}.txt b/item{i}.txt\n"
+                         + "".join(f"+record {n}\n" for n in range(500)) for i in range(5))
+        result = maybe_persist_tool_result(
+            content=json.dumps({"output": output, "exit_code": 0}),
+            tool_name="terminal", tool_use_id="tc_diff", threshold=3000, config=config)
+        assert "[Changed files]" in result
+        assert all(f"item{i}.txt" in result for i in range(5))
+        assert output in (get_spillover_dir() / "tc_diff.txt").read_text(encoding="utf-8")
 
     @pytest.mark.parametrize("size", [750, 1500])
     def test_preview_keeps_buried_diagnostics_and_recovers_repeated_lines(self, size):

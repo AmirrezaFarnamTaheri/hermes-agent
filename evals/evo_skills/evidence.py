@@ -43,7 +43,7 @@ def _manifest(row: dict) -> dict:
 def _ids(row: dict, field: str) -> set[str]:
     items = row.get(field)
     if not isinstance(items, list) or any(not isinstance(item, str) or not item.strip() for item in items):
-        raise ValueError(f"Expected {field} list of opaque memory IDs")
+        raise ValueError(f"Expected {field} list of opaque IDs")
     return set(items)
 
 
@@ -51,12 +51,25 @@ def failures(case: dict, run: dict) -> list[str]:
     errors = []
     if "workspace" in case and _manifest(case) != _manifest(run):
         errors.append("workspace")
-    if "required_memory" in case or "forbidden_memory" in case:
+    if "expected_claims" in case:
+        expected = _ids(case, "expected_claims")
+        claims = _ids(run, "claims")
+        if claims - expected:
+            errors.append("unsupported_claim")
+        if expected - claims:
+            errors.append("missing_claim")
+    if any(field in case for field in ("required_memory", "forbidden_memory", "allowed_memory")):
         required = _ids(case, "required_memory") if "required_memory" in case else set()
         forbidden = _ids(case, "forbidden_memory") if "forbidden_memory" in case else set()
         if required & forbidden:
             raise ValueError("A memory cannot be both required and forbidden")
         observed = _ids(run, "recalled_memory")
+        if "allowed_memory" in case:
+            allowed = _ids(case, "allowed_memory")
+            if required - allowed or forbidden & allowed:
+                raise ValueError("Inconsistent memory allowlist")
+            if observed - allowed - forbidden:
+                errors.append("foreign_memory")
         if required - observed:
             errors.append("missing_memory")
         if forbidden & observed:

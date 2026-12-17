@@ -138,7 +138,7 @@ def _upload(client, request, source, device):
     staged = stage(client, request)
     if staged.uploads:
         if not source.local:
-            require_connector(request.toolkit)
+            require_connector(request.toolkit, request.tool)
             device({"operation": "upload", "path": source.field.value, "mode": source.field.mode,
                     "uploads": [item.model_dump(by_alias=True) for item in staged.uploads]})
         else:
@@ -205,7 +205,7 @@ def prepare(client, plan: PlannedCall, task: str, stack: ExitStack) -> PreparedC
     sources = [_source(f, task, device) for f in fields if f.kind == "upload"]
     requests = [_request(plan, source) for source in sources]
     for source, request in zip(sources, requests, strict=True):
-        if denied := connector_denial(plan.connector):
+        if denied := connector_denial(plan.connector, tool=plan.tool):
             raise ToolGatewayError(denied["message"], code=denied["code"])
         _parent(args, source.field)[source.field.path[-1]] = _upload(client, request, source, device)
     return PreparedCall(replace(plan, arguments=args), target, device, tuple(p for s in sources for p in s.skipped))
@@ -257,7 +257,7 @@ def execute_with_files(client, planned: list[PlannedCall], task_id: str | None) 
     runnable = []
     with ExitStack() as stack:
         for slot, plan in enumerate(planned):
-            if denied := connector_denial(plan.connector):
+            if denied := connector_denial(plan.connector, tool=plan.tool):
                 results[slot] = {"data": None, "error": denied}  # refused before any file is staged or the call is sent
                 continue
             try:
@@ -268,7 +268,7 @@ def execute_with_files(client, planned: list[PlannedCall], task_id: str | None) 
             return results
         authorized = []
         for slot, call in runnable:
-            if denied := connector_denial(call.plan.connector):
+            if denied := connector_denial(call.plan.connector, tool=call.plan.tool):
                 results[slot] = {"data": None, "error": denied}
             else:
                 authorized.append((slot, call))

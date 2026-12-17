@@ -19,7 +19,6 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from agent.conversation_compression import recover_rotated_compression_session
 from agent.iteration_budget import IterationBudget
-from agent.run_budget import RunBudget
 from agent.memory_context import build_memory_context_block, sanitize_context
 from agent.memory_provider import is_trivial_prompt
 from session_rules.turns import VOICE_ASIDE_DISPLAY_METADATA_KEY, flatten_message_text
@@ -738,9 +737,6 @@ def _reset_per_turn_agent_state(agent: Any) -> None:
         agent._replay_startup_warnings()
 
     agent.iteration_budget = IterationBudget(agent.max_iterations)
-    agent._run_budget = getattr(agent, "_inherited_run_budget", None) or RunBudget.from_limits(
-        getattr(agent, "run_budget_tokens", None), getattr(agent, "run_budget_usd", None),
-    )
     # Wall-clock run budget: stamped only when configured (one wrap-up notice per run).
     agent._run_budget_started_at = (
         time.time() if getattr(agent, "run_budget_seconds", None) else None

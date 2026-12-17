@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
+from contextlib import contextmanager
+from contextvars import ContextVar
+from types import SimpleNamespace
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -24,6 +28,8 @@ class RunBudget:
         self._tokens = self._pending_tokens = 0
         self._usd = self._pending_usd = Decimal(0)
         self._lock = threading.Lock()
+        self._owner_pid = os.getpid()
+        self._failed_attempts = 0
 
     @classmethod
     def from_limits(cls, tokens: int | None, usd: float | None) -> RunBudget | None:
@@ -54,7 +60,11 @@ class RunBudget:
         ).amount_usd
 
     def _reserve(self, tokens: int, usd: Decimal) -> None:
+        if os.getpid() != self._owner_pid:
+            raise RunBudgetExceeded("A forked worker cannot spend a copied run budget.")
         with self._lock:
+            if self._failed_attempts >= 5:
+                raise RunBudgetExceeded("Five consecutive model attempts failed. Stopped the shared run.")
             if self.tokens is not None and self._tokens + self._pending_tokens + tokens > self.tokens:
                 raise RunBudgetExceeded("Shared run token budget would be exceeded. Stopped before the model call.")
             if self.usd is not None and self._usd + self._pending_usd + usd > self.usd:
@@ -64,6 +74,14 @@ class RunBudget:
 
     def dispatch(self, agent: Any, request: dict, call: Callable[[], Any]) -> Any:
         """Hold estimated capacity across a single attempt without locking the network call."""
+        with self.attempt(agent, request) as responses:
+            verdict = call()
+            responses.append(verdict.response)
+            return verdict
+
+    @contextmanager
+    def attempt(self, agent: Any, request: dict) -> Iterator[list[Any]]:
+        """Hold one reservation across either a sync or async provider call."""
         # chat_completion_helpers imports turn_context, which constructs this ledger.
         from agent.chat_completion_helpers import estimate_request_context_tokens
 
@@ -77,10 +95,10 @@ class RunBudget:
         self._reserve(estimate.total_tokens, price)
         tokens, cost = 0, Decimal(0)
         try:
-            verdict = call()
-            # Missing provider usage must not allow an unmetered retry loop.
+            responses: list[Any] = []
+            yield responses
             tokens, cost = estimate.total_tokens, price
-            response = verdict.response
+            response = responses[0]
             usage = normalize_usage(getattr(response, "usage", None), provider=agent.provider, api_mode=agent.api_mode)
             if usage.total_tokens > 0:
                 tokens = usage.total_tokens
@@ -89,10 +107,41 @@ class RunBudget:
                     cost = actual
             logger.info("Run budget session=%s model=%s tokens=%d usd=%s", agent.session_id,
                         agent.model, tokens, cost if self.usd is not None else "untracked")
-            return verdict
         finally:
             with self._lock:
+                self._failed_attempts = 0 if responses else self._failed_attempts + 1
                 self._pending_tokens -= estimate.total_tokens
                 self._pending_usd -= price
                 self._tokens += tokens
                 self._usd += cost
+
+_active: ContextVar[RunBudget | None] = ContextVar("active_run_budget", default=None)
+
+
+@contextmanager
+def turn_budget(agent: Any) -> Iterator[None]:
+    budget = getattr(agent, "_inherited_run_budget", None) or _active.get() or RunBudget.from_limits(
+        getattr(agent, "run_budget_tokens", None), getattr(agent, "run_budget_usd", None),
+    )
+    agent._run_budget = budget
+    token = _active.set(budget)
+    try:
+        yield
+    finally:
+        _active.reset(token)
+
+
+@contextmanager
+def auxiliary_attempt(client: Any, provider: str | None, api_mode: str | None,
+                      request: dict) -> Iterator[list[Any]]:
+    budget = _active.get()
+    if budget is None:
+        yield []
+        return
+    if request.get("stream"):
+        raise RunBudgetExceeded("Raw auxiliary streams cannot settle a shared run budget.")
+    route = SimpleNamespace(model=request.get("model", ""), provider=provider or "",
+                            base_url=str(getattr(client, "base_url", "") or ""),
+                            api_mode=api_mode or "chat_completions", session_id="auxiliary")
+    with budget.attempt(route, request) as responses:
+        yield responses

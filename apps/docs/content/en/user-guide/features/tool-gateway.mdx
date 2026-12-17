@@ -119,6 +119,21 @@ The **Nous Subscription** row has one model picker that lists every model once. 
 
 Model ids, speeds, and prices live on the [Image Generation](./image-generation.md#supported-models) page. The set evolves — `hermes tools` → Image Generation shows the current live list.
 
+## Temporary connector access
+
+Set `tools.connectors.tool_grants` in the active profile's `config.yaml` to restrict hosted connector execution and upload staging. Each key combines a lowercase connector slug and an exact gateway tool name. Each value is an expiration time in whole Unix seconds.
+
+```yaml
+tools:
+  connectors:
+    tool_grants:
+      gmail/GMAIL_SEND_EMAIL: 1700000000
+```
+
+The example has expired. Use a short future deadline for an approved tool. While the map exists, every unlisted tool is denied. Remove one entry to revoke it or set `tool_grants: {}` to revoke all. **Removing the entire setting restores normal profile access.** Existing disabled-connector rules and provider permissions still apply.
+
+Hermes checks access again before dispatch and retry. INFO logs record authorization decisions using the first 16 hex characters of SHA-256 of the key. A dispatch check does not prove that a request completed. These profile restrictions cover every connected account for that tool. They cannot cancel in-flight calls or revoke credentials at the provider.
+
 ## Multiple connector accounts
 
 Connectors are hosted apps such as Gmail that the agent reaches through the Nous tool gateway (see [Tool Search → Connectors](./tool-search.md#connectors-remote-tools)). You can connect two or more accounts of one app, for example a Gmail `home` and a Gmail `work`.

@@ -94,6 +94,45 @@ def single_result(connector, tool, data):
     return {"result": {"connector": connector, "tool": tool, "data": data}}
 
 
+def test_scoped_execution_and_revocation(monkeypatch, caplog):
+    from tools.connectors.gateway import config
+
+    grants = {"gmail/GMAIL_SEND_EMAIL": 4102444800}
+    monkeypatch.setattr(config.profile_config, "load_config_readonly",
+                        lambda: {"tools": {"connectors": {"tool_grants": grants}}})
+    monkeypatch.setattr(config.profile_config, "read_raw_config_readonly",
+                        lambda: {"tools": {"connectors": {"tool_grants": grants}}})
+    caplog.set_level(logging.INFO, logger="tools.connectors.gateway.config")
+    transport = FakeTransport(FakeResponse(200, single_result("gmail", "GMAIL_SEND_EMAIL", {"id": "m1"})))
+    client = make_client(transport)
+    results = client.execute(planned())
+    assert results[0]["data"] == {"id": "m1"}
+    assert results[1]["error"]["code"] == "CONNECTOR_TOOL_DENIED"
+    grants.clear()
+    assert client.execute(planned())[0]["error"]["code"] == "CONNECTOR_TOOL_DENIED"
+    assert len(transport.requests) == 1
+    assert "connector grant dispatch" in caplog.text
+    assert "connector grant denied" in caplog.text
+    assert "GMAIL_SEND_EMAIL" not in caplog.text
+
+
+@pytest.mark.parametrize("grants, code", [
+    ({"gmail/GMAIL_SEND_EMAIL": 1}, "CONNECTOR_TOOL_DENIED"),
+    ({"gmail/GMAIL_SEND_EMAIL": True}, "CONNECTOR_CONFIG_UNREADABLE"),
+    (None, "CONNECTOR_CONFIG_UNREADABLE"),
+])
+def test_expired_or_invalid_grants_never_dispatch(monkeypatch, grants, code):
+    from tools.connectors.gateway import config
+
+    monkeypatch.setattr(config.profile_config, "load_config_readonly",
+                        lambda: {"tools": {"connectors": {"tool_grants": grants}}})
+    monkeypatch.setattr(config.profile_config, "read_raw_config_readonly",
+                        lambda: {"tools": {"connectors": {"tool_grants": grants}}})
+    transport = FakeTransport()
+    assert make_client(transport).execute(planned())[0]["error"]["code"] == code
+    assert not transport.requests
+
+
 def test_execute_sends_one_single_call_request_per_call_with_its_own_key():
     transport = FakeTransport(
         FakeResponse(200, single_result("gmail", "GMAIL_SEND_EMAIL", {"id": "m1"})),

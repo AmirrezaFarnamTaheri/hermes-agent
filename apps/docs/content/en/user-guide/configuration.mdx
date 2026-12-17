@@ -1520,8 +1520,13 @@ A denied request ends that turn with `run_budget_exhausted`. The turn result
 includes a `run_budget` snapshot of charged and pending tokens and, when
 enabled, estimated USD. These are admission estimates. Unbounded outputs,
 tokenization differences, and provider-side charges can exceed the limit.
-Separate runtimes, auxiliary calls, tool fees and internal provider fan-out
-are outside this conversation-loop budget.
+Synchronous and asynchronous auxiliary completions in the turn context use
+the same budget. Raw auxiliary streams, copied ledgers in forked workers and
+Codex app-server turns are refused when limits are active. Five consecutive
+transport failures stop further admissions. A completed root turn reports
+`cost_per_task_usd` when USD tracking is enabled. Independent processes,
+background work without the turn context, tool fees and internal provider
+fan-out remain outside these limits.
 
 ## Wall-Clock Run Budget
 

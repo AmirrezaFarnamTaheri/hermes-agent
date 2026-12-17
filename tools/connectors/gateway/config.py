@@ -5,7 +5,9 @@ Availability fails closed; the gateway remains authoritative for entitlement and
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
@@ -40,6 +42,7 @@ class ConnectorConfig:
     # Hosted apps this profile (agent) may not see or call, though the account has them connected.
     disabled_connectors: frozenset[str] = frozenset()
     config_unreadable: bool = False
+    tool_grants: Optional[dict[str, int]] = None
 
     @classmethod
     def from_raw(cls, raw: Any) -> ConnectorConfig:
@@ -49,6 +52,9 @@ class ConnectorConfig:
         if isinstance(raw, bool):
             return cls(enabled=raw)
         if isinstance(raw, dict):
+            grants = raw.get("tool_grants")
+            if "tool_grants" in raw and not _valid_grants(grants):
+                return cls(enabled=False, config_unreadable=True)
             enabled = str(raw.get("enabled", True)).strip().lower()
             off = raw.get("disabled_connectors", [])
             if isinstance(off, str):
@@ -56,8 +62,17 @@ class ConnectorConfig:
             if (enabled in _FALSE_STRINGS | {"true", "1", "yes", "on"}
                     and isinstance(off, list) and all(isinstance(item, str) for item in off)):
                 return cls(enabled=enabled not in _FALSE_STRINGS,
+                           tool_grants=grants,
                            disabled_connectors=frozenset(item.strip().lower() for item in off if item.strip()))
         return cls(enabled=False, config_unreadable=True)
+
+
+def _valid_grants(grants: Any) -> bool:
+    return isinstance(grants, dict) and all(
+        isinstance(key, str) and key.count("/") == 1 and all(key.split("/"))
+        and type(expiry) is int and expiry > 0
+        for key, expiry in grants.items()
+    )
 
 
 class ConnectorDenied(ToolGatewayError):
@@ -66,12 +81,13 @@ class ConnectorDenied(ToolGatewayError):
         self.denial = denial
 
 
-def require_connector(connector: str) -> None:
-    if denied := connector_denial(connector):
+def require_connector(connector: str, tool: Optional[str] = None) -> None:
+    if denied := connector_denial(connector, tool=tool, dispatch=True):
         raise ConnectorDenied(denied)
 
 
-def connector_denial(connector: Any, *, cfg: Optional[ConnectorConfig] = None) -> Optional[dict[str, str]]:
+def connector_denial(connector: Any, *, cfg: Optional[ConnectorConfig] = None,
+                     tool: Optional[str] = None, dispatch: bool = False) -> Optional[dict[str, str]]:
     """Return an error payload dict when *connector* is not authorized to run, else ``None``."""
     resolved = cfg if cfg is not None else load_config()
     name = str(connector or "").strip()
@@ -98,6 +114,15 @@ def connector_denial(connector: Any, *, cfg: Optional[ConnectorConfig] = None) -
             "hint": "Do not retry under any other name. Only the user can turn it on for this agent, "
                     "in its Connections settings.",
         }
+    if tool is not None and resolved.tool_grants is not None:
+        scope = f"{slug}/{tool}"
+        allowed = resolved.tool_grants.get(scope, 0) > time.time()
+        if dispatch or not allowed:
+            logger.info("connector grant %s scope=%s", "dispatch" if allowed else "denied",
+                        hashlib.sha256(scope.encode()).hexdigest()[:16])
+        if not allowed:
+            return {"code": "CONNECTOR_TOOL_DENIED", "connector": name,
+                    "message": "No active tool grant for this profile. Do not retry."}
     return None
 
 
@@ -150,7 +175,13 @@ def load_config() -> ConnectorConfig:
         if isinstance(cfg, dict) and not isinstance(cfg, FailedConfigRead):
             tools = cfg.get("tools", {})
             if isinstance(tools, dict) and tools.get("connectors", True) is not None:
-                return ConnectorConfig.from_raw(tools.get("connectors"))
+                settings = tools.get("connectors")
+                raw_settings = tools_raw.get("connectors")
+                if isinstance(raw_settings, dict) and "tool_grants" in raw_settings:
+                    if not isinstance(settings, dict):
+                        return ConnectorConfig(enabled=False, config_unreadable=True)
+                    settings = {**settings, "tool_grants": raw_settings["tool_grants"]}
+                return ConnectorConfig.from_raw(settings)
     except Exception as exc:  # health: allow BLE001 -- backend exceptions must deny access without logging raw profile text
         logger.warning("Cannot read connector policy (%s)", type(exc).__name__)
     return ConnectorConfig(enabled=False, config_unreadable=True)

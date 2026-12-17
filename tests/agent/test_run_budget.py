@@ -427,3 +427,55 @@ def test_gemini_long_decode_scales_implicit_stale_timeout_by_hops(monkeypatch, t
     assert agent._compute_non_stream_stale_timeout(long_decode) == 600.0 * 8
     monkeypatch.setenv("HERMES_API_CALL_STALE_TIMEOUT", "120")
     assert agent._compute_non_stream_stale_timeout(long_decode) == 120.0
+
+
+def test_auxiliary_calls_share_turn_reservations_and_reset():
+    import asyncio
+    from types import SimpleNamespace
+    from agent.auxiliary_client import _relay_async_completion, _relay_sync_completion
+    from agent.run_budget import RunBudgetExceeded, turn_budget
+
+    owner = SimpleNamespace(run_budget_tokens=150)
+    client = SimpleNamespace()
+    request = {"model": "gpt-4o", "messages": [{"role": "user", "content": "hello"}], "max_tokens": 40}
+    response = SimpleNamespace(usage={"prompt_tokens": 55, "completion_tokens": 10})
+
+    async def create(_):
+        return response
+
+    with turn_budget(owner):
+        _relay_sync_completion(client, request, provider="openai", create=lambda _: response)
+        asyncio.run(_relay_async_completion(client, request, provider="openai", create=create))
+        assert owner._run_budget.snapshot()["tokens"] == 130
+        with pytest.raises(RunBudgetExceeded):
+            _relay_sync_completion(client, request, provider="openai", create=lambda _: pytest.fail("overspent"))
+    assert _relay_sync_completion(client, request, provider="openai", create=lambda _: response) is response
+
+
+def test_repeated_transport_failures_stop_shared_dispatch():
+    from types import SimpleNamespace
+    from agent.run_budget import RunBudget, RunBudgetExceeded
+
+    budget = RunBudget(tokens=100)
+    owner = SimpleNamespace(provider="openai", model="gpt-4o")
+    for _ in range(5):
+        with pytest.raises(TimeoutError):
+            budget.dispatch(owner, {}, lambda: (_ for _ in ()).throw(TimeoutError()))
+    with pytest.raises(RunBudgetExceeded, match="consecutive"):
+        budget.dispatch(owner, {}, lambda: pytest.fail("retry loop"))
+
+
+def test_nested_turn_uses_remaining_budget_when_usage_is_missing():
+    from types import SimpleNamespace
+    from agent.run_budget import RunBudgetExceeded, turn_budget
+
+    root = SimpleNamespace(run_budget_tokens=100)
+    nested = SimpleNamespace(provider="openai", api_mode="chat_completions", model="gpt-4o", session_id="child")
+    request = {"max_tokens": 70}
+    with turn_budget(root):
+        with turn_budget(nested):
+            nested._run_budget.dispatch(nested, request, lambda: SimpleNamespace(response=SimpleNamespace()))
+        assert root._run_budget.snapshot()["tokens"] >= 70
+        assert root._run_budget.snapshot()["reserved_tokens"] == 0
+        with pytest.raises(RunBudgetExceeded):
+            root._run_budget.dispatch(nested, request, lambda: pytest.fail("overspent"))
