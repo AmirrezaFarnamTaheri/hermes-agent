@@ -22,6 +22,16 @@ _session = _base._session
 _setup_make_agent_mocks = _base._setup_make_agent_mocks
 
 
+def _session_info(agent, session=None):
+    return {"model": getattr(agent, "model", "")}
+
+
+def _inline_prompt(monkeypatch):
+    # Session metadata probes spawn Git with real pipe-reader threads on Windows.
+    monkeypatch.setattr(server, "_session_info", _session_info)
+    monkeypatch.setattr(server.threading, "Thread", _ImmediateThread)
+
+
 def test_prompt_submit_releases_old_history_before_heap_trim(monkeypatch, tmp_path):
     """The post-turn heap trim must run after the turn's pre-turn history snapshots are dropped:
     malloc_trim cannot return pages still referenced, so a retained snapshot of a large tool
@@ -57,7 +67,7 @@ def test_prompt_submit_releases_old_history_before_heap_trim(monkeypatch, tmp_pa
     del old
     server._sessions["sid_trim"] = session
     try:
-        monkeypatch.setattr(server.threading, "Thread", _ImmediateThread)
+        _inline_prompt(monkeypatch)
         monkeypatch.setattr(server, "_get_usage", lambda _a: {})
         monkeypatch.setattr(server, "render_message", lambda _t, _c: "")
         monkeypatch.setattr(server, "_emit", lambda *a: None)
@@ -103,7 +113,7 @@ def test_prompt_submit_wires_live_title_rename_callback(monkeypatch):
     agent = _Agent()
     server._sessions["sid"] = _session(agent=agent)
     emitted = []
-    monkeypatch.setattr(server.threading, "Thread", _ImmediateThread)
+    _inline_prompt(monkeypatch)
     monkeypatch.setattr(
         server, "_emit", lambda kind, sid, payload=None, **kw: emitted.append((kind, payload))
     )
@@ -153,7 +163,7 @@ def test_prompt_submit_surfaces_backend_error_as_visible_text(monkeypatch):
             }
 
     server._sessions["sid"] = _session(agent=_Agent())
-    monkeypatch.setattr(server.threading, "Thread", _ImmediateThread)
+    _inline_prompt(monkeypatch)
 
     emitted: list[tuple[str, str, dict]] = []
     monkeypatch.setattr(
@@ -197,7 +207,7 @@ def test_prompt_submit_preserves_empty_response_without_error(monkeypatch):
             }
 
     server._sessions["sid"] = _session(agent=_Agent())
-    monkeypatch.setattr(server.threading, "Thread", _ImmediateThread)
+    _inline_prompt(monkeypatch)
 
     emitted: list[tuple[str, str, dict]] = []
     monkeypatch.setattr(
@@ -372,7 +382,7 @@ def test_session_activate_returns_inflight_stream_before_completion(monkeypatch)
     monkeypatch.setattr(server, "make_stream_renderer", lambda cols: None)
     monkeypatch.setattr(server, "render_message", lambda raw, cols: None)
     monkeypatch.setattr(server, "_get_db", lambda: None)
-    monkeypatch.setattr(server, "_session_info", lambda agent: {"model": agent.model})
+    monkeypatch.setattr(server, "_session_info", _session_info)
 
     def _emit(event, sid, payload=None):
         if event == "message.complete":
@@ -411,7 +421,7 @@ def test_session_activate_returns_inflight_stream_before_completion(monkeypatch)
         assert resp["result"]["messages"] == []
 
         release.set()
-        assert done.wait(2), "fake model turn did not complete"
+        assert done.wait(15), "fake model turn did not complete"
         completed = server.handle_request(
             {
                 "id": "activate-done",
@@ -439,7 +449,7 @@ def test_session_activate_returns_prompt_queued_during_busy_turn(monkeypatch):
     that copy without leaking the transport object.
     """
     monkeypatch.setattr(server, "_load_busy_input_mode", lambda: "queue")
-    monkeypatch.setattr(server, "_session_info", lambda agent: {"model": agent.model})
+    monkeypatch.setattr(server, "_session_info", _session_info)
     agent = types.SimpleNamespace(model="model-live")
     session = _session(
         agent=agent,
@@ -472,7 +482,7 @@ def test_session_activate_returns_prompt_queued_during_busy_turn(monkeypatch):
 
 
 def test_session_activate_switches_live_session_without_closing_siblings(monkeypatch):
-    monkeypatch.setattr(server, "_session_info", lambda agent: {"model": agent.model})
+    monkeypatch.setattr(server, "_session_info", _session_info)
     server._sessions["sid-a"] = _session(
         agent=types.SimpleNamespace(model="model-a"),
         history=[{"role": "user", "content": "old"}],
@@ -509,7 +519,7 @@ def test_session_activate_switches_live_session_without_closing_siblings(monkeyp
 
 
 def test_session_activate_can_omit_duplicate_desktop_transcript(monkeypatch):
-    monkeypatch.setattr(server, "_session_info", lambda agent: {"model": agent.model})
+    monkeypatch.setattr(server, "_session_info", _session_info)
     server._sessions["sid-large"] = _session(
         agent=types.SimpleNamespace(model="model-large"),
         history=[

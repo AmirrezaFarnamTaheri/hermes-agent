@@ -64,6 +64,13 @@ def switch_deferred_by_reset(agent, reason: FailoverReason | None, reset_at) -> 
     return True
 
 
+def reset_cooldown_on_route_change(agent) -> None:
+    """Compare against the previous primary before switch_model replaces its snapshot."""
+    if not _on_primary_route(agent):
+        agent._rate_limited_until = 0
+        agent._rate_limit_backoff_count = 0
+
+
 def _on_primary_route(agent) -> bool:
     """True when the agent's live route IS the ``_primary_runtime`` snapshot: provider, model and
     endpoint, the triple that keys a fallback entry (``_fallback_entry_key``). A provider name

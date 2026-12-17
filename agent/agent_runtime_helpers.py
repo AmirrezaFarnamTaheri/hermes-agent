@@ -1953,16 +1953,11 @@ def switch_model(
     # Publish the destination capability map only after every runtime setup above has succeeded.
     # Failed switches must leave the old map intact.
     agent.runtime_capabilities = destination_capabilities
-    # Reset the cross-turn stale-call circuit breaker; otherwise the latched streak keeps
-    # short-circuiting the freshly selected healthy provider.
+    # A stale-call streak must not short-circuit the newly selected provider.
     from agent.chat_completion_helpers import _reset_stale_streak
+    from agent.fallback_cooldown import reset_cooldown_on_route_change
     _reset_stale_streak(agent)
-    # The old primary snapshot is still installed. A deliberate switch must not carry
-    # either its deadline or its exponential backoff onto a different model/endpoint.
-    from agent.fallback_cooldown import _on_primary_route
-    if not _on_primary_route(agent):
-        agent._rate_limited_until = 0
-        agent._rate_limit_backoff_count = 0
+    reset_cooldown_on_route_change(agent)
     agent._primary_runtime = _build_primary_runtime_snapshot(agent, api_mode)
     _finish_switch(agent, new_provider, old_norm, new_norm)
     agent._reconcile_credits_after_switch()  # Nous credits lines leave with the Nous route
