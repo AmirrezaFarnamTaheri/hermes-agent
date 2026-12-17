@@ -217,6 +217,32 @@ def test_daily_budget_blocks_across_group_rolls_over_utc_and_reconciles(tmp_path
     assert p2.select().id == e1.id
 
 
+def test_budgeted_charges_survive_reload_before_cap(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    for key in ("OPENROUTER_API_KEY", "OPENROUTER_API_KEYS"):
+        monkeypatch.delenv(key, raising=False)
+    pool = load_pool("openrouter")
+    entry = pool.add_entry(_entry("k", "budgeted"))
+    pool.set_limits(entry.id, daily_budget_usd=1.0)
+    pool.record_usage(entry.id, cost_usd=0.25)
+    pool.record_usage(entry.id, cost_usd=0.30)
+    fresh = load_pool("openrouter")
+    snap = next(row for row in fresh.health_snapshots() if row.credential_id == entry.id)
+    assert snap.daily_spend_usd == pytest.approx(0.55)
+
+
+def test_equal_health_routes_away_from_pressured_quota_group():
+    pool = CredentialPool("openrouter", [
+        _entry("first", "first", extra={"quota_group": "team", "daily_budget_usd": 2.0}),
+        _entry("peer", "peer", extra={"quota_group": "team"}),
+        _entry("other", "other", extra={"daily_budget_usd": 1.0}),
+    ])
+    pool.set_strategy(STRATEGY_HEALTH_AWARE)
+    pool.record_usage("peer", cost_usd=1.80, persist=False)
+    pool.record_usage("other", cost_usd=0.20, persist=False)
+    assert pool.select().id == "other"
+
+
 def test_peer_relative_latency_and_capped_weight_dominance():
     # Healthy baseline weights [1, 100]: degraded key w=100 must NOT dominate healthy w=1.
     pool = CredentialPool(

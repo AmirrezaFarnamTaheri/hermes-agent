@@ -29,6 +29,7 @@
  */
 
 import { Button } from '@nous-research/ui/ui/components/button'
+import { ImageMarker } from './ImageMarker'
 import { Badge } from '@nous-research/ui/ui/components/badge'
 import { Card } from '@nous-research/ui/ui/components/card'
 
@@ -634,6 +635,8 @@ export function ChatSidebar({
           {STATE_LABEL[state]}
         </Badge>
       </Card>
+
+      <ImageMarker key={scopeKey} />
 
       {supportsReasoning && (
         <Card className="py-0">

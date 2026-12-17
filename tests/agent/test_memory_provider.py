@@ -341,6 +341,16 @@ class TestMemoryManager:
         finally:
             set_multiplex_active(was_multiplex)
 
+    def test_prefetch_consolidates_identical_blocks_without_merging_distinct_evidence(self):
+        manager = MemoryManager()
+        for name, result in (("builtin", "A"), ("archive", "A")):
+            provider = FakeMemoryProvider(name)
+            provider._prefetch_result = result
+            manager.add_provider(provider)
+        assert manager.prefetch_all("what do you know?") == "A"
+        provider._prefetch_result = "A\nsource B"
+        assert manager.prefetch_all("what do you know?") == "A\n\nA\nsource B"
+
     def test_prefetch_merges_results(self):
         mgr = MemoryManager()
         p1 = FakeMemoryProvider("builtin")

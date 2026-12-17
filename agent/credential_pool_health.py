@@ -18,6 +18,7 @@ from agent.credential_pool_admission import (
     LATENCY_TELEMETRY_KEYS,
     PoolAdmissionState,
     effective_group_limits,
+    entry_daily_budget_usd,
     entry_daily_spend_usd,
     entry_quota_group,
     get_pool_admission,
@@ -615,9 +616,27 @@ def reserve_probe_if_half_open(
         half_open_probes[entry.id] = cur_now
 
 
+def _budget_pressure(entries: list[Any], now: float) -> dict[str, float]:
+    """Compare UTC spend fractions only when every group has an explicit limit."""
+    spent: dict[tuple[str, str], float] = {}
+    limits: dict[tuple[str, str], float] = {}
+    groups = {}
+    for entry in entries:
+        group = entry_quota_group(entry)
+        key = ("group", group) if group else ("entry", entry.id)
+        groups[entry.id] = key
+        spent[key] = spent.get(key, 0.0) + entry_daily_spend_usd(entry, now=now)
+        limit = entry_daily_budget_usd(entry)
+        if limit is not None:
+            limits[key] = min(limits.get(key, limit), limit)
+    if len(limits) != len(spent):
+        return {}
+    return {entry_id: spent[key] / limits[key] for entry_id, key in groups.items()}
+
+
 def _health_aware_sort_key(
-    entry: Any, *, now: float, peer_baseline: float, eff_leases: dict[str, int],
-) -> tuple[float, float, float, int, int]:
+    entry: Any, *, now: float, peer_baseline: float, eff_leases: dict[str, int], pressure: float,
+) -> tuple[float, float, float, float, int, int]:
     """Composite routing key: squared health times capped weight boost over shared active leases."""
     health = compute_health_score(entry, now=now, latency_baseline_ms=peer_baseline)
     weight_boost = 1.0 + math.log2(entry_weight(entry))
@@ -627,6 +646,7 @@ def _health_aware_sort_key(
     eff_tps = _as_float(extra, "ewma_tps") or 0.0
     return (
         routing_score,
+        -pressure,
         -eff_lat,
         eff_tps,
         -int(getattr(entry, "request_count", 0) or 0),
@@ -656,6 +676,7 @@ def select_weighted_or_health(
     eff_leases = group_active_leases(all_entries or available, active_leases)
     if strategy == STRATEGY_HEALTH_AWARE:
         now = time.time()
+        pressure = _budget_pressure(all_entries or available, now)
         peer_latencies = [
             lat for e in available
             if (lat := (_as_float(e.extra, "ewma_ttft_ms") or _as_float(e.extra, "ewma_latency_ms"))) is not None
@@ -666,6 +687,7 @@ def select_weighted_or_health(
             available,
             key=lambda e: _health_aware_sort_key(
                 e, now=now, peer_baseline=peer_baseline, eff_leases=eff_leases,
+                pressure=pressure.get(e.id, 0.0),
             ),
         )
     if strategy == STRATEGY_LEAST_INFLIGHT:
@@ -957,7 +979,6 @@ class CredentialPoolHealthMixin:
             has_usage_metrics = cost_usd > 0.0 or output_tokens > 0 or ttft_ms is not None
             if not has_usage_metrics and hdr_reset is None:
                 return entry
-            prev_spend = entry_daily_spend_usd(entry, now=cur_now)
             eff_budget = effective_group_limits(entry, list(self._entries))[2]
             updated_extra = (
                 updated_extra_on_usage(
@@ -976,20 +997,12 @@ class CredentialPoolHealthMixin:
                 updated_extra["health_updated_at"] = cur_now
                 hdr_persisted = True
             if persist is None:
-                other_spend = (
-                    sum(
-                        entry_daily_spend_usd(e, now=cur_now)
-                        for e in self._entries
-                        if e.id != entry.id and entry_quota_group(e) == group
-                    )
-                    if group else 0.0
-                )
-                new_spend = float(updated_extra.get("daily_spend_usd") or 0.0)
-                budget_crossed = eff_budget is not None and (prev_spend + other_spend) < eff_budget <= (new_spend + other_spend)
+                # Short-lived workers may exit before the next telemetry flush.
+                budget_charge = eff_budget is not None and cost_usd > 0.0
                 last_persist = getattr(self, "_last_health_persist_at", 0.0)
                 should_persist = (
                     hdr_persisted
-                    or budget_crossed
+                    or budget_charge
                     or (time.monotonic() - last_persist) >= HEALTH_PERSIST_INTERVAL_SECONDS
                 )
             else:

@@ -118,6 +118,51 @@ Disabling Xet avoids authentication failures from Xet's separate CAS hosts when 
 
 ---
 
+### Offline WAV dictation on Windows
+
+For short microphone recordings, Windows PowerShell 5.1 can use an installed
+Windows speech recognizer through the Hermes command provider. This works
+with WAV input. It does not handle compressed voice notes or stream partial
+transcripts. Check the installed languages first.
+
+```powershell
+Add-Type -AssemblyName System.Speech
+[System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers() |
+    Select-Object Name, Culture
+```
+
+Save this as `recognize.ps1` in a directory you control. Replace `en-US`
+with an installed culture if needed.
+
+```powershell
+param([string]$InputFile)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Speech
+$rec = [System.Speech.Recognition.SpeechRecognitionEngine]::new([Globalization.CultureInfo]'en-US')
+try {
+    $rec.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
+    $rec.SetInputToWaveFile($InputFile)
+    while ($result = $rec.Recognize()) { $result.Text }
+} finally {
+    $rec.Dispose()
+}
+```
+
+Set the script's absolute path in your profile's `config.yaml`. Leave
+`{input_path}` unquoted so Hermes can quote the recording path. Try a short
+non-sensitive phrase and review the transcript before enabling automation.
+
+```yaml
+stt:
+  provider: windows_dictation
+  providers:
+    windows_dictation:
+      type: command
+      command: 'powershell.exe -NoProfile -NonInteractive -File "C:\Voice\recognize.ps1" {input_path}'
+      timeout: 90
+```
+
 ## CLI Voice Mode
 
 Voice mode is available in both the **classic CLI** (`hermes chat`) and the **TUI** (`hermes --tui`). Behavior is identical across both — same slash commands, same VAD silence detection, same hallucination filter. A TUI attached to the shared gateway reads a reply aloud once it has finished (the classic CLI starts speaking on its first sentence); `/voice on` turns that on when `voice.auto_tts` is set, `/voice tts` toggles it, and the record key cuts a reply being read. The TUI additionally forwards crash-forensic logs to `~/.hermes/logs/` so push-to-talk failures on exotic audio backends can be reported with a full stack trace rather than disappearing silently.
