@@ -379,13 +379,14 @@ export function disconnectOAuthProvider(
 export function startOAuthLogin(
   providerId: string,
   profile?: ProfileScope,
-  account?: string
+  account?: string,
+  browser = false
 ): Promise<OAuthStartResponse> {
   return window.hermesDesktop.api<OAuthStartResponse>({
     ...capabilityScoped(profile),
     path: `/api/providers/oauth/${encodeURIComponent(providerId)}/start`,
     method: 'POST',
-    body: account ? { account } : {}
+    body: browser ? { browser } : account ? { account } : {}
   })
 }
 

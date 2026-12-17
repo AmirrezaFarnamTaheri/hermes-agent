@@ -323,6 +323,7 @@ class OAuthSubmitBody(BaseModel):
     code: str
 
 class OAuthStartBody(BaseModel):
+    browser: bool = False
     # An external CLI's sign-in only: "primary" (the profile's own login, the default), "new" (another
     # account joining the pool) or a pool row id (sign that account in again).
     account: Optional[str] = None

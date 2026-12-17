@@ -110,6 +110,42 @@ def pkce_app(monkeypatch, tmp_path, request):
     return TestClient(app), provider_name, hooks
 
 
+def test_codex_local_browser_uses_callback_without_device_code(pkce_app, monkeypatch):
+    from hermes_cli import auth_codex_browser as codex
+
+    client, _, _ = pkce_app
+    saved = []
+    monkeypatch.setattr(codex, "CODEX_BROWSER_CALLBACK_PORT", 0)
+    monkeypatch.setattr(codex, "_codex_browser_exchange_code",
+                        lambda code, **kw: {"access_token": code, "refresh_token": "fixture", "id_token": "identity"})
+    monkeypatch.setattr(hermes_cli.auth, "_save_codex_tokens",
+                        lambda tokens, set_active: saved.append((tokens["access_token"], tokens["id_token"], set_active)))
+    monkeypatch.setattr(hermes_cli.auth, "mark_provider_active_if_unset", lambda provider: None)
+    started = client.post("/api/providers/oauth/openai-codex/start", json={"browser": True}).json()
+    assert started["flow"] == "pkce" and "user_code" not in started
+    query = parse_qs(urlparse(started["auth_url"]).query)
+    assert query["code_challenge_method"] == ["S256"]
+    assert query["codex_cli_simplified_flow"] == ["true"]
+    assert query["id_token_add_organizations"] == ["true"]
+    assert urlparse(query["redirect_uri"][0]).path == "/auth/callback"
+    urlopen(_callback_url(started, "fixture-code"), timeout=5).close()
+    wait_until(lambda: _poll(client, "openai-codex", started["session_id"])["status"] == "approved")
+    assert saved == [("fixture-code", "identity", False)]
+
+
+def test_codex_busy_port_does_not_start_device_login(pkce_app, monkeypatch):
+    import socket
+
+    from hermes_cli import auth_codex_browser as codex
+
+    client, _, _ = pkce_app
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        monkeypatch.setattr(codex, "CODEX_BROWSER_CALLBACK_PORT", listener.getsockname()[1])
+        response = client.post("/api/providers/oauth/openai-codex/start", json={"browser": True})
+    assert response.status_code == 409
+    assert "port 1455" in response.json()["detail"]
+
+
 def _callback_url(started: dict[str, Any], code: str) -> str:
     q = parse_qs(urlparse(started["auth_url"]).query)
     return f"{q['redirect_uri'][0]}?{urlencode({'code': code, 'state': q['state'][0]})}"
@@ -365,7 +401,9 @@ def test_account_card_presentation_metadata_passes_through_validated(pkce_app, r
     builtin_ids = {entry["id"] for entry in _OAUTH_PROVIDER_CATALOG}
     assert set(rows[bad]) == _BASE_ROW_KEYS
     assert set(rows[provider]) == _BASE_ROW_KEYS
-    # A built-in card may declare how "I've signed in" completes (Qwen's `saved_model`); nothing else.
+    codex = rows.pop("openai-codex")
+    assert set(codex) == _BASE_ROW_KEYS | {"plan_notice", "links"}
+    assert [link["url"] for link in codex["links"]] == ["https://chatgpt.com/", "https://chatgpt.com/codex"]
     assert all(set(row) - {"completion"} == _BASE_ROW_KEYS for pid, row in rows.items() if pid in builtin_ids)
 
 

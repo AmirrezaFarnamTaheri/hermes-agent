@@ -236,7 +236,13 @@ _OAUTH_PROVIDER_CATALOG: tuple[dict[str, Any], ...] = (
     {"id": "nous", "name": "Nous Portal", "flow": "device_code", "cli_command": "hermes auth add nous",
      "docs_url": "https://portal.nousresearch.com", "status_fn": None},
     {"id": "openai-codex", "name": "ChatGPT or Codex Subscription", "flow": "device_code",
-     "cli_command": "hermes auth add openai-codex", "docs_url": "https://platform.openai.com/docs",
+     "cli_command": "hermes auth login chatgpt", "docs_url": "https://developers.openai.com/codex/auth/",
+     "card_extras": {
+         "plan_notice": "Choose your personal or work workspace in ChatGPT. Hermes uses Codex access for "
+                        "chat and coding. Your ChatGPT conversations and Codex tasks stay in their own apps.",
+         "links": [{"label": "Open ChatGPT", "url": "https://chatgpt.com/"},
+                   {"label": "Open Codex", "url": "https://chatgpt.com/codex"}],
+     },
      "status_fn": None},
     {"id": "qwen-oauth", "name": "Qwen (legacy Qwen CLI login, discontinued)", "flow": "external",
      # The login is discontinued: the fix is an API-key Qwen provider picked in `hermes model`, which

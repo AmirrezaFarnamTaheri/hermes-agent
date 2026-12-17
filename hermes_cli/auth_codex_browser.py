@@ -33,6 +33,9 @@ logger = logging.getLogger("hermes_cli.auth")
 
 CODEX_OAUTH_AUTHORIZE_URL = "https://auth.openai.com/oauth/authorize"
 CODEX_OAUTH_BROWSER_SCOPE = "openid profile email offline_access"
+CODEX_BROWSER_PARAMS = {
+    "id_token_add_organizations": "true", "codex_cli_simplified_flow": "true", "originator": "hermes",
+}
 # Registered with the Codex client: ``http://localhost:1455/auth/callback``. The listener binds
 # 127.0.0.1 explicitly; only the redirect URI string says ``localhost``.
 CODEX_BROWSER_CALLBACK_PORT = 1455
@@ -89,7 +92,7 @@ def _codex_browser_authorize_url(*, redirect_uri: str, state: str, code_challeng
         **({"allowed_workspace_id": workspace} if workspace else {}),
         "response_type": "code", "client_id": CODEX_OAUTH_CLIENT_ID, "redirect_uri": redirect_uri,
         "scope": CODEX_OAUTH_BROWSER_SCOPE, "code_challenge": code_challenge,
-        "code_challenge_method": "S256", "id_token_add_organizations": "true", "state": state})
+        "code_challenge_method": "S256", **CODEX_BROWSER_PARAMS, "state": state})
 
 
 def _codex_browser_exchange_code(code: str, *, redirect_uri: str, code_verifier: str) -> dict[str, Any]:

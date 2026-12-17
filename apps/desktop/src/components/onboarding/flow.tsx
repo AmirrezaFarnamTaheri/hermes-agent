@@ -102,6 +102,18 @@ export function FlowPanel({
   }
 
   if (flow.status === 'awaiting_user') {
+    if (flow.provider.id === 'openai-codex' && flow.start.poll_interval) {
+      return (
+        <Step title={t.onboarding.signInWith(title)}>
+          <p className="text-sm">{t.onboarding.authorizeThere}</p>
+          <ProviderAccountNotice provider={flow.provider} />
+          <p className="text-sm text-muted-foreground" role="status">{t.onboarding.waitingAuthorize}</p>
+          <FlowFooter left={<DocsLink href={flow.start.auth_url}>{t.onboarding.reopenAuthPage}</DocsLink>}>
+            <CancelBtn />
+          </FlowFooter>
+        </Step>
+      )
+    }
     return (
       <Step title={t.onboarding.signInWith(title)}>
         <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
@@ -165,6 +177,7 @@ export function FlowPanel({
     <Step title={t.onboarding.signInWith(title)}>
       <p className="text-sm text-muted-foreground">{t.onboarding.deviceCodeOpened(title)}</p>
       <DeviceCode code={flow.start.user_code} copied={flow.copied} onCopy={() => void copyDeviceCode()} />
+      <ProviderAccountNotice provider={flow.provider} />
       <FlowFooter left={<DocsLink href={flow.start.verification_url}>{t.onboarding.reopenVerification}</DocsLink>}>
         <span className="flex items-center gap-2 text-xs text-muted-foreground">
           <Loader2 className="size-3 animate-spin" />

@@ -109,6 +109,47 @@ async def start(provider_id: str, profile: Optional[str]) -> dict[str, Any]:
         pkce_session, on_complete = started["session"], started.get("on_complete")
     else:
         pkce_session, on_complete = started, None
+    return _track_login(provider_id, profile, pkce_session, on_complete, prof)
+
+
+async def start_codex(profile: Optional[str]) -> dict[str, Any]:
+    """Local desktops can receive the registered callback even when device codes are disabled."""
+    from hermes_cli import auth_codex_browser as codex
+    from hermes_cli.auth import _save_codex_tokens
+    from hermes_cli.auth_constants import AuthError
+    from hermes_cli.auth_oauth_pkce_plugin import OAuthPKCEConfig, start_pkce_session
+
+    # Keep the original grant (including id_token) for Codex's workspace-aware store.
+    # The generic PKCE pool normalizes the response down to access and refresh fields.
+    tokens = {}
+
+    def exchange(grant):
+        tokens.update(codex._codex_browser_exchange_code(
+            grant["code"], redirect_uri=grant["redirect_uri"], code_verifier=grant["code_verifier"]))
+        return tokens
+
+    def save(_normalized):
+        _save_codex_tokens(tokens, set_active=False)
+
+    cfg = OAuthPKCEConfig(
+        client_id=codex.CODEX_OAUTH_CLIENT_ID, authorize_url=codex.CODEX_OAUTH_AUTHORIZE_URL,
+        token_url=codex.CODEX_OAUTH_TOKEN_URL, scopes=tuple(codex.CODEX_OAUTH_BROWSER_SCOPE.split()),
+        redirect_host="localhost", redirect_port=codex.CODEX_BROWSER_CALLBACK_PORT,
+        redirect_path=codex.CODEX_BROWSER_CALLBACK_PATH, timeout_seconds=codex.CODEX_BROWSER_CALLBACK_TIMEOUT_SECONDS,
+        extra_authorize_params=codex.CODEX_BROWSER_PARAMS, token_request=exchange,
+        label="ChatGPT", allow_manual_callback_paste=False,
+    )
+    try:
+        session = await asyncio.to_thread(start_pkce_session, "openai-codex", cfg)
+    except AuthError as exc:
+        if exc.code != "oauth_callback_bind_failed":
+            raise
+        raise HTTPException(409, "Hermes couldn't open port 1455. Finish or cancel any other "
+                            "Codex sign-in, then try again.") from exc
+    return _track_login("openai-codex", profile, session, save, None)
+
+
+def _track_login(provider_id, profile, pkce_session, on_complete, prof) -> dict[str, Any]:
     sid, sess = _new_oauth_session(provider_id, "pkce", profile=profile)
     expires_in = int(getattr(pkce_session, "expires_in", 600) or 600)
     poll_interval = int(getattr(pkce_session, "poll_interval", 2) or 2)

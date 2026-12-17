@@ -854,7 +854,9 @@ async def start_oauth_login(
         raise HTTPException(status_code=400, detail="Unsupported flow")
     flow = await _begin_oauth_setup_metric(provider_id, profile)
     try:
-        if catalog_entry["flow"] == "pkce":
+        if provider_id == "openai-codex" and body and body.browser:
+            started = await oauth_pkce.start_codex(profile)
+        elif catalog_entry["flow"] == "pkce":
             started = await oauth_pkce.start(provider_id, profile)
         else:
             started = await _start_device_code_flow(provider_id, profile=profile)

@@ -1356,6 +1356,28 @@ describe('device-code poll expiry', () => {
     }
   }
 
+  it.each(['local', 'remote'])('chooses the ChatGPT flow for the %s gateway', async connectionId => {
+    vi.useFakeTimers()
+    const local = connectionId === 'local'
+    const api = vi.fn(async ({ path }: { path: string }) => {
+      if (!path.endsWith('/start')) {
+        return { status: 'pending' }
+      }
+      return local
+        ? { flow: 'pkce', session_id: 'callback', auth_url: 'https://auth.openai.com/oauth/authorize',
+            poll_interval: 2, expires_in: 300 }
+        : deviceStart(300)
+    })
+    installApiMock(api)
+    const { startProviderOAuth, cancelOnboardingFlow } = await import('./onboarding')
+    await startProviderOAuth({ ...deviceCodeProvider(), id: 'openai-codex' }, {
+      ...onboardingContext(emptyOpenRouterGateway()), scope: { connectionId }
+    })
+    expect(api.mock.calls[0][0]).toHaveProperty('body', local ? { browser: true } : {})
+    expect($desktopOnboarding.get().flow.status).toBe(local ? 'awaiting_user' : 'polling')
+    cancelOnboardingFlow()
+  })
+
   it('lapses to an error with actionable guidance when the window expires still pending', async () => {
     vi.useFakeTimers()
     installApiMock(async ({ path }: { path: string }) => {

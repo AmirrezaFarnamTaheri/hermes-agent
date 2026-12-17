@@ -10,11 +10,12 @@ import type { OAuthProvider } from '@/types/hermes'
 const PROVIDER_ORDER: Record<string, number> = {
   nous: 0,
   'openai-codex': 1,
-  'minimax-oauth': 2,
-  'qwen-oauth': 3,
-  'xai-oauth': 4,
-  anthropic: 5,
-  'claude-code': 6
+  'antigravity-acp': 2,
+  'minimax-oauth': 3,
+  'qwen-oauth': 4,
+  'xai-oauth': 5,
+  anthropic: 6,
+  'claude-code': 7
 }
 
 const assetPath = (path: string) => `${import.meta.env.BASE_URL}${path.replace(/^\/+/, '')}`
