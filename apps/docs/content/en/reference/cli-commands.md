@@ -1971,6 +1971,11 @@ summaries. It shows up to 20 results with profile-relative paths. Search matches
 include a line number and a short excerpt, which may contain sensitive text.
 Expired or unreadable files count as unavailable. Inline results are excluded.
 
+Oversized command previews fold consecutive identical lines and can show
+diagnostic excerpts from the omitted middle. Those excerpts are selected by
+keywords and may miss errors. Search the saved output for exact counts,
+surrounding lines or the original order of events.
+
 ```bash
 hermes sessions [<subcommand>]
 ```

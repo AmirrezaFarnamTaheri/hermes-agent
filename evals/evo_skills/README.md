@@ -46,6 +46,26 @@ Exit 2 indicates invalid input. Exit 1 flags regressions, mismatched effects,
 false completion or zero verified cases. Exit 0 still requires review of remaining
 failures, cost and latency before promotion. By default the command leaves active skills unchanged.
 
+### Check workspace and memory evidence
+
+For file-producing tasks, give each arm a fresh, isolated output directory.
+After the process stops, run `python -m evals.evo_skills.evidence OUT` and
+merge its JSON object into that arm's recorded row. Build the oracle's
+`workspace` the same way from independently prepared expected files.
+The map uses relative paths and SHA-256 digests. Any extra, missing or
+changed file fails the case. Empty directories and permissions are outside
+the comparison. Keep the report outside OUT. Use trusted, static fixtures.
+
+For memory tasks, add `"required_memory": ["decision-1", "correction-2"]`
+and/or `"forbidden_memory": ["other-profile-3"]` to an oracle row. Record
+`"recalled_memory"` in both arms from the IDs actually exposed to the
+model, even when the answer omits them. Use opaque IDs and synthetic facts.
+An empty list records an observed empty retrieval. Omitting required
+evidence invalidates the run. The report lists failing case IDs without
+printing recalled content. Evidence failures require review and cannot
+be erased by an adaptive retry. Existing rows without these checks still
+use their outcome and ordered effects. The evaluator trusts its recorder.
+
 ### Review a staged skill
 
 An operator can attach offline evidence to an existing pending change with

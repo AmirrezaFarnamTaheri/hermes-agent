@@ -84,6 +84,7 @@ def _pin_environment() -> None:
     # (psutil loads ``_pslinux`` and its POSIX-only imports); load them for the real host first.
     import psutil
     import gateway.status  # Select the native lock backend before normalizing the skills index.
+    import terminal_backends.docker_ownership  # Its Linux lock uses fcntl, unavailable on Windows.
     sys.platform = "linux"  # skills index ``platforms:`` gate
 
     import hermes_time

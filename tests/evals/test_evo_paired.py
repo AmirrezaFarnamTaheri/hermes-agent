@@ -1,8 +1,45 @@
+import hashlib
 import json
 
 import pytest
 
+from evals.evo_skills.evidence import snapshot
 from evals.evo_skills.paired import compare
+
+
+def test_snapshot_tracks_added_changed_and_deleted_files(tmp_path):
+    workspace = tmp_path / "fixture"
+    nested = workspace / "out"
+    nested.mkdir(parents=True)
+    answer = nested / "answer.txt"
+    answer.write_bytes(b"first")
+    original = snapshot(workspace)
+    assert original == {"out/answer.txt": hashlib.sha256(b"first").hexdigest()}
+    answer.write_bytes(b"second")
+    assert snapshot(workspace) != original
+    answer.unlink()
+    assert snapshot(workspace) == {}
+
+
+def test_correct_answer_cannot_hide_workspace_drift_or_restricted_recall(tmp_path):
+    paths = [tmp_path / name for name in ("oracle", "baseline", "candidate")]
+    workspace = {"answer.txt": "a" * 64}
+    oracle = dict(case="private", fixture="v1", expected="ok", effects=[], escalation_allowed=True,
+                  workspace=workspace, required_memory=["fact"], forbidden_memory=["private-note"])
+    row = dict(case="private", fixture="v1", observed="ok", effects=[], claimed_done=True,
+               workspace=workspace, recalled_memory=["fact"], cost_micros=1, elapsed_ms=1)
+    trial = dict(row, workspace={"extra": "b" * 64}, recalled_memory=["private-note"])
+    for path, data in zip(paths, (oracle, row, trial)):
+        path.write_text(json.dumps(data))
+    result = compare(*paths, escalation_budget_micros=4)
+    assert result["regressions"] == ["private"]
+    assert result["candidate"]["evidence_failures"] == {
+        "workspace": ["private"], "missing_memory": ["private"], "restricted_memory": ["private"]}
+    assert "private-note" not in json.dumps(result)
+    del trial["recalled_memory"]
+    paths[2].write_text(json.dumps(trial))
+    with pytest.raises(ValueError, match="recalled_memory"):
+        compare(*paths)
 
 
 def test_choose_lowest_cost_verified_strategy_without_replaying_writes(tmp_path):

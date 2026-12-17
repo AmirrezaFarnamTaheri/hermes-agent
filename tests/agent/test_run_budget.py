@@ -82,6 +82,58 @@ def test_config_key_sets_budget(monkeypatch, tmp_path):
     )
     assert agent.run_budget_seconds == 750.0
 
+
+def test_shared_run_limit_stops_before_transport(monkeypatch, tmp_path):
+    agent = _make_agent(tmp_path, monkeypatch, config_body="agent:\n  run_budget_tokens: 1\n")
+    from agent import conversation_loop
+    monkeypatch.setattr(conversation_loop, "perform_api_call", lambda *a, **k: pytest.fail("over budget"))
+    result = agent.run_conversation("Tell me about hummingbirds")
+    assert result["turn_exit_reason"] == "run_budget_exhausted"
+    assert result["failed"] and not result["completed"]
+    assert result["run_budget"]["tokens"] == 0
+
+
+def test_parallel_turn_reserves_output_reconciles_usage_and_releases_errors():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from types import SimpleNamespace
+    from agent.run_budget import RunBudget, RunBudgetExceeded
+
+    budget = RunBudget(tokens=100)
+    owner = SimpleNamespace(provider="openai", api_mode="chat_completions", model="gpt-4o", session_id="worker")
+    request = {"messages": [{"role": "user", "content": "hello"}], "max_tokens": 70}
+    started, release = Event(), Event()
+
+    def reply():
+        started.set()
+        assert release.wait(10)
+        return SimpleNamespace(response=SimpleNamespace(usage={"prompt_tokens": 10, "completion_tokens": 3}))
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(budget.dispatch, owner, request, reply)
+        try:
+            assert started.wait(10)
+            with pytest.raises(RunBudgetExceeded):
+                budget.dispatch(owner, request, lambda: pytest.fail("double spend"))
+        finally:
+            release.set()
+        future.result()
+    assert budget.snapshot()["tokens"] == 13
+    with pytest.raises(TimeoutError):
+        budget.dispatch(owner, request, lambda: (_ for _ in ()).throw(TimeoutError()))
+    budget.dispatch(owner, request, reply)
+    assert budget.snapshot()["tokens"] == 26
+
+
+def test_shared_dollar_budget_fails_closed_for_unknown_price(monkeypatch, tmp_path):
+    agent = _make_agent(tmp_path, monkeypatch, config_body="agent:\n  run_budget_usd: 0.01\n")
+    from types import SimpleNamespace
+    from agent import run_budget
+    monkeypatch.setattr(run_budget, "estimate_usage_cost", lambda *a, **k: SimpleNamespace(amount_usd=None))
+    result = agent.run_conversation("Describe the moon")
+    assert result["turn_exit_reason"] == "run_budget_exhausted"
+    assert "price" in result["final_response"].lower()
+
 def test_constructor_arg_wins_over_config(monkeypatch, tmp_path):
     agent = _make_agent(
         tmp_path, monkeypatch,

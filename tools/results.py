@@ -39,6 +39,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
+from itertools import groupby
 from typing import Any, Dict, NamedTuple
 
 from agent.model_metadata import CHARS_PER_TOKEN
@@ -879,6 +880,40 @@ _PREVIEW_TAIL_CHARS = 400
 _PREVIEW_MARKER_SLACK = 96
 
 
+_DIAGNOSTIC = re.compile(
+    r"\b(?:failed|fatal|error|panic|traceback|assertionerror|exception|failure)\b", re.IGNORECASE
+)
+
+
+def _fold_repeats(window: str) -> str:
+    parts = []
+    for line, copies in groupby(window.splitlines(keepends=True)):
+        count = sum(1 for _ in copies)
+        marker = f"[{count - 1} repeats omitted]\n"
+        parts.append(line + marker if (count - 1) * len(line) > len(marker) else line * count)
+    return "".join(parts)
+
+
+def _diagnostic_excerpt(output: str, start: int, end: int, budget: int) -> str:
+    """Keep distinct error lines in source order without splitting the entire archive."""
+    if budget < 96:
+        return ""
+    lines = []
+    for match in _DIAGNOSTIC.finditer(output, start, end):
+        left = output.rfind("\n", max(start, match.start() - 96), match.start()) + 1
+        left = max(left, start, match.start() - 96)
+        limit = min(end, left + 240)
+        right = output.find("\n", match.end(), limit)
+        line = output[left:right if right >= 0 else limit].strip()
+        if line in lines:
+            continue
+        if len(line) + 1 > budget:
+            break
+        lines.append(line)
+        budget -= len(line) + 1
+    return "".join(line + "\n" for line in lines)
+
+
 def _head_tail_preview(page: _Pageable, max_chars: int):
     """Lead + head + elision marker + tail preview for command output (a result with ``exit_code``).
 
@@ -903,9 +938,22 @@ def _head_tail_preview(page: _Pageable, max_chars: int):
     last_nl = head.rfind("\n")
     if last_nl > head_budget // 2:
         head = head[:last_nl + 1]
-    hidden = len(output) - len(head) - len(tail)
+    middle_end = len(output) - len(tail)
+    middle_start = len(head)
+    head, tail = _fold_repeats(head), _fold_repeats(tail)
+    spare = max_chars - len(lead) - len(head) - len(tail) - _PREVIEW_MARKER_SLACK
+    reclaim = len(head) // 2
+    if _DIAGNOSTIC.search(head, len(head) - reclaim):
+        reclaim = 0
+    excerpt = _diagnostic_excerpt(output, middle_start, middle_end, min(480, spare + reclaim))
+    cut = max(0, len(excerpt) - spare)
+    if cut:
+        head = head[:-cut]
+    hidden = middle_end - middle_start + cut - len(excerpt)
     # Neutral on purpose: the inline fallback for a failed save reuses this preview.
     marker = f"\n[... {hidden:,} chars elided ...]\n"
+    if excerpt:
+        marker += f"[Diagnostic excerpts]\n{excerpt}[Tail]\n"
     return f"{lead}{head}{marker}{tail}", True
 
 

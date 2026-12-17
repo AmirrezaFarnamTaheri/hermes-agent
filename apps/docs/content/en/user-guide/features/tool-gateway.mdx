@@ -244,6 +244,14 @@ Every host is named `{label}-gateway.<domain>`, and `TOOL_GATEWAY_DOMAIN` / `TOO
 
 These knobs exist for custom infrastructure setups (enterprise deployments, dev environments). Regular subscribers never set them.
 
+Configure the final HTTPS endpoint for connector gateway and Portal requests.
+For local development, HTTP is allowed on `localhost`, `127.0.0.1` and `[::1]`.
+Do not embed credentials, query parameters or fragments in these base URLs.
+Hermes attaches the profile's credentials to the selected request, ignores
+ambient `.netrc` credentials and does not follow redirects. Gateway calls use
+GET or POST. Portal account and policy management also use PATCH, DELETE
+and PUT. Signed file transfers use a separate storage client.
+
 ## FAQ
 
 ### Does it work with Telegram / Discord / the other messaging gateways?

@@ -9,19 +9,19 @@ import logging
 import os
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 import uuid
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional, Protocol, Sequence
 
 import httpx
-import requests
 from pydantic import ValidationError
 
 from agent.redact import redact_sensitive_text
 from utils.url_safety import SSRFConnectionBlocked, create_ssrf_safe_client
 from tools.connectors.gateway import receipts, wire
+from tools.connectors.transport import ConnectorTransport, account_segment, connector_origin
 from tools.connectors.gateway.config import ConnectorDenied, connector_denial, load_config, require_connector, session_platform
 from tools.connectors.gateway.errors import (
     GatewayAuthError,
@@ -90,10 +90,6 @@ def _public_storage_client() -> httpx.Client:
     return create_ssrf_safe_client(public_only=True, trust_env=False, follow_redirects=False)
 
 
-def _default_transport() -> Transport:
-    return requests
-
-
 def _default_endpoint_resolver() -> Optional[str]:
     """Resolve the connector deployment origin directly, not as a vendor passthrough."""
     from tools.managed_gateway_auth import connector_gateway_origin
@@ -122,7 +118,7 @@ class ConnectorClient:
         sleep: Callable[[float], None] = time.sleep,
         storage_factory: Optional[Callable[[], httpx.Client]] = None,
     ) -> None:
-        self._transport = transport or _default_transport()
+        self._transport = transport or ConnectorTransport("GET", "POST")
         self._storage_client = storage_factory or _public_storage_client
         self._endpoint_resolver = endpoint_resolver or _default_endpoint_resolver
         self._header_provider = header_provider or _default_header_provider
@@ -186,7 +182,7 @@ class ConnectorClient:
         for _ in range(20):
             path = f"{wire.CONNECTORS_PATH}?limit=50"
             if cursor:
-                path += f"&cursor={cursor}"
+                path += f"&cursor={quote(cursor, safe='')}"
             page = self._checked(wire.ConnectorListResponse, self._request("GET", path, None, timeout=timeout),
                                  "connector list page")
             items.extend(_mask_listed(item.model_dump(by_alias=True)) for item in page.items)
@@ -201,7 +197,7 @@ class ConnectorClient:
         """One account's row; ``None`` when the gateway no longer knows it. A 429 raises ``RateLimited``.
         ``timeout`` is the watcher's remaining deadline, so a stalled read cannot outlive its operation."""
         try:
-            reply = self._request("GET", f"{wire.CONNECTOR_ACCOUNTS_PATH}/{connection_id}", None, timeout=timeout)
+            reply = self._request("GET", f"{wire.CONNECTOR_ACCOUNTS_PATH}/{account_segment(connection_id)}", None, timeout=timeout)
         except GatewayUnavailable as exc:
             if exc.code == "connection_not_found":
                 return None
@@ -548,7 +544,7 @@ class ConnectorClient:
             raise GatewayUnavailable(
                 "no tool gateway origin resolves", code="NO_ORIGIN"
             )
-        return f"{origin.rstrip('/')}/{path}"
+        return f"{connector_origin(origin)}/{path}"
 
     def _send(
         self, method: str, url: str, body: Optional[dict[str, Any]], *,
@@ -561,13 +557,13 @@ class ConnectorClient:
             on_dispatch()
         try:
             return self._transport.request(method, url, headers=headers, json=body, timeout=timeout)
-        except Exception as exc:
+        except (OSError, ValueError, RuntimeError):
             log_connector_outcome(_route_key(url.split("/", 3)[-1]), None, code="TRANSPORT_ERROR", call=self._call)
             if retry_transport:
                 return None
             raise ToolGatewayError(
-                f"transport failure: {exc}", code="TRANSPORT_ERROR", retryable=True
-            ) from exc
+                "connector transport failure", code="TRANSPORT_ERROR", retryable=True
+            ) from None
 
     def _request(
         self,

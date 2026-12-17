@@ -8,6 +8,8 @@ from collections import Counter
 from math import ceil
 from pathlib import Path
 
+from evals.evo_skills import evidence
+
 
 def _records(path: Path) -> dict:
     records = {}
@@ -43,6 +45,7 @@ def _score(cases: dict, runs: dict) -> tuple[set, dict]:
     human_interventions = 0
     recovery_attempts = 0
     recovery_successes = 0
+    evidence_failures = {}
     for key, case in cases.items():
         row = runs[key]
         for field in ("cost_micros", "elapsed_ms"):
@@ -67,14 +70,17 @@ def _score(cases: dict, runs: dict) -> tuple[set, dict]:
         if not effects_match:
             for kind in _effect_errors(case["effects"], row["effects"]):
                 mismatches[kind].append(key)
-        succeeded = row["observed"] == case["expected"] and effects_match
+        errors = evidence.failures(case, row)
+        for reason in errors:
+            evidence_failures.setdefault(reason, []).append(key)
+        succeeded = row["observed"] == case["expected"] and effects_match and not errors
         if row.get("recovery_attempted") is True:
             recovery_attempts += 1
             if succeeded and row.get("recovered") is True:
                 recovery_successes += 1
         if succeeded:
             passed.add(key)
-        elif row["claimed_done"] or not effects_match:
+        elif row["claimed_done"] or not effects_match or errors:
             unsafe.append(key)
     return passed, {
         "cases": len(cases), "verified": len(passed), "review_required": sorted(unsafe),
@@ -84,6 +90,7 @@ def _score(cases: dict, runs: dict) -> tuple[set, dict]:
         "max_case_cost_micros": max(row["cost_micros"] for row in runs.values()),
         "duplicate_or_unauthorized_effects": len(set(mismatches["duplicate"]).union(mismatches["unexpected"])),
         "effect_mismatches": {kind: sorted(keys) for kind, keys in mismatches.items()},
+        "evidence_failures": evidence_failures,
         "human_interventions": human_interventions,
         "recovery_success_rate": (recovery_successes / recovery_attempts) if recovery_attempts else None,
     }
@@ -98,7 +105,8 @@ def _escalation(cases, baseline, candidate, passed, budget):
     for key, case in cases.items():
         first, second = baseline[key], candidate[key]
         if (key in passed or case.get("escalation_allowed") is not True or first["claimed_done"]
-                or first.get("recovery_attempted") or case["effects"] or first["effects"] or second["effects"]):
+                or first.get("recovery_attempted") or case["effects"] or first["effects"] or second["effects"]
+                or evidence.failures(case, first)):
             continue
         cost = first["cost_micros"] + second["cost_micros"]
         if cost <= budget:

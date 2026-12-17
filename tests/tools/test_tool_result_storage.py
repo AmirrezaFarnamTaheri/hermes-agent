@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 
@@ -294,7 +295,7 @@ class TestMaybePersistToolResult:
             threshold=30_000,
         )
         cmd = env.execute.call_args_list[1][0][0]
-        target = cmd.split("cat > ", 1)[1].split(" <<", 1)[0]
+        [target] = shlex.split(cmd.split("cat > ", 1)[1])
 
         from tools.results import STORAGE_DIR
 
@@ -819,6 +820,21 @@ class TestMcpEnvelopeSpillover:
 
         assert PERSISTED_OUTPUT_TAG in msgs[0]["content"]
         assert (get_spillover_dir() / "tc_budget_mcp.txt").read_text(encoding="utf-8") == markdown
+
+    @pytest.mark.parametrize("size", [750, 1500])
+    def test_preview_keeps_buried_diagnostics_and_recovers_repeated_lines(self, size):
+        output = ("building\n" + "waiting\n" * 3000 + "src/a.ts:4: error TS2322: bad type\n"
+                  + "retrying\n" * 3000 + "FAILED test_parser.py::test_input\n"
+                  + "cleanup\n" * 3000 + "done\n")
+        result = maybe_persist_tool_result(
+            content=json.dumps({"output": output, "exit_code": 1}),
+            tool_name="terminal", tool_use_id="tc_buried", threshold=3000,
+            config=BudgetConfig(preview_size=size))
+        assert "error TS2322: bad type" in result and "FAILED test_parser" in result
+        assert "building" in result and "done" in result
+        assert result.count("waiting\n") == 1
+        assert len(result.split("Preview (first", 1)[1]) < 1000
+        assert output in (get_spillover_dir() / "tc_buried.txt").read_text(encoding="utf-8")
 
     def test_failing_build_tail_rides_the_preview(self):
         """The reporter's test scenario on #126532: a failing build's error line sits at the

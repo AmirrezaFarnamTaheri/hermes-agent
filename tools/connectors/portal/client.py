@@ -3,9 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 from typing import Any, Callable, Mapping, Protocol
-from urllib.parse import quote
 
-import requests
 from pydantic import ValidationError
 
 from hermes_cli.nous_account import resolve_nous_portal_base_url
@@ -23,6 +21,7 @@ from tools.connectors.portal.wire import (
     ConnectorPolicyWriteResponse,
     ConnectorToolsListing,
 )
+from tools.connectors.transport import ConnectorTransport, account_segment, connector_origin
 from tools.managed_gateway_auth import read_nous_access_token
 from tools.managed_gateway_identity import connector_headers, log_connector_outcome, response_request_id
 
@@ -54,7 +53,7 @@ def validate_slug(slug: str) -> None:
 
 
 def _default_transport() -> Transport:
-    return requests
+    return ConnectorTransport("GET", "PATCH", "DELETE", "PUT")
 
 
 def _default_endpoint_resolver() -> str:
@@ -80,7 +79,7 @@ class PortalConnectorClient:
         self._header_provider = header_provider or _default_header_provider
 
     def origin(self) -> str:
-        return self._endpoint_resolver().rstrip("/")
+        return connector_origin(self._endpoint_resolver())
 
     def require_authentication(self) -> None:
         self._authorized_headers(self.origin())
@@ -136,13 +135,13 @@ class PortalConnectorClient:
         return [account.model_dump(by_alias=True) for account in inventory.accounts]
 
     def rename_account(self, connection_id: str, alias: str) -> dict[str, Any]:
-        path = f"/api/v1/connectors/accounts/{quote(connection_id, safe='')}"
+        path = f"/api/v1/connectors/accounts/{account_segment(connection_id)}"
         response, status, route = self._request("PATCH", path, {"alias": alias})
         account = self._parse(ConnectorAccount, response, status, route, PortalConnectorUnavailable, "portal accounts unavailable")
         return account.model_dump(by_alias=True)
 
     def delete_account(self, connection_id: str) -> dict[str, Any]:
-        path = f"/api/v1/connectors/accounts/{quote(connection_id, safe='')}"
+        path = f"/api/v1/connectors/accounts/{account_segment(connection_id)}"
         response, status, route = self._request("DELETE", path)
         removed = self._parse(RemovedConnectorAccount, response, status, route, PortalConnectorUnavailable, "portal accounts unavailable")
         return removed.model_dump(by_alias=True)
@@ -173,9 +172,9 @@ class PortalConnectorClient:
             headers = self._authorized_headers(url, headers)
         try:
             response = self._transport.request(method, url, headers=headers, json=body, timeout=DEFAULT_TIMEOUT_SECONDS)
-        except Exception as exc:
+        except (OSError, ValueError, RuntimeError):
             log_connector_outcome(_route_key(path), None, code="TRANSPORT_ERROR")
-            raise PortalConnectorUnavailable("portal connector metadata unavailable", code="TRANSPORT_ERROR", retryable=True) from exc
+            raise PortalConnectorUnavailable("portal connector metadata unavailable", code="TRANSPORT_ERROR", retryable=True) from None
         status = int(getattr(response, "status_code", 0))
         request_id = response_request_id(response)
         if not 200 <= status < 300 and status != 304:
