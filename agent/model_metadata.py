@@ -2273,13 +2273,12 @@ async def get_model_context_length_async(model: str, base_url: str = "", api_key
         config_context_length=config_context_length, provider=provider, custom_providers=custom_providers)
 
 
-# CJK/Hangul/Kana codepoints (~1 token each), counted in one C-level regex pass: Hangul
-# Jamo (+Ext-A), CJK radicals/ideographs (+compat), Hangul syllables, fullwidth/halfwidth.
-# Rough chars-per-token ratio for ASCII text; the single source for every "N tokens ≈ N*4 chars"
-# budget conversion (context files, tool-output budgets, whisper prompt cap, compressor metadata).
+# Shared ASCII budget ratio. CJK, Hangul and Kana cost roughly one token each.
 CHARS_PER_TOKEN = 4
 
 _CJK_DENSE_RE = re.compile("[\u1100-\u11ff\u2e80-\u9fff\ua960-\ua97f\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]")
+# An explicit first character retains CPython's fast search over non-CJK spans.
+_CJK_RUN_RE = re.compile(_CJK_DENSE_RE.pattern + _CJK_DENSE_RE.pattern + "*")
 
 
 def _is_cjk_token_dense_char(ch: str) -> bool:
@@ -2301,7 +2300,7 @@ def estimate_tokens_rough(text: str) -> int:
     text = str(text)
     if text.isascii():  # flag check on CPython; ASCII cannot contain token-dense CJK
         return (len(text) + 3) // CHARS_PER_TOKEN
-    stripped = _CJK_DENSE_RE.sub("", text)
+    stripped = _CJK_RUN_RE.sub("", text)
     dense = len(text) - len(stripped)
     return dense + ((len(stripped.encode("utf-8", "replace")) + 3) // CHARS_PER_TOKEN)
 
