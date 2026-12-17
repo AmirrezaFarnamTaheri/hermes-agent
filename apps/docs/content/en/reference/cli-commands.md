@@ -726,6 +726,8 @@ hermes auth list                                         # Show all pools
 hermes auth list openrouter                              # Show specific provider
 hermes auth login chatgpt                                # Browser login to the Hermes Codex pool
 hermes auth login chatgpt --no-browser                   # Manual login using the configured flow
+hermes auth login chatgpt --label Personal               # Name a profile for easy selection
+hermes auth login chatgpt --workspace WORKSPACE_ID --label Work
 hermes auth login claude                                 # Run the installed Claude Code CLI's own login
 hermes auth login agy                                    # Run Google Antigravity's own login
 hermes auth login antigravity --no-browser               # Print the sign-in URL for manual authorization
@@ -745,7 +747,15 @@ hermes auth status anthropic                             # Show auth status for 
 hermes auth logout anthropic                             # Log out and clear stored auth state
 ```
 
-Subcommands: `add`, `list`, `remove`, `reset`, `priority`, `refresh`, `status`, `logout`. Spotify login moved to the `spotify` catalog plugin's `hermes spotify login`. When called with no subcommand, launches the interactive management wizard.
+For multiple ChatGPT workspaces under one email, sign in once per workspace.
+Give each a distinct `--label` and select the workspace in the browser.
+If you know its ID, `--workspace` requires that workspace and uses the browser
+flow even with manual URL opening. A mismatched login is never saved.
+Use **Account health** to prefer a workspace for future selections. Existing
+sessions keep their credentials. Signing in twice to the same workspace
+does not add quota.
+
+Run `hermes auth` without a subcommand for the interactive wizard. Spotify login moved to the `spotify` catalog plugin's `hermes spotify login`.
 
 ## `hermes usage`
 

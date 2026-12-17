@@ -84,6 +84,22 @@ def test_snapshot_is_checked_out_with_the_lf_that_render_writes():
     assert attrs and [line for line in attrs if not line.endswith(": eol: lf")] == []
 
 
+def test_cost_ranks_surface_variants_without_printing_schema_text(tmp_path, capsys):
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / prompt_surface.MANIFEST).write_text(
+        '{"cli":{"tools":["a","b"]},"chat":{"tools":["a","b"]}}')
+    for surface in ("cli", "chat"):
+        (tmp_path / "prompts" / f"{surface}.txt").write_text("private prompt")
+    (tmp_path / "tools/a.json").write_text('{"description":"small"}')
+    (tmp_path / "tools/b.json").write_text('{"description":"longer description"}')
+    (tmp_path / "tools/a.chat.json").write_text('{"description":"largest variant for chat only"}')
+    assert prompt_surface.main(["cost", "--snapshot", str(tmp_path)]) == 0
+    chat, cli = capsys.readouterr().out.splitlines()
+    assert "2 tools  a ~" in chat and "2 tools  b ~" in cli
+    assert "private" not in chat + cli and "description" not in chat + cli
+
+
 def test_summary_names_the_surface_and_tool_that_changed(tmp_path):
     base = prompt_surface.SNAPSHOT
     head = tmp_path / "head"

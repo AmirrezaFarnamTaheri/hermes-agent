@@ -72,7 +72,9 @@ export function AccountPanel({ request }: Props) {
   const [accounts, setAccounts] = useState<Account[]>()
   const [busy, setBusy] = useState(true)
   const [notice, setNotice] = useState('')
-  const [confirm, setConfirm] = useState<Account>()
+  const [confirm, setConfirm] = useState<{ row: Account; action: 'switch' | 'undo' | 'clear' }>()
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const cancelButton = useRef<HTMLButtonElement | null>(null)
   const sequence = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
@@ -121,13 +123,27 @@ export function AccountPanel({ request }: Props) {
     return cancel
   }, [perform, cancel])
 
-  function change(row: Account) {
-    void perform({
-      action: row.preferred ? (row.can_undo ? 'undo' : 'clear') : 'switch',
-      account_id: row.preferred ? undefined : row.id,
-      expected_id: row.preferred_id,
-      provider: row.provider
-    })
+  useEffect(() => {
+    if (confirm) {
+      cancelButton.current?.focus()
+    } else if (!busy && trigger.current) {
+      trigger.current.focus()
+      trigger.current = null
+    }
+  }, [busy, confirm])
+
+  function preferenceButton(row: Account, action: 'switch' | 'undo' | 'clear') {
+    const label = { switch: 'Prefer account', undo: 'Undo preference', clear: 'Clear preference' }[action]
+    return (
+      <button aria-label={(action === 'switch' ? 'Prefer ' : label + ' for ') + row.label}
+        disabled={busy || (action === 'switch' && !['ready', 'unknown'].includes(row.state))}
+        onClick={event => {
+          clearTimeout(timer.current)
+          trigger.current = event.currentTarget
+          setNotice('')
+          setConfirm({ row, action })
+        }} type="button">{label}</button>
+    )
   }
 
   return (
@@ -143,7 +159,7 @@ export function AccountPanel({ request }: Props) {
       {!!accounts?.length && <p>Preferences apply to future selections. Current sessions keep their credentials.</p>}
       <div className="account-health-grid">
         {accounts?.map(row => (
-          <article key={row.provider + row.id}>
+          <article key={row.provider + ':' + row.id}>
             <small>{row.provider}{row.plan && ' · ' + row.plan}</small>
             <div className="account-health-line">
               <strong>{row.label}</strong>
@@ -151,19 +167,28 @@ export function AccountPanel({ request }: Props) {
             </div>
             {row.preferred && <strong>{row.active ? 'Preferred' : 'Preference unavailable'}</strong>}
             <AccountDetails row={row} />
-            {confirm === row ? (
-              <div>
-                <p>{row.preferred ? (row.can_undo ? 'Restore the previous preference?' : 'Return to automatic selection?') : 'Prefer this account when eligible?'}</p>
+            <div className={confirm?.row === row ? undefined : 'account-health-line'} hidden={confirm?.row === row}>
+              {row.preferred && row.can_undo && preferenceButton(row, 'undo')}
+              {preferenceButton(row, row.preferred ? 'clear' : 'switch')}
+            </div>
+            {confirm?.row === row && (
+              <div onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  event.stopPropagation()
+                  setConfirm(undefined)
+                }
+              }}>
+                <p>{{ switch: 'Prefer this account when eligible?', undo: 'Restore the previous preference?', clear: 'Return to automatic selection?' }[confirm.action]}</p>
                 <div className="account-health-line">
-                  <button aria-label={'Confirm preference for ' + row.label} disabled={busy} onClick={() => change(row)} type="button">Confirm</button>
-                  <button onClick={() => setConfirm(undefined)} type="button">Cancel</button>
+                  <button aria-label={'Confirm preference for ' + row.label} disabled={busy} onClick={() => void perform({
+                    action: confirm.action,
+                    account_id: confirm.action === 'switch' ? row.id : undefined,
+                    expected_id: row.preferred_id,
+                    provider: row.provider
+                  })} type="button">Confirm</button>
+                  <button onClick={() => setConfirm(undefined)} ref={cancelButton} type="button">Cancel</button>
                 </div>
               </div>
-            ) : (
-              <button aria-label={(row.preferred ? (row.can_undo ? 'Undo preference for ' : 'Clear preference for ') : 'Prefer ') + row.label} disabled={busy || (!row.preferred && !['ready', 'unknown'].includes(row.state))}
-                onClick={() => { clearTimeout(timer.current); setNotice(''); setConfirm(row) }} type="button">
-                {row.preferred ? (row.can_undo ? 'Undo preference' : 'Clear preference') : 'Prefer account'}
-              </button>
             )}
           </article>
         ))}

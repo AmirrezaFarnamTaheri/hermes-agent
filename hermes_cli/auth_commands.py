@@ -499,6 +499,11 @@ def _add_api_key_credential(args, provider: str, pool) -> Optional[PooledCredent
 
 def auth_add_command(args) -> None:
     provider = _typed_provider(getattr(args, "provider", ""))
+    if getattr(args, "workspace", None) is not None and (
+        provider != "openai-codex" or getattr(args, "auth_type", None) not in (None, "oauth")
+        or getattr(args, "api_key", None) or getattr(args, "api_keys", None)
+    ):
+        raise SystemExit("--workspace requires OpenAI Codex OAuth.")
     if dispatch_plugin_auth("add", args, provider):
         return
     configured_provider = _configured_provider_entry(provider)
@@ -1131,8 +1136,11 @@ def auth_login_command(args) -> None:
     """Keep external subscriptions in their own CLI's credential store."""
     if args.provider in ("chatgpt", "openai-codex"):
         auth_add_command(SimpleNamespace(provider="openai-codex", auth_type="oauth",
+                                         workspace=args.workspace, label=args.label,
                                          browser=not args.no_browser, no_browser=args.no_browser))
         return
+    if args.workspace is not None or args.label is not None:
+        raise SystemExit("--workspace and --label apply only to ChatGPT login.")
     command = {"agy": "agy", "antigravity": "agy", "claude": "claude"}[args.provider]
     if command == "claude" and args.no_browser:
         raise SystemExit("Claude Code manages its own browser login. Omit --no-browser.")

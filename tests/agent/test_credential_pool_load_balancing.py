@@ -432,6 +432,34 @@ def _stub_agent(pool: CredentialPool):
     )
 
 
+@pytest.mark.parametrize("failure", ["acquire", "rotate", "reservation"])
+def test_pool_error_never_dispatches_or_leaks_a_lease(monkeypatch, failure):
+    from agent.turn_api_call import perform_api_call
+
+    pool = CredentialPool("openrouter", [_api_entry("k1", "primary"), _api_entry("k2", "backup")])
+    agent = _stub_agent(pool)
+    broken = MagicMock(side_effect=RuntimeError("pool unavailable"))
+    if failure == "rotate":
+        for _ in range(3):
+            pool.record_failure("k1", status_code=503)
+        agent._apply_rotated_credential = broken
+    elif failure == "acquire":
+        monkeypatch.setattr(pool, "acquire_lease", broken)
+    else:
+        monkeypatch.setattr(pool, "consume_last_reservation", broken)
+    dispatch = MagicMock()
+    monkeypatch.setattr("hermes_cli.middleware.run_llm_execution_middleware", dispatch)
+    with pytest.raises(RuntimeError, match="pool unavailable"):
+        perform_api_call(
+            agent, api_kwargs={}, _original_api_kwargs={}, _llm_middleware_trace=[],
+            _moa_prepared_request=None, _retry=SimpleNamespace(restart_with_redirected_messages=False),
+            thinking_spinner=None, retry_count=0, api_call_count=1, api_request_id="req",
+            effective_task_id="task", turn_id="turn", interrupted=False,
+        )
+    dispatch.assert_not_called()
+    assert all(entry.active_leases == 0 for entry in pool.health_snapshots())
+
+
 def test_perform_api_call_records_lease_latency_and_persists_first_success(tmp_path, monkeypatch):
     from agent.turn_api_call import perform_api_call
 

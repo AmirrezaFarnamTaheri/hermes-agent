@@ -12,6 +12,8 @@ def build_auth_parser(subparsers, *, cmd_auth: Callable) -> None:
     login = auth_subparsers.add_parser("login", help="Sign in to ChatGPT or launch Claude Code / Antigravity login")
     login.add_argument("provider", choices=("chatgpt", "openai-codex", "claude", "agy", "antigravity"))
     login.add_argument("--no-browser", action="store_true", help="Use manual login (ChatGPT or Antigravity)")
+    login.add_argument("--workspace", help="Require a specific ChatGPT workspace ID during browser login")
+    login.add_argument("--label", help="Display name for this ChatGPT profile, such as Work")
     accounts = auth_subparsers.add_parser("accounts", help="Inspect pooled accounts or change a routing preference")
     accounts.add_argument("operation", choices=("list", "refresh", "switch", "clear", "undo"), nargs="?", default="list")
     accounts.add_argument("provider", nargs="?")
@@ -24,6 +26,7 @@ def build_auth_parser(subparsers, *, cmd_auth: Callable) -> None:
         "--type", dest="auth_type", choices=["oauth", "api-key", "api_key"],
         help="Credential type to add")
     auth_add.add_argument("--label", help="Optional display label")
+    auth_add.add_argument("--workspace", help="OpenAI Codex only. Require a specific ChatGPT workspace ID")
     auth_add.add_argument(
         "--priority", type=int,
         help="Place the new credential at this priority (0 = tried first under fill_first); "

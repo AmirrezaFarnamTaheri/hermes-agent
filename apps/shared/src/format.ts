@@ -25,3 +25,17 @@ export function compactNumber(value: null | number | undefined): string {
 
   return `${Math.round(num)}`
 }
+
+/** Match the dashboard's USD precision without rounding a paid request to zero. */
+export function formatCost(value: null | number | undefined): string {
+  if (value == null || !Number.isFinite(value) || value < 0) {
+    return '—'
+  }
+  if (value === 0) {
+    return '$0'
+  }
+  if (value < 0.0001) {
+    return '<$0.0001'
+  }
+  return `$${value.toFixed(value >= 1 ? 2 : value >= 0.01 ? 3 : 4)}`
+}

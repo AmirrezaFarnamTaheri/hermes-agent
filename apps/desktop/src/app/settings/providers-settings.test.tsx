@@ -456,6 +456,8 @@ describe('ProvidersSettings', () => {
 
   it('disconnects a connected provider account and refreshes the accounts list', async () => {
     await renderProvidersSettings()
+    await waitFor(() => expect(manageAccounts).toHaveBeenCalled())
+    manageAccounts.mockClear()
 
     const remove = await screen.findByRole('button', { name: 'Remove Nous Portal' })
     await act(async () => {
@@ -472,6 +474,7 @@ describe('ProvidersSettings', () => {
 
     await waitFor(() => expect(disconnectOAuthProvider).toHaveBeenCalledWith('nous', 'default'))
     expect(listOAuthProviders).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(manageAccounts).toHaveBeenCalledTimes(1))
   })
 
   it('leaves the account connected when the removal prompt is dismissed', async () => {

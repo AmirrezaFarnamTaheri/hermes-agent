@@ -3,7 +3,20 @@ import { createRequire } from 'node:module'
 
 import { expect, test } from 'vitest'
 
-import { emojiAsset } from './emoji-assets.mjs'
+import { emojiAsset, emojiShortcodes } from './emoji-assets.mjs'
+
+test('bundled shortcodes preserve all searchable aliases without unused variant keys', () => {
+  const require = createRequire(import.meta.url)
+  const data = fs.readFileSync(require.resolve('emojibase-data/en/data.json'))
+  const input = fs.readFileSync(require.resolve('emojibase-data/en/shortcodes/emojibase.json'))
+  const output = emojiShortcodes(data, input)
+  const codes = JSON.parse(input)
+  const bundled = JSON.parse(output)
+  for (const { hexcode } of JSON.parse(data)) {
+    expect(bundled[hexcode]).toStrictEqual(codes[hexcode])
+  }
+  expect(output.byteLength).toBeLessThan(input.byteLength)
+})
 
 test('offline emoji data preserves consumer-required fields and drops bloat', () => {
   const require = createRequire(import.meta.url)

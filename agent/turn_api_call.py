@@ -119,20 +119,27 @@ def _record_provider_call_failure(
 def _admit_pool_credential(agent: Any, pool: Any, cred_id: str) -> tuple[str, Optional[str]]:
     """Verify lease eligibility before dispatch, rotating to a healthy sibling or failing admission."""
     leased_id = pool.acquire_lease(cred_id)
-    if leased_id is not None:
-        return cred_id, leased_id
-    sel_fn = getattr(pool, "select_and_lease", None)
-    if callable(sel_fn):
-        alt_entry, alt_lease = sel_fn(
-            model=getattr(agent, "model", None),
-            endpoint_url=getattr(agent, "base_url", None),
-        )
-        if alt_entry is not None:
-            apply_fn = getattr(agent, "_apply_rotated_credential", None)
-            if callable(apply_fn) and apply_fn(alt_entry):
-                return alt_entry.id, alt_lease
-            if alt_lease is not None and callable(rel_fn := getattr(pool, "release_lease", None)):
-                rel_fn(alt_lease)
+    admitted = False
+    try:
+        selected = leased_id is not None
+        if not selected and callable(select := getattr(pool, "select_and_lease", None)):
+            alternate, leased_id = select(
+                model=getattr(agent, "model", None),
+                endpoint_url=getattr(agent, "base_url", None),
+            )
+            apply = getattr(agent, "_apply_rotated_credential", None)
+            if alternate is not None and leased_id is not None and callable(apply) and apply(alternate):
+                cred_id = alternate.id
+                selected = True
+        if selected:
+            if callable(consume := getattr(pool, "consume_last_reservation", None)):
+                agent._credential_pool_reservation_id = consume(cred_id)
+            admitted = True
+            return cred_id, leased_id
+    finally:
+        # Only a successful handoff reaches the request's lease cleanup.
+        if not admitted and leased_id is not None:
+            pool.release_lease(leased_id)
     retry_after: Optional[float] = None
     next_fn = getattr(pool, "next_available_at", None)
     if callable(next_fn):
@@ -208,16 +215,7 @@ def perform_api_call(
     _leased_id: Optional[str] = None
     agent._credential_pool_reservation_id = None
     if _cred_pool is not None and _cred_id and callable(getattr(_cred_pool, "acquire_lease", None)):
-        try:
-            _cred_id, _leased_id = _admit_pool_credential(agent, _cred_pool, _cred_id)
-            consume_res = getattr(_cred_pool, "consume_last_reservation", None)
-            if callable(consume_res):
-                agent._credential_pool_reservation_id = consume_res(_cred_id)
-        except CredentialPoolAdmissionError:
-            raise
-        except (RuntimeError, OSError, ValueError, TypeError) as exc:
-            logger.debug("credential pool acquire_lease skipped: %s", exc)
-            _leased_id = None
+        _cred_id, _leased_id = _admit_pool_credential(agent, _cred_pool, _cred_id)
     # The ``_model_request_active`` bracket is taken under the redirect lock when one exists,
     # so redirect() can't observe a half-toggled flag.
     _model_request_active = getattr(agent, "_model_request_active", None)

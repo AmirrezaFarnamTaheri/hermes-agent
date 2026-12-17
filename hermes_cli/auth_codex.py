@@ -518,7 +518,7 @@ def refresh_codex_oauth_pure(
     access_token: str, refresh_token: str, *, timeout_seconds: float = 20.0) -> dict[str, Any]:
     """Refresh Codex OAuth tokens without mutating Hermes auth state."""
     from hermes_cli.auth import _nonempty_str, _utc_now_z
-    del access_token  # Access token is only used by callers to decide whether to refresh.
+    from agent.credential_pool.entries import _codex_principal_identity
     if not _nonempty_str(refresh_token):
         raise _codex_err(_MISSING_REFRESH_TOKEN_MSG.format(relogin=_codex_relogin_command()),
                          "codex_auth_missing_refresh_token", relogin=True)
@@ -545,6 +545,10 @@ def refresh_codex_oauth_pure(
         missing_access=(
             "Codex token refresh response was missing access_token.",
             "codex_refresh_missing_access_token"))
+    previous = _codex_principal_identity(access_token)
+    if previous and _codex_principal_identity(refreshed_access) != previous:
+        raise _codex_err("Codex refresh did not confirm the original account and workspace. Sign in again.",
+                         "codex_workspace_mismatch", relogin=True)
     updated = {
         "access_token": refreshed_access, "refresh_token": refresh_token.strip(),
         "last_refresh": _utc_now_z()}

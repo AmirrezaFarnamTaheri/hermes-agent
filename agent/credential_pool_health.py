@@ -623,10 +623,12 @@ def _budget_pressure(entries: list[Any], now: float) -> dict[str, float]:
     groups = {}
     for entry in entries:
         group = entry_quota_group(entry)
+        limit = entry_daily_budget_usd(entry)
+        if not group and limit is None:
+            return {}  # Only grouped credentials can inherit a sibling's limit.
         key = ("group", group) if group else ("entry", entry.id)
         groups[entry.id] = key
         spent[key] = spent.get(key, 0.0) + entry_daily_spend_usd(entry, now=now)
-        limit = entry_daily_budget_usd(entry)
         if limit is not None:
             limits[key] = min(limits.get(key, limit), limit)
     if len(limits) != len(spent):

@@ -803,9 +803,12 @@ function useOAuthProviders(requestScope: Parameters<typeof listOAuthProviders>[0
   // fires two reads, and the older one resolving last would otherwise put `logged_in: true` back
   // on a card whose credential is already gone.
   const refreshSeqRef = useRef(0)
+  const [inventoryRevision, setInventoryRevision] = useState(0)
 
   const refresh = useCallback(async () => {
     const seq = ++refreshSeqRef.current
+    // Drop any confirmation tied to the old credentials even if the OAuth read fails.
+    if (seq > 1) { setInventoryRevision(seq) }
     const result = await listOAuthProviders(requestScope)
 
     if (seq === refreshSeqRef.current) {
@@ -836,7 +839,7 @@ function useOAuthProviders(requestScope: Parameters<typeof listOAuthProviders>[0
     return () => void (cancelled = true)
   }, [onboardingActive, refresh])
 
-  return { providers, refresh, settled }
+  return { providers, refresh, settled, inventoryRevision }
 }
 
 /** The redesign's accounts view keeps its placeholder until the first list read has answered either
@@ -885,12 +888,12 @@ export function ProvidersSettings({
   const scopeProfile = useStore($settingsRequestProfile)
   const requestScope = useSettingsRequestScope(scopeProfile)
   const settingsMachine = useSettingsMachine()
-  const accountPanel = <ProviderAccounts view={view} />
   // The onboarding overlay owns the OAuth flow. Watch its `manual` flag so we
   // re-read connection state when the user finishes (or dismisses) a sign-in
   // they launched from this page — otherwise the cards keep their stale status.
   const onboardingActive = useStore($desktopOnboarding).manual
   const oauth = useOAuthProviders(requestScope, onboardingActive)
+  const accountPanel = <ProviderAccounts key={oauth.inventoryRevision} view={view} />
   const oauthProviders = oauth.providers
   // Saving an env key can flip an account card's `logged_in` (env-backed
   // providers report through the same list), so let the credential writes

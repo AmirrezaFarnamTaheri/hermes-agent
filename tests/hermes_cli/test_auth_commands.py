@@ -718,6 +718,21 @@ def _add_codex_twice(tmp_path, monkeypatch, capsys, second_token: str) -> str:
     return capsys.readouterr().err
 
 
+def test_one_login_two_workspaces_keep_distinct_usage_and_preferences(tmp_path, monkeypatch, capsys):
+    from agent.account_health import snapshot
+    from agent.account_routing import switch
+    from agent.account_usage_cache import _token_identity
+
+    personal = _codex_jwt("me@example.com", "acct-A", "user-1")
+    work = _codex_jwt("me@example.com", "acct-B", "user-1")
+    assert "same OpenAI account" not in _add_codex_twice(tmp_path, monkeypatch, capsys, work)
+    assert _token_identity("openai-codex", personal) != _token_identity("openai-codex", work)
+    first, second = snapshot()["accounts"]
+    assert first["label"] != second["label"]
+    switch("openai-codex", second["id"], expected_id=None)
+    assert [row["preferred"] for row in snapshot()["accounts"]] == [False, True]
+
+
 def test_auth_add_codex_warns_when_login_is_same_account_as_pooled_entry(tmp_path, monkeypatch, capsys):
     """A second ``hermes auth add openai-codex`` for the SAME OpenAI account must tell the user
     which existing credential it duplicates (#47096): the two logins share one token family and

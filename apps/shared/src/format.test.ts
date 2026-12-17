@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest'
 
-import { compactNumber } from './format'
+import { compactNumber, formatCost } from './format'
+
+describe('formatCost', () => {
+  it.each([
+    [undefined, '—'],
+    [null, '—'],
+    [NaN, '—'],
+    [0, '$0'],
+    [0.000001, '<$0.0001'],
+    [0.0001, '$0.0001'],
+    [0.0032, '$0.0032'],
+    [0.125, '$0.125'],
+    [1, '$1.00']
+  ])('displays %s as %s', (value, expected) => {
+    expect(formatCost(value)).toBe(expected)
+  })
+})
 
 describe('compactNumber', () => {
   it.each([

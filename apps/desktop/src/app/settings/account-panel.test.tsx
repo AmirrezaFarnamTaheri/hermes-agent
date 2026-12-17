@@ -39,6 +39,24 @@ it('confirms preferences against the last observed value and reads back after un
   expect(request).toHaveBeenCalledWith({ action: 'undo', expected_id: 'target', provider: 'openai-codex' })
 })
 
+it('allows clearing a preference independently of undo and restores focus on Escape', async () => {
+  const request = vi.fn(async (body: AccountRequest) =>
+    body.action === 'list' ? inventory(true) : { verified: true })
+  render(<AccountPanel request={request} />)
+  const clear = await screen.findByText('Clear preference')
+  fireEvent.click(clear)
+  const cancel = screen.getByText('Cancel')
+  expect(cancel.ownerDocument.activeElement).toBe(cancel)
+  fireEvent.keyDown(cancel, { key: 'Escape' })
+  expect(clear.ownerDocument.activeElement).toBe(clear)
+  expect(request).toHaveBeenCalledTimes(1)
+  fireEvent.click(clear)
+  fireEvent.click(screen.getByText('Confirm'))
+  await waitFor(() => expect(request).toHaveBeenCalledWith({
+    action: 'clear', provider: 'openai-codex', expected_id: 'target'
+  }))
+})
+
 it('drops pending confirmation on profile change and hides stale data on failed reads', async () => {
   const request = vi.fn(async () => inventory(false))
   const other = vi.fn(async () => { throw new Error('private data') })

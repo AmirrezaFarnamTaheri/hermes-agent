@@ -11,6 +11,7 @@ import {
   pruneFinishedSessionSubagents,
   reconcileSubagentSnapshot,
   subagentsForPanel,
+  summarizeSubagents,
   upsertSubagent
 } from './subagents'
 
@@ -18,6 +19,15 @@ const listFor = (sid: string) => $subagentsBySession.get()[sid] ?? []
 
 describe('subagent store', () => {
   beforeEach(() => $subagentsBySession.set({}))
+
+  it('counts descendants once and distinguishes missing costs from free runs', () => {
+    upsertSubagent('s1', { subagent_id: 'p', status: 'running', input_tokens: 10 })
+    upsertSubagent('s1', { subagent_id: 'c', parent_id: 'p', status: 'failed', output_tokens: 3, cost_usd: 0.0002 })
+    const totals = () => summarizeSubagents(buildSubagentTree(listFor('s1')))
+    expect(totals()).toMatchObject({ count: 2, active: 1, failed: 1, tokens: 13, cost: 0.0002, priced: 1 })
+    upsertSubagent('s1', { subagent_id: 'p', status: 'completed', cost_usd: 0 })
+    expect(totals()).toMatchObject({ cost: 0.0002, priced: 2 })
+  })
 
   it('upserts subagent progress and keeps terminal status stable', () => {
     upsertSubagent('s1', { goal: 'scan files', status: 'running', subagent_id: 'a1', task_index: 0 })

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import re
 import secrets
 import webbrowser
 from typing import Any, Dict, Optional
@@ -62,13 +63,17 @@ def _codex_login_flow(args: Any) -> str:
 def codex_oauth_login(args: Any) -> dict[str, Any]:
     """Run the Codex OAuth flow selected by *args*/config; port-busy browser attempts fall back."""
     from hermes_cli import auth as auth_mod  # late: ``hermes_cli.auth.<name>`` patches must intercept
-    if _codex_login_flow(args) == "browser":
+    workspace = getattr(args, "workspace", None)
+    if workspace is not None and not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", workspace):
+        raise _codex_err("Provide a single ChatGPT workspace ID.", "codex_workspace_invalid")
+    if workspace or _codex_login_flow(args) == "browser":
         try:
             return _codex_browser_login(
+                workspace=workspace,
                 open_browser=not getattr(args, "no_browser", False),
                 timeout_seconds=getattr(args, "timeout", None))
         except AuthError as exc:
-            if exc.code != CODEX_BROWSER_PORT_BUSY_CODE:
+            if workspace or exc.code != CODEX_BROWSER_PORT_BUSY_CODE:
                 raise
             print(_PORT_BUSY_NOTICE)
             print()
@@ -78,8 +83,10 @@ def codex_oauth_login(args: Any) -> dict[str, Any]:
     return auth_mod._codex_device_code_login()
 
 
-def _codex_browser_authorize_url(*, redirect_uri: str, state: str, code_challenge: str) -> str:
+def _codex_browser_authorize_url(*, redirect_uri: str, state: str, code_challenge: str,
+                                 workspace: str | None = None) -> str:
     return f"{CODEX_OAUTH_AUTHORIZE_URL}?" + urlencode({
+        **({"allowed_workspace_id": workspace} if workspace else {}),
         "response_type": "code", "client_id": CODEX_OAUTH_CLIENT_ID, "redirect_uri": redirect_uri,
         "scope": CODEX_OAUTH_BROWSER_SCOPE, "code_challenge": code_challenge,
         "code_challenge_method": "S256", "id_token_add_organizations": "true", "state": state})
@@ -108,7 +115,8 @@ def _codex_browser_exchange_code(code: str, *, redirect_uri: str, code_verifier:
 
 
 def _codex_browser_login(
-    *, open_browser: bool = True, timeout_seconds: Optional[float] = None) -> dict[str, Any]:
+    *, open_browser: bool = True, timeout_seconds: Optional[float] = None,
+    workspace: str | None = None) -> dict[str, Any]:
     """Authorization-code + PKCE login on the loopback listener; returns the device-flow creds shape.
 
     Raises ``AuthError(code=CODEX_BROWSER_PORT_BUSY_CODE)`` when :1455 cannot be bound so the caller
@@ -124,7 +132,7 @@ def _codex_browser_login(
         bind_failed_code=CODEX_BROWSER_PORT_BUSY_CODE)
     redirect_uri = f"http://localhost:{server.server_address[1]}{CODEX_BROWSER_CALLBACK_PATH}"
     auth_url = _codex_browser_authorize_url(
-        redirect_uri=redirect_uri, state=state, code_challenge=_pkce_code_challenge(code_verifier))
+        redirect_uri=redirect_uri, state=state, code_challenge=_pkce_code_challenge(code_verifier), workspace=workspace)
 
     print()
     print("Signing in to OpenAI Codex (browser authorization)...")
@@ -161,6 +169,13 @@ def _codex_browser_login(
 
     print("Exchanging the authorization code for Codex tokens...")
     tokens = _codex_browser_exchange_code(code, redirect_uri=redirect_uri, code_verifier=code_verifier)
+    if workspace:
+        from agent.credential_pool.entries import _codex_principal_identity
+
+        principal = _codex_principal_identity(tokens.get("access_token"))
+        if not principal or principal[0] != workspace:
+            raise _codex_err("Login did not confirm the requested ChatGPT workspace. No profile saved.",
+                             "codex_workspace_mismatch")
     return {
         "tokens": {
             "access_token": tokens.get("access_token", ""),

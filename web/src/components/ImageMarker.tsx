@@ -66,20 +66,38 @@ export function ImageMarker() {
     setNotice("");
   }
 
-  async function copy() {
-    if (!navigator.clipboard?.write || !window.ClipboardItem) {
+  async function exportImage(copy: boolean) {
+    const target = canvas.current;
+    if (!target) return;
+    if (copy && (!navigator.clipboard?.write || !window.ClipboardItem)) {
       setNotice("Copy unavailable. Save the PNG and drop it into chat.");
       return;
     }
     try {
-      const target = canvas.current!;
       const png = new Promise<Blob>((resolve, reject) =>
         target.toBlob(blob => blob ? resolve(blob) : reject()),
       );
+      if (!copy) {
+        const blob = await png;
+        if (canvas.current !== target) return;
+        const link = document.createElement("a");
+        link.download = "marked.png";
+        link.href = URL.createObjectURL(blob);
+        try {
+          link.click();
+          setNotice("Download requested.");
+        } finally {
+          // Allow the browser to start reading the download before releasing it.
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        }
+        return;
+      }
       await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
-      setNotice("Copied. Paste into chat and add your question.");
+      if (canvas.current === target) setNotice("Copied. Paste into chat and add your question.");
     } catch {
-      setNotice("Copy unavailable. Save the PNG and drop it into chat.");
+      if (canvas.current === target) setNotice(copy
+        ? "Copy unavailable. Save the PNG and drop it into chat."
+        : "Could not save this image. Try a smaller image.");
     }
   }
 
@@ -127,13 +145,8 @@ export function ImageMarker() {
           <p role="status">{notice}</p>
           <div className="flex flex-wrap justify-end gap-2">
             <Button ghost onClick={() => dialog.current?.close()}>Close</Button>
-            <Button outlined disabled={!image} onClick={() => {
-              const link = document.createElement("a");
-              link.download = "marked.png";
-              link.href = canvas.current!.toDataURL();
-              link.click();
-            }}>Save PNG</Button>
-            <Button disabled={!image} onClick={copy}>Copy image</Button>
+            <Button outlined disabled={!image} onClick={() => exportImage(false)}>Save PNG</Button>
+            <Button disabled={!image} onClick={() => exportImage(true)}>Copy image</Button>
           </div>
         </div>
       </dialog>

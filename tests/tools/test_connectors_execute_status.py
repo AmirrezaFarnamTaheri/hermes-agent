@@ -605,12 +605,15 @@ def test_connector_reconcile_and_five_state_batch_classification(tmp_path, monke
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     monkeypatch.setattr(receipts.time, "time", lambda: 100.0)
     slack_call = [{"name": "connectors__slack__SEND_MESSAGE", "arguments": {"channel": "C9", "text": "ping"}}]
-    client = make_client(FakeTransport(ConnectionError("drop")))
+    transport = FakeTransport(ConnectionError("drop"), ConnectionError("retry lost"))
+    client = make_client(transport)
     client._call = CallRef(turn_id="t-s", tool_call_id="c-s")
     with pytest.raises(ToolGatewayError) as err:
         client.execute(planned(slack_call))
     assert err.value.code == "OUTCOME_UNKNOWN"
     assert "Slack" in str(err.value)
+    assert len(transport.requests) == 2
+    assert len({r["headers"]["x-idempotency-key"] for r in transport.requests}) == 1
 
     digest = receipts._digest(["t-s", "c-s", 0])
     monkeypatch.setattr(receipts.time, "time", lambda: 250.0)

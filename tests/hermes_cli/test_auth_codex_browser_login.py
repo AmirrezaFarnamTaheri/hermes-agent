@@ -62,7 +62,8 @@ class _FakeOpenAIHandler(BaseHTTPRequestHandler):
         derived = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=").decode()
         ok = form.get("grant_type") == "authorization_code" and form.get("code") == "AC-1" and derived == challenge
         payload = json.dumps(
-            {"access_token": _jwt("pkce@example.com"), "refresh_token": "rt-pkce"} if ok else {"error": "invalid_grant"}
+            {"access_token": getattr(self.server, "access_token", _jwt("pkce@example.com")),
+             "refresh_token": "rt-pkce"} if ok else {"error": "invalid_grant"}
         ).encode()
         self.send_response(200 if ok else 400)
         self.send_header("Content-Type", "application/json")
@@ -81,7 +82,8 @@ def fake_openai():
     server.server_close()
 
 
-def test_browser_flag_runs_loopback_pkce_and_stores_loopback_source(tmp_path, monkeypatch, fake_openai):
+@pytest.mark.parametrize("workspace", [None, "work-123", "wrong"])
+def test_browser_flag_runs_loopback_pkce_and_stores_loopback_source(tmp_path, monkeypatch, fake_openai, workspace):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
     (tmp_path / "hermes").mkdir()
     (tmp_path / "hermes" / "auth.json").write_text(json.dumps({"version": 1, "providers": {}}))
@@ -101,14 +103,25 @@ def test_browser_flag_runs_loopback_pkce_and_stores_loopback_source(tmp_path, mo
         return True
     monkeypatch.setattr(browser_mod.webbrowser, "open", _browser)
 
-    auth_add_command(_args(browser=True, no_browser=False))
+    if workspace:
+        claims = {"sub": "same-member", "https://api.openai.com/auth": {"chatgpt_account_id": "work-123"}}
+        fake_openai.access_token = "e30." + base64.urlsafe_b64encode(json.dumps(claims).encode()).decode() + ".sig"
+    args = _args(browser=not workspace, workspace=workspace, no_browser=False)
+    if workspace == "wrong":
+        with pytest.raises(SystemExit, match="requested ChatGPT workspace"):
+            auth_add_command(args)
+        assert not json.loads((tmp_path / "hermes" / "auth.json").read_text()).get("credential_pool")
+        return
+    auth_add_command(args)
 
     payload = json.loads((tmp_path / "hermes" / "auth.json").read_text())
     [entry] = payload["credential_pool"]["openai-codex"]
     assert entry["source"] == "manual:loopback_pkce"
-    assert entry["access_token"] == _jwt("pkce@example.com") and entry["refresh_token"] == "rt-pkce"
+    assert entry["access_token"] == getattr(fake_openai, "access_token", _jwt("pkce@example.com"))
+    assert entry["refresh_token"] == "rt-pkce"
     assert payload["active_provider"] == "openai-codex"
     authorize, token = fake_openai.seen["authorize"], fake_openai.seen["token"]
+    assert authorize.get("allowed_workspace_id") == workspace
     assert authorize["code_challenge_method"] == "S256" and authorize["response_type"] == "code"
     assert authorize["redirect_uri"].startswith("http://localhost:") and authorize["redirect_uri"].endswith("/auth/callback")
     assert token["redirect_uri"] == authorize["redirect_uri"] and token["client_id"] == authorize["client_id"]

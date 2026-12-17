@@ -37,7 +37,7 @@ import { fileURLToPath } from 'url'
 import tailwindcss from '@tailwindcss/vite'
 
 import { withCompilerCache } from './scripts/compiler-cache.mjs'
-import { emojiAsset } from './scripts/emoji-assets.mjs'
+import { emojiAsset, emojiShortcodes } from './scripts/emoji-assets.mjs'
 
 // The runner loads this as ESM without the default bundler's CJS globals.
 const __dirname: string = path.dirname(fileURLToPath(import.meta.url))
@@ -126,11 +126,13 @@ const emojibaseAssets = () => ({
       return
     }
 
+    const data = fs.readFileSync(path.join(emojibaseDir, 'en/data.json'))
     for (const rel of ['en/data.json', 'en/messages.json', 'en/shortcodes/emojibase.json']) {
+      const bytes = rel === 'en/data.json' ? data : fs.readFileSync(path.join(emojibaseDir, rel))
       this.emitFile({
         type: 'asset',
         fileName: `emojibase/${rel}`,
-        source: emojiAsset(rel, fs.readFileSync(path.join(emojibaseDir, rel)))
+        source: rel === 'en/shortcodes/emojibase.json' ? emojiShortcodes(data, bytes) : emojiAsset(rel, bytes)
       })
     }
   }
@@ -183,7 +185,7 @@ const katexWoff2Only = () => [
               record.assets = record.assets.filter(ref => !KATEX_LEGACY_ASSET_RE.test(ref))
             }
           }
-          entry.source = JSON.stringify(manifest, null, 2)
+          entry.source = JSON.stringify(manifest)
         }
       }
     }

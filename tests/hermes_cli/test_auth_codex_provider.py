@@ -391,6 +391,16 @@ def _patch_httpx(monkeypatch, response):
     monkeypatch.setattr("hermes_cli.auth.httpx.Client", _factory)
 
 
+def test_refresh_cannot_silently_change_workspace(monkeypatch):
+    def token(workspace):
+        claims = {"sub": "same-member", "https://api.openai.com/auth": {"chatgpt_account_id": workspace}}
+        return "e30." + base64.urlsafe_b64encode(json.dumps(claims).encode()).decode() + ".sig"
+
+    _patch_httpx(monkeypatch, _StubHTTPResponse(200, {"access_token": token("other")}, headers={}))
+    with pytest.raises(AuthError, match="original account and workspace"):
+        refresh_codex_oauth_pure(token("work"), "refresh")
+
+
 def test_refresh_429_classified_as_quota_not_auth_failure(monkeypatch):
     """429 from the token endpoint is a usage-quota cap, not an auth failure.
 

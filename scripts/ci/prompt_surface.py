@@ -13,6 +13,7 @@ both through the production code into ``tests/fixtures/prompt_surface/``, which 
 * a repository ruleset requires a hermes-agent-core approval for that directory.
 
     python scripts/ci/prompt_surface.py render            # regenerate the committed snapshot
+    python scripts/ci/prompt_surface.py cost              # offline estimates and largest tools
     python scripts/ci/prompt_surface.py diff BASE HEAD --output FILE   # Markdown summary
 
 ``render`` runs in a throwaway ``HERMES_HOME`` (stock config, bundled skills synced) with the clock,
@@ -268,12 +269,15 @@ def _load(snapshot: Path) -> tuple[dict, dict[str, str], dict[str, dict]]:
     manifest = json.loads((snapshot / MANIFEST).read_text(encoding="utf-8-sig"))
     prompts = {s: (snapshot / "prompts" / f"{s}.txt").read_text(encoding="utf-8-sig") for s in manifest}
     tools: dict[str, dict] = {}
+    schemas: dict[Path, dict] = {}
     for surface, entry in manifest.items():
         tools[surface] = {}
         for name in entry["tools"]:
             variant = snapshot / "tools" / f"{name}.{surface}.json"
             path = variant if variant.exists() else snapshot / "tools" / f"{name}.json"
-            tools[surface][name] = json.loads(path.read_text(encoding="utf-8-sig"))
+            if path not in schemas:
+                schemas[path] = json.loads(path.read_text(encoding="utf-8-sig"))
+            tools[surface][name] = schemas[path]
     return manifest, prompts, tools
 
 
@@ -367,6 +371,8 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("base", type=Path)
     d.add_argument("head", type=Path)
     d.add_argument("--output", type=Path, required=True)
+    costs = sub.add_parser("cost", help="Estimate prompt and tool overhead from an offline snapshot")
+    costs.add_argument("--snapshot", type=Path, default=SNAPSHOT)
     c = sub.add_parser("_child")
     c.add_argument("out", type=Path)
     args = parser.parse_args(argv)
@@ -374,6 +380,17 @@ def main(argv: list[str] | None = None) -> int:
         return render(args.out.resolve())
     if args.cmd == "_child":
         return _render_child(args.out)
+    if args.cmd == "cost":
+        manifest, prompts, tools = _load(args.snapshot)
+        if not manifest:
+            parser.error("No prompt surfaces found in the snapshot")
+        for surface in sorted(manifest):
+            schemas = tools[surface]
+            largest = sorted(schemas, key=lambda name: _tok(schemas[name]), reverse=True)[:3]
+            print(f"{surface}  ~{_tok(prompts[surface])} prompt tokens  "
+                  f"~{_tok(schemas)} tokens across {len(schemas)} tools  "
+                  + ", ".join(f"{name} ~{_tok(schemas[name])}" for name in largest))
+        return 0
     text = summarize(args.base, args.head)
     args.output.write_text(text, encoding="utf-8")
     print("prompt surface: changed" if text else "prompt surface: unchanged")

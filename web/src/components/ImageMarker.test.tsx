@@ -35,10 +35,26 @@ it("maps pointer and keyboard moves to image pixels and releases the preview on 
     });
     expect(arc.mock.lastCall?.slice(0, 2)).toEqual([208, 300]);
     expect(clearRect).toHaveBeenCalledTimes(3);
+    const save = Array.from(host.querySelectorAll("button")).find(b => b.textContent === "Save PNG")!;
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.spyOn(canvas, "toBlob")
+      .mockImplementationOnce(callback => callback(null))
+      .mockImplementationOnce(callback => callback(new Blob(["png"])));
+    await act(async () => save.click());
+    expect(host.textContent).toContain("Could not save");
+    expect(download).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    await act(async () => save.click());
+    expect(download).toHaveBeenCalledOnce();
+    expect(host.textContent).not.toContain("Could not save");
+    expect(revoke).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(revoke).toHaveBeenCalledOnce();
     await act(async () => root.render(<ImageMarker key="two" />));
     expect(host.querySelector("canvas")).toBeNull();
     expect(revoke).toHaveBeenCalledWith("blob:local");
   } finally {
+    vi.useRealTimers();
     await act(async () => root.unmount());
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

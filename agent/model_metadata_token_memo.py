@@ -32,7 +32,7 @@ _MSG_TOKENS_CACHE: OrderedDict[Any, tuple[MemoPins, int, int]] = OrderedDict()
 _MSG_TOKENS_CACHE_MAX = 4096
 _LOOKUP_BATCH_SIZE = 64
 _MSG_TOKENS_CACHE_MAX_BYTES = 16 * 1024 * 1024
-# Measured on real histories: the fingerprint tuple, its id int and the pin slot cost ~120 B per string leaf.
+# Conservative allowance for the id, pin slot and enclosing container structure.
 _LEAF_OVERHEAD_BYTES = 120
 # An entry looked up this recently is never evicted (see module docstring).
 _ACTIVE_WINDOW_S = 60.0
@@ -49,12 +49,13 @@ class MemoPins(list):
 
 def fingerprint_value(value: Any, pins: list) -> Any:
     """Exact structural + string-identity fingerprint for token-memo cache keys."""
-    if value is None or value is True or value is False:
-        return value
     t = type(value)
     if t is str:
+        # A bare integer always denotes a pinned string. Numeric values are tagged below.
         pins.append(value)
-        return ("s", id(value))
+        return id(value)
+    if value is None or t is bool:
+        return ("literal", value)
     if t is int or t is float:  # floats by repr: 0.0 == -0.0 (same hash) yet they render apart
         return ("n", t.__name__, repr(value) if t is float else value)
     if t is dict:

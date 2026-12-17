@@ -1,4 +1,5 @@
 import { compactNumber } from '@hermes/shared'
+import { formatCost } from '@hermes/shared/format'
 import { useStore } from '@nanostores/react'
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react'
 
@@ -19,7 +20,8 @@ import {
   type SubagentNode,
   subagentsForPanel,
   type SubagentStatus,
-  type SubagentStreamEntry
+  type SubagentStreamEntry,
+  summarizeSubagents
 } from '@/store/subagents'
 
 import { Panel, PanelEmpty, PanelHeader } from '../overlays/panel'
@@ -146,9 +148,6 @@ const fmtAge = (updatedAt: number, nowMs: number, a: Translations['agents']) => 
   return m < 60 ? a.ageMinutes(m) : a.ageHours(Math.floor(m / 60))
 }
 
-const flatten = (nodes: readonly SubagentNode[]): SubagentNode[] =>
-  nodes.flatMap(node => [node, ...flatten(node.children)])
-
 interface RootGroup {
   id: string
   delegationIndex: number
@@ -214,16 +213,9 @@ function groupDelegations(roots: readonly SubagentNode[]): RootGroup[] {
 
 function SubagentTree({ tree }: { tree: SubagentNode[] }) {
   const { t } = useI18n()
-  const flat = useMemo(() => flatten(tree), [tree])
+  const { count, active, failed, tools, files, tokens, cost, priced } = useMemo(() => summarizeSubagents(tree), [tree])
   const groups = useMemo(() => groupDelegations(tree), [tree])
   const [nowMs, setNowMs] = useState(() => Date.now())
-
-  const active = flat.filter(n => n.status === 'running' || n.status === 'queued').length
-  const failed = flat.filter(n => n.status === 'failed' || n.status === 'interrupted').length
-  const tools = flat.reduce((sum, n) => sum + (n.toolCount ?? 0), 0)
-  const files = flat.reduce((sum, n) => sum + n.filesRead.length + n.filesWritten.length, 0)
-  const tokens = flat.reduce((sum, n) => sum + (n.inputTokens ?? 0) + (n.outputTokens ?? 0), 0)
-  const cost = flat.reduce((sum, n) => sum + (n.costUsd ?? 0), 0)
 
   const visible = usePaneVisible()
 
@@ -250,13 +242,13 @@ function SubagentTree({ tree }: { tree: SubagentNode[] }) {
   const failedLabel = failed > 0 ? t.agents.failedCount(failed) : ''
 
   const summary = [
-    t.agents.agentsCount(flat.length),
+    t.agents.agentsCount(count),
     active > 0 ? t.agents.activeCount(active) : '',
     failedLabel,
     tools > 0 ? t.agents.toolsCount(tools) : '',
     files > 0 ? t.agents.filesCount(files) : '',
     tokens > 0 ? fmtTokens(tokens, t.agents) : '',
-    cost > 0 ? `$${cost.toFixed(2)}` : ''
+    priced ? formatCost(cost) + (priced < count ? ' + ?' : '') : ''
   ].filter(Boolean)
 
   return (

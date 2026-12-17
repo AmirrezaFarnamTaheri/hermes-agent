@@ -14,6 +14,7 @@ import {
   Zap,
 } from "lucide-react";
 import { AccountPanel, type AccountRequest, type AccountResponse } from "@hermes/shared/account-panel";
+import { formatCost } from "@hermes/shared/format";
 import { api, fetchJSON, getManagementProfile } from "@/lib/api";
 import { auxTaskLabel, auxTaskRows } from "@/lib/aux-tasks";
 import type {
@@ -57,13 +58,6 @@ function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
   return String(n);
-}
-
-function formatCost(n: number): string {
-  if (n >= 1) return `$${n.toFixed(2)}`;
-  if (n >= 0.01) return `$${n.toFixed(3)}`;
-  if (n > 0) return `$${n.toFixed(4)}`;
-  return "$0";
 }
 
 /** Short model name: strip vendor prefix like "openrouter/" or "anthropic/". */

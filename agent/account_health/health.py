@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import time
+from collections import Counter
 from typing import Any
 
 from agent.account_health.identity import account_id
@@ -132,8 +133,12 @@ def snapshot(refresh: bool = False, *, wait_seconds: float = 0) -> dict[str, Any
             stamp = _epoch(event.get("at"))
             if stamp and isinstance(event.get("at"), (float, int)):
                 history.append({"provider": provider, "action": event["action"], "at": stamp})
+        labels = Counter(entry.label for entry in entries if isinstance(entry.label, str))
         for entry in entries:
             account = _row(entry, preferred, now, sole, requests if refresh else None)
+            if provider == "openai-codex" and labels[account["label"]] > 1:
+                # The same email can own a personal workspace and several managed workspaces.
+                account["label"] += f" · {account['id'][:6]}"
             account.update(preferred_id=preferred, can_undo=preference.get("can_undo") is True)
             accounts.append(account)
     workers = refresh_account_usage_entries_async(requests) if requests else []

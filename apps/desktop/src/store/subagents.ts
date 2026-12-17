@@ -419,6 +419,30 @@ export const isTerminalSubagentCompletion = (
   eventType === 'subagent.complete' &&
   SUBAGENT_TERMINAL_STATUSES.has(typeof payload?.status === 'string' ? payload.status : '')
 
+export function summarizeSubagents(tree: readonly SubagentNode[]) {
+  const totals = { count: 0, active: 0, failed: 0, tools: 0, files: 0, tokens: 0, cost: 0, priced: 0 }
+  const pending = [...tree]
+  while (pending.length) {
+    const node = pending.pop()!
+    pending.push(...node.children)
+    totals.count++
+    if (node.status === 'running' || node.status === 'queued') {
+      totals.active++
+    }
+    if (node.status === 'failed' || node.status === 'interrupted') {
+      totals.failed++
+    }
+    totals.tools += node.toolCount ?? 0
+    totals.files += node.filesRead.length + node.filesWritten.length
+    totals.tokens += (node.inputTokens ?? 0) + (node.outputTokens ?? 0)
+    if (node.costUsd !== undefined && node.costUsd >= 0) {
+      totals.cost += node.costUsd
+      totals.priced++
+    }
+  }
+  return totals
+}
+
 export function buildSubagentTree(items: readonly SubagentProgress[]): SubagentNode[] {
   const nodes = new Map<string, SubagentNode>()
 
