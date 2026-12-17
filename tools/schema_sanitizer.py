@@ -227,15 +227,6 @@ def _sanitize_single_tool(tool: dict) -> dict:
 _REF_FORBIDDEN_SIBLINGS = frozenset({"default"})  # strict validators reject these beside ``$ref``
 
 
-def _strip_ref_siblings(node: Any) -> Any:
-    """Recursively drop forbidden siblings of ``$ref`` (Fireworks rejects ``default`` there)."""
-    def strip(out: dict) -> dict:
-        for key in _REF_FORBIDDEN_SIBLINGS if "$ref" in out else ():
-            out.pop(key, None)
-        return out
-    return _rewrite(node, strip)
-
-
 _TOP_LEVEL_FORBIDDEN_KEYS = ("allOf", "anyOf", "oneOf", "enum", "not")
 
 

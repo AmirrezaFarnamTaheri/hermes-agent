@@ -11,11 +11,19 @@ from pathlib import Path
 from evals.evo_skills import evidence
 
 
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    # A later field must never silently overwrite an effect or recall in reviewed evidence.
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Evaluation contains a duplicate JSON field")
+    return fields
+
+
 def _records(path: Path) -> dict:
     records = {}
     with path.open(encoding="utf-8") as stream:
         for line in stream:
-            row = json.loads(line)
+            row = json.loads(line, object_pairs_hook=_unique_fields)
             key = row["case"]
             if not isinstance(key, str) or not key.strip() or key in records:
                 raise ValueError(f"{path}: missing or duplicate case")

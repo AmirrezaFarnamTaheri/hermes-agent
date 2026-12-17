@@ -67,16 +67,6 @@ def _strip_non_ascii(text: str) -> str:
     return text.encode('ascii', errors='ignore').decode('ascii')
 
 
-def _fix_str_field(container: Any, key: Any, fix: Callable[[str], str]) -> bool:
-    """Apply ``fix`` to ``container[key]`` if it is a str; True if it changed."""
-    value = container.get(key) if isinstance(container, dict) else container[key]
-    fixed = fix(value) if isinstance(value, str) else value
-    if fixed == value:
-        return False
-    container[key] = fixed
-    return True
-
-
 def _maybe_fix_leaf(container: Any, key: Any, value: str, fix: Callable[[str], str], ascii_safe: bool) -> bool:
     if ascii_safe and type(value) is str and value.isascii():
         return False

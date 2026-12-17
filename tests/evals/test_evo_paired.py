@@ -42,6 +42,17 @@ def test_correct_answer_cannot_hide_workspace_drift_or_restricted_recall(tmp_pat
         compare(*paths)
 
 
+def test_duplicate_evidence_cannot_hide_restricted_recall(tmp_path):
+    oracle, baseline, candidate = [tmp_path / name for name in ("oracle", "baseline", "candidate")]
+    oracle.write_text(json.dumps(dict(case="a", fixture="v1", expected="ok", effects=[], forbidden_memory=["private"])))
+    row = json.dumps(dict(case="a", fixture="v1", observed="ok", effects=[], claimed_done=True,
+                          cost_micros=1, elapsed_ms=1, recalled_memory=[]))
+    baseline.write_text(row)
+    candidate.write_text('{"recalled_memory":["private"],' + row[1:])
+    with pytest.raises(ValueError, match="duplicate JSON field"):
+        compare(oracle, baseline, candidate)
+
+
 def test_choose_lowest_cost_verified_strategy_without_replaying_writes(tmp_path):
     paths = [tmp_path / name for name in ("oracle", "baseline", "candidate")]
     cases = [dict(case=k, fixture=k, expected="ok", effects=[], escalation_allowed=True) for k in "abc"]
