@@ -503,6 +503,8 @@ def test_workspace_merely_prefixed_like_a_container_path_is_mounted(home, tmp_pa
     launch_home = tmp_path / 'user-home'
     launch_home.mkdir()
     _desktop_shared_mode(monkeypatch, launch_home)
+    if os.name == 'nt':
+        workspace = str(tmp_path / workspace.lstrip('/'))
     real_isdir = os.path.isdir
     monkeypatch.setattr(os.path, 'isdir', lambda p: p == workspace or real_isdir(p))
     tokens = set_session_vars(session_key='desktop-rootfs', profile='')

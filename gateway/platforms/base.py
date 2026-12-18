@@ -1020,12 +1020,12 @@ def validate_media_delivery_path(
     except (OSError, RuntimeError, ValueError):
         # expanduser raises ValueError("embedded null byte") for a ~\x00 path.
         return None
-    if not expanded.is_absolute():
-        return None
     # Docker agents emit MEDIA:/workspace/... — map container paths to host paths first.
     resolved = _translate_docker_container_media_path(
         expanded, session_key=session_key, terminal_task_id=terminal_task_id,
-    ) or _resolve_path(expanded, strict=True)
+    )
+    if resolved is None and expanded.is_absolute():
+        resolved = _resolve_path(expanded, strict=True)
     if resolved is None or not resolved.is_file():
         return None
     # Project-local secret env files (.env, .envrc, ...) are read-blocked anywhere on disk by

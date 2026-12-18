@@ -13,6 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.fixtures.directory_link import link_directory
+
 from gateway.platforms.base import BasePlatformAdapter, _translate_docker_container_media_path
 from gateway.platforms.docker_media_paths import _docker_sandbox_dir_candidates
 from gateway.run_turn_runner import run_turn_stream_consumer
@@ -95,8 +97,8 @@ def test_a_launch_dir_linked_out_of_the_hermes_home_is_never_the_host_side_of_wo
         (srv / name).mkdir(parents=True)
         (srv / name / "marker.txt").write_text("host-only marker\n")
     (docker_media["hermes_home"] / "profiles").mkdir()
-    (docker_media["hermes_home"] / "profiles" / "work").symlink_to(srv / "work-home", target_is_directory=True)
-    (docker_media["hermes_home"] / "logs").symlink_to(srv / "log-store", target_is_directory=True)
+    link_directory(docker_media["hermes_home"] / "profiles" / "work", srv / "work-home")
+    link_directory(docker_media["hermes_home"] / "logs", srv / "log-store")
     monkeypatch.setenv("TERMINAL_CWD", str(docker_media["hermes_home"] / launch))
 
     assert _deliver("/workspace/marker.txt") is None

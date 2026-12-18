@@ -729,6 +729,9 @@ class GatewayInboundMixin(
     def _hm_in_telegram_grace(self, event: MessageEvent, source: SessionSource, _quick_key: str) -> bool:
         """A Telegram text or voice follow-up inside the post-start grace window (it waits, never interrupts).
         Invalid or empty ``HERMES_TELEGRAM_FOLLOWUP_GRACE_SECONDS`` falls back to 3.0 via ``_float_env``."""
+        if source.platform != Platform.TELEGRAM or event.message_type not in (MessageType.TEXT, MessageType.VOICE):
+            return False
+
         from gateway.run import _float_env
         _grace = _float_env("HERMES_TELEGRAM_FOLLOWUP_GRACE_SECONDS", 3.0)
         _grace_state = self._peek_session_state(_quick_key)
@@ -739,8 +742,7 @@ class GatewayInboundMixin(
         _arrived = _sent.timestamp() if hasattr(_sent, "timestamp") else time.time()
         # A voice note is a dictated follow-up like text: a second voice sent seconds after the first
         # must not interrupt, and so drop, the reply being written for it (#31328).
-        if not (source.platform == Platform.TELEGRAM and event.message_type in (MessageType.TEXT, MessageType.VOICE)
-                and _grace > 0 and _started_at and -1 <= (_arrived - _started_at) <= _grace):
+        if not (_grace > 0 and _started_at and -1 <= (_arrived - _started_at) <= _grace):
             return False
         logger.debug("Telegram follow-up arrived %.2fs after run start for %s — queueing without interrupt",
                      _arrived - _started_at, _quick_key)
