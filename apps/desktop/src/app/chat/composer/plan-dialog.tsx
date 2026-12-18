@@ -39,6 +39,30 @@ export function PlanDialog(props: PlanProps) {
   return <PlanEditor {...props} />
 }
 
+async function savePlanner(
+  model: PlanProps['model'],
+  planner: Awaited<ReturnType<typeof getAuxiliaryModels>>['tasks'][number] | undefined,
+  choice: string,
+  effort: string | undefined,
+  profile: PlanProps['profile']
+) {
+  const selected = model.quickModels?.find(row => JSON.stringify([row.provider, row.model]) === choice)
+  if (!planner || (choice && !selected)) {
+    throw new Error('Planner unavailable')
+  }
+  await setModelAssignment(
+    {
+      task: 'planner',
+      scope: 'auxiliary',
+      provider: selected?.provider ?? planner.provider,
+      model: selected?.model ?? planner.model,
+      ...(!selected && planner.base_url ? { base_url: planner.base_url } : {}),
+      reasoning_effort: effort === undefined ? planner.reasoning_effort : effort || null
+    },
+    profile
+  )
+}
+
 function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: PlanProps) {
   const routes = useQuery({
     queryKey: ['orchestrator', profileScopeKey(profile)],
@@ -63,21 +87,7 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
     setFailed(false)
     try {
       if (changesPlanner) {
-        const selected = model.quickModels?.find(row => JSON.stringify([row.provider, row.model]) === choice)
-        if (!planner || (choice && !selected)) {
-          throw new Error('Planner unavailable')
-        }
-        await setModelAssignment(
-          {
-            task: 'planner',
-            scope: 'auxiliary',
-            provider: selected?.provider ?? planner.provider,
-            model: selected?.model ?? planner.model,
-            ...(!selected && planner.base_url ? { base_url: planner.base_url } : {}),
-            reasoning_effort: effort === undefined ? planner.reasoning_effort : effort || null
-          },
-          profile
-        )
+        await savePlanner(model, planner, choice, effort, profile)
         setSaved(true)
         await routes.refetch()
         setChoice('')
