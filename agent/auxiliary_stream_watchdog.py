@@ -206,7 +206,7 @@ def _consume_windows_stream(chunks, acc, watchdog):
     def read():
         try:
             _read_and_close(chunks, acc, watchdog, feed_lock)
-        except BaseException as exc:
+        except BaseException as exc:  # health: allow BLE001 -- re-raised on the waiting caller thread
             errors.append(exc)
         finally:
             wake.set()

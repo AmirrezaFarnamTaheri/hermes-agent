@@ -5,7 +5,6 @@ import { useCallback, useMemo, useState } from 'react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { type ProfileScope, setToolsetEnabled } from '@/hermes'
 import { useI18n } from '@/i18n'
-import { isDesktopToolsetVisible } from '@/lib/desktop-toolsets'
 import { queryClient } from '@/lib/query-client'
 import { invalidateSlashCompletions } from '@/lib/slash-completion-cache'
 import { notify, notifyError } from '@/store/notifications'
@@ -55,7 +54,7 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
 
   const setToolsets = useCallback(
     (fn: (cur: ToolsetInfo[] | undefined) => ToolsetInfo[] | undefined) =>
-      queryClient.setQueryData<ToolsetInfo[]>(toolsetsQueryKey(profile), prev => fn(prev) ?? prev),
+      queryClient.setQueryData<ToolsetInfo[]>(toolsetsQueryKey(profile), (prev) => fn(prev) ?? prev),
     [profile]
   )
 
@@ -63,16 +62,14 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
     void queryClient.invalidateQueries({ queryKey: TOOLSETS_QUERY_KEY })
   }, [])
 
-  const bulkToolsets = useMemo(() => toolsets.filter(ts => isDesktopToolsetVisible(ts.name)), [toolsets])
-
   async function handleToggleToolset(toolset: ToolsetInfo, enabled: boolean) {
-    setToolsets(current => current?.map(row => (row.name === toolset.name ? { ...row, enabled } : row)))
+    setToolsets((current) => current?.map((row) => (row.name === toolset.name ? { ...row, enabled } : row)))
 
     try {
       await setToolsetEnabled(toolset.name, enabled, profile)
     } catch (err) {
-      setToolsets(current =>
-        current?.map(row => (row.name === toolset.name ? { ...row, enabled: toolset.enabled } : row))
+      setToolsets((current) =>
+        current?.map((row) => (row.name === toolset.name ? { ...row, enabled: toolset.enabled } : row))
       )
       notifyError(err, t.skills.failedToUpdate(toolsetDisplayLabel(toolset)))
     }
@@ -90,11 +87,15 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
     try {
       for (const row of targets) {
         await setToolsetEnabled(row.name, enabled, profile)
-        setToolsets(cur => cur?.map(r => (r.name === row.name ? { ...r, enabled } : r)))
+        setToolsets((cur) => cur?.map((r) => (r.name === row.name ? { ...r, enabled } : r)))
         done += 1
       }
 
-      notify({ kind: 'success', title: t.skills.bulkUpdated(done), message: '' })
+      notify({
+        kind: 'success',
+        title: t.skills.bulkUpdated(done),
+        message: ''
+      })
     } catch (err) {
       notifyError(err, t.skills.failedToUpdate(t.skills.tabToolsets))
     } finally {
@@ -111,7 +112,7 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
 
   // The dialog's toolset; null when closed or when search filters it out.
   const activeToolset = useMemo(
-    () => visibleToolsets.find(ts => ts.name === selectedToolset) ?? null,
+    () => visibleToolsets.find((ts) => ts.name === selectedToolset) ?? null,
     [selectedToolset, visibleToolsets]
   )
 
@@ -138,6 +139,11 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
     )
   }
 
+  const enabledCount = visibleToolsets.filter((row) => row.enabled).length
+  const allEnabled = enabledCount === visibleToolsets.length
+  const scope = query.trim() || t.skills.all
+  const enabledRatio = `${enabledCount}/${visibleToolsets.length}`
+
   const item = (toolset: ToolsetInfo, layout: CatalogSurfaceSection['layout']): CatalogSurfaceItem => {
     const calls = toolCalls ? toolsetCalls(toolset, toolCalls) : 0
     const count = toolNames(toolset).length
@@ -155,7 +161,7 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
           aria-label={t.skills.toggleToolset(label, !toolset.enabled)}
           checked={toolset.enabled}
           disabled={bulkBusy}
-          onCheckedChange={checked => void handleToggleToolset(toolset, checked)}
+          onCheckedChange={(checked) => void handleToggleToolset(toolset, checked)}
         />
       ),
       onOpen: () => setSelectedToolset(toolset.name)
@@ -167,16 +173,18 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
   const used = visibleToolsets.slice(0, TOOLSET_FEATURE_COUNT)
 
   const ranked =
-    !!toolCalls && used.length === TOOLSET_FEATURE_COUNT && used.every(toolset => toolsetCalls(toolset, toolCalls) > 0)
+    !!toolCalls &&
+    used.length === TOOLSET_FEATURE_COUNT &&
+    used.every((toolset) => toolsetCalls(toolset, toolCalls) > 0)
 
   const featured =
     query || visibleToolsets.length <= TOOLSET_FEATURE_MIN
       ? []
       : ranked
         ? used
-        : visibleToolsets.filter(toolset => TOOLSET_ESSENTIALS.includes(toolset.name))
+        : visibleToolsets.filter((toolset) => TOOLSET_ESSENTIALS.includes(toolset.name))
 
-  const rest = visibleToolsets.filter(toolset => !featured.includes(toolset))
+  const rest = visibleToolsets.filter((toolset) => !featured.includes(toolset))
 
   const sections: CatalogSurfaceSection[] = [
     {
@@ -184,14 +192,16 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
       label: ranked ? ts.mostUsed : ts.essentials,
       blurb: ranked ? ts.mostUsedBlurb : ts.essentialsBlurb,
       layout: 'feature',
-      items: featured.map(toolset => item(toolset, 'feature'))
+      items: featured.map((toolset) => item(toolset, 'feature'))
     },
-    ...[...TOOLSET_THEMES, TOOLSET_MORE_THEME].map(theme => ({
+    ...[...TOOLSET_THEMES, TOOLSET_MORE_THEME].map((theme) => ({
       id: theme.id,
       label: ts.themes[theme.id].label,
       blurb: ts.themes[theme.id].blurb,
       layout: 'list' as const,
-      items: rest.filter(toolset => toolsetTheme(toolset.name).id === theme.id).map(toolset => item(toolset, 'list'))
+      items: rest
+        .filter((toolset) => toolsetTheme(toolset.name).id === theme.id)
+        .map((toolset) => item(toolset, 'list'))
     }))
   ]
 
@@ -200,25 +210,30 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
       {search}
       <CatalogSurface
         actions={
-          !readOnly && (
-            <CatalogSwitch
-              aria-label={t.skills.all}
-              checked={bulkToolsets.length > 0 && bulkToolsets.every(ts => ts.enabled)}
-              disabled={bulkBusy}
-              onCheckedChange={checked =>
-                void bulkApply(
-                  bulkToolsets.filter(row => row.enabled !== checked),
-                  checked
-                )
-              }
-            />
-          )
+          <div className="flex items-center gap-2 text-xs tabular-nums">
+            <span>
+              {t.messaging.enabled} {enabledRatio}
+            </span>
+            {!readOnly && (
+              <CatalogSwitch
+                aria-label={t.skills.toggleToolset(`${scope} (${enabledRatio})`, !allEnabled)}
+                checked={allEnabled}
+                disabled={bulkBusy}
+                onCheckedChange={(checked) =>
+                  void bulkApply(
+                    visibleToolsets.filter((row) => row.enabled !== checked),
+                    checked
+                  )
+                }
+              />
+            )}
+          </div>
         }
         kind="plugins"
         sections={sections}
       />
       <Dialog
-        onOpenChange={open => {
+        onOpenChange={(open) => {
           if (!open) {
             setSelectedToolset(null)
           }
