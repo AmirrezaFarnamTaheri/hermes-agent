@@ -882,7 +882,7 @@ def _project_for_display(messages: list, *, home=None, inline_images: bool = Tru
 
     projected_messages = []
     for message in messages:
-        message = _display_memory_receipt(_with_tool_call_labels(message))
+        message = _with_tool_call_labels(message)
         if coerce is not None:
             message = coerce(message)
         # Same read-side typing as session.resume (tui_gateway/session_history.py).
@@ -926,7 +926,8 @@ def _project_for_display(messages: list, *, home=None, inline_images: bool = Tru
             if projected.get("display_kind") != CONTENT_REFUSED_DISPLAY_KIND:
                 projected.pop("display_kind", None)
         projected_messages.append(projected)
-    return project_history_commentary(projected_messages, home=home)
+    # Steer and compaction recovery require the raw sidecar before it is redacted.
+    return [_display_memory_receipt(row) for row in project_history_commentary(projected_messages, home=home)]
 
 
 def _parse_before_cursor(
