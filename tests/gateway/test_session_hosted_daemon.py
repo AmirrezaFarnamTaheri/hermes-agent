@@ -4,6 +4,8 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sqlite3
+import sys
+import tempfile
 import threading
 import time
 
@@ -39,7 +41,12 @@ class RoomModel(BaseHTTPRequestHandler):
             pass
 
 
-def test_native_room_service_local_member_and_restart(tmp_path):
+def test_native_room_service_local_member_and_restart(tmp_path, request):
+    if sys.platform == 'win32':
+        # Leave room for nested profile and content-addressed attachment paths under MAX_PATH.
+        base_dir = tempfile.TemporaryDirectory()
+        request.addfinalizer(base_dir.cleanup)
+        tmp_path = Path(base_dir.name)
     root = Path(__file__).resolve().parents[2]
     home, user = tmp_path / 'state', tmp_path / 'user'
     home.mkdir(mode=0o700); user.mkdir()

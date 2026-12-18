@@ -131,7 +131,13 @@ def main():
                     receipt.update(client_pid=clients[0].pid, stored_pid=active.worker_pid, run_id=task.current_run_id)
                     if peer.mode == 'timeout':
                         # The spawned worker stays the run's handle; the owner's interpreter dies with it.
-                        receipt['pid_preserved'] = active.worker_pid == clients[0].pid != receipt['managed_pid']
+                        client_pid = clients[0].pid
+                        if sys.platform == 'win32' and active.worker_pid != client_pid:
+                            # A Windows venv launcher spawns the interpreter that registers the run.
+                            import psutil
+                            assert psutil.Process(active.worker_pid).ppid() == client_pid, receipt
+                            client_pid = active.worker_pid
+                        receipt['pid_preserved'] = active.worker_pid == client_pid != receipt['managed_pid']
                         # Deterministically elapse this owned attempt; keep real timeout/kill logic.
                         conn.execute('UPDATE task_runs SET started_at=? WHERE id=?', (int(time.time()) - 3601, task.current_run_id))
                         conn.commit()
