@@ -30,9 +30,12 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
   const [choice, setChoice] = useState('')
   const [effort, setEffort] = useState<string>()
   const [source] = useState(draft)
-  const [plan, setPlan] = useState('')
+  const [plan, setPlan] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+
+  const plannerLocked = busy || !planner || plan !== null
+  const draftChanged = source !== draft
 
   async function generate() {
     setBusy(true)
@@ -66,7 +69,7 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
         input: source,
         maxTokens: 2000
       })
-      setPlan(result.trim())
+      setPlan(result.trim() || null)
       setFailed(!result.trim())
     } catch {
       setFailed(true)
@@ -95,7 +98,7 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
           <select
             aria-label="Planner model"
             className="min-w-0 bg-transparent"
-            disabled={busy || !planner}
+            disabled={plannerLocked}
             onChange={event => setChoice(event.target.value)}
             value={choice}
           >
@@ -109,7 +112,7 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
           <select
             aria-label="Planner effort"
             className="bg-transparent"
-            disabled={busy || !planner || (!choice && !planner.model)}
+            disabled={plannerLocked || (!choice && !planner.model)}
             onChange={event => setEffort(event.target.value)}
             value={effort ?? planner?.reasoning_effort ?? ''}
           >
@@ -132,7 +135,7 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
         ) : (
           <p>Type your task in the chat box first.</p>
         )}
-        {plan !== '' && (
+        {plan !== null && (
           <textarea
             aria-label="Execution plan"
             className="min-h-48 w-full rounded-md border p-2"
@@ -140,23 +143,29 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
             value={plan}
           />
         )}
+        {draftChanged && <p role="alert">Your draft changed. Reopen Orchestrator to plan the updated task.</p>}
         {failed && <p role="alert">Couldn’t generate a plan. Check your planner model and retry.</p>}
         <div className="flex justify-end gap-2">
           <Button onClick={onClose} variant="ghost">
             Cancel
           </Button>
-          {plan ? (
+          {plan !== null && (
+            <Button disabled={busy} onClick={() => setPlan(null)} variant="ghost">
+              Discard plan
+            </Button>
+          )}
+          {plan !== null ? (
             <Button
-              disabled={!plan.trim() || source !== draft}
+              disabled={!plan.trim() || draftChanged}
               onClick={() => {
-                onInsert('\n\nProposed execution plan:\n' + plan + '\n')
+                onInsert('\nProposed execution plan:\n' + plan + '\n')
                 onClose()
               }}
             >
               Insert plan
             </Button>
           ) : (
-            <Button disabled={busy || !planner || !source.trim()} onClick={() => void generate()}>
+            <Button disabled={plannerLocked || !source.trim() || draftChanged} onClick={() => void generate()}>
               {busy ? 'Planning…' : 'Generate plan'}
             </Button>
           )}

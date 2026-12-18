@@ -30,7 +30,7 @@ def _git(*args: str, cwd: Path) -> str:
 def _seed_project(root: Path) -> Path:
     """A Python project the mock ``pyright`` will attach to."""
     (root / "pyproject.toml").write_text("", encoding="utf-8")
-    (root / "x.py").write_text("x = 1\n", encoding="utf-8")
+    (root / "x.py").write_bytes(b"x = 1\n")
     return root
 
 
@@ -48,7 +48,8 @@ def mock_pyright(request):
     original = SERVERS[idx]
 
     def _spawn(root: str, ctx: ServerContext) -> SpawnSpec:
-        return SpawnSpec(command=[sys.executable, MOCK_SERVER], workspace_root=root, cwd=root,
+        # A Windows process locks its cwd. Keep the fake server outside the removable workspace.
+        return SpawnSpec(command=[getattr(sys, "_base_executable", sys.executable), "-S", MOCK_SERVER], workspace_root=root, cwd=str(Path(root).parent),
                          env={"MOCK_LSP_SCRIPT": "errors"}, initialization_options={})
 
     SERVERS[idx] = ServerDef(
@@ -76,6 +77,7 @@ def project(tmp_path: Path) -> Path:
     _git("clone", "-q", str(origin), str(repo), cwd=tmp_path)
     _git("config", "user.email", "t@example.com", cwd=repo)
     _git("config", "user.name", "t", cwd=repo)
+    _git("config", "core.autocrlf", "false", cwd=repo)
     _seed_project(repo)
     _git("add", "-A", cwd=repo)
     _git("commit", "-q", "-m", "init", cwd=repo)

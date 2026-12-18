@@ -347,7 +347,9 @@ def test_cli_that_stops_reading_but_keeps_running_fails_fast(tmp_path):
     server = tmp_path / "deaf_acp.py"
     server.write_text(_DEAF_ACP_CLI, encoding="utf-8")
     closed = tmp_path / "stdin-closed"
-    client = _AcmeClient(command=sys.executable, args=[str(server), str(closed)], acp_cwd=str(tmp_path))
+    # The Windows venv launcher retains a duplicate stdin handle until the child exits.
+    python = getattr(sys, "_base_executable", sys.executable)
+    client = _AcmeClient(command=python, args=["-S", str(server), str(closed)], acp_cwd=str(tmp_path))
     real_spawn = client._spawn
 
     def spawn_then_wait_for_the_close():

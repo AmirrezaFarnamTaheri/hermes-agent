@@ -45,7 +45,7 @@ def _install_mock_server(
         spawn_count["value"] += 1
         env = {"MOCK_LSP_SCRIPT": scripts[index]}
         return SpawnSpec(
-            command=[sys.executable, MOCK_SERVER],
+            command=[getattr(sys, "_base_executable", sys.executable), "-S", MOCK_SERVER],
             workspace_root=root,
             cwd=root,
             env=env,

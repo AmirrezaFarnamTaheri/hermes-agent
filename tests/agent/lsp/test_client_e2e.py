@@ -29,7 +29,7 @@ def _client(workspace: Path, script: str = "clean", **extra_env: str) -> LSPClie
     return LSPClient(
         server_id=f"mock-{script}",
         workspace_root=str(workspace),
-        command=[sys.executable, MOCK_SERVER],
+        command=[getattr(sys, "_base_executable", sys.executable), "-S", MOCK_SERVER],
         env=env,
         cwd=str(workspace),
     )
@@ -127,8 +127,8 @@ async def test_aborted_start_reports_exit_status_and_stderr_tail(tmp_path: Path)
     assert client.state == "error"
     assert client._proc is None
     message = str(excinfo.value)
-    # negative returncode rendered as a signal, not a bare code
-    assert "signal" in message
+    # Windows reports abort as a process exit code. POSIX reports SIGABRT.
+    assert ("server exited with code" if os.name == "nt" else "server exited on signal") in message
     # stderr tail reached the failure report
     assert "JavaScript heap out of memory" in message
     await client.shutdown()
