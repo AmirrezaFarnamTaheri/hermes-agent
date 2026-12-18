@@ -199,7 +199,9 @@ def test_simplex_idna_host_is_never_treated_as_bypassed(monkeypatch, caplog, no_
         assert "qzx" not in text and "qzx" not in unquote(text), text[-2000:]
 
 
-def test_an_oddly_cased_no_proxy_alone_is_not_a_bypass(monkeypatch):
+def test_no_proxy_bypass_respects_host_environment_case_semantics(monkeypatch):
+    import os
+
     # httplib2 reads only ``no_proxy`` / ``NO_PROXY``: a ``No_Proxy`` it ignores cannot prove a direct send.
     from gateway.platforms.base_log_safety import env_proxy_for_redaction
 
@@ -207,7 +209,9 @@ def test_an_oddly_cased_no_proxy_alone_is_not_a_bypass(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HTTPS_PROXY", _SECRET)
     monkeypatch.setenv("No_Proxy", "*")
-    assert env_proxy_for_redaction("https://chat.googleapis.com") == _SECRET
+    # Windows normalizes the mixed-case name to NO_PROXY.
+    expected = None if os.name == "nt" else _SECRET
+    assert env_proxy_for_redaction("https://chat.googleapis.com") == expected
     monkeypatch.setenv("NO_PROXY", "*")
     assert env_proxy_for_redaction("https://chat.googleapis.com") is None
 

@@ -260,11 +260,12 @@ class TestSecondaryAdapterUnavailableRecovery:
         manager.rearm_failed_platform.side_effect = lambda name: seen.append(("rearm", scope.get())) or True
         monkeypatch.setattr(plugins_mod, "get_plugin_manager", lambda: manager)
 
-        await runner._start_one_profile_adapters("reviewer", Path("/profiles/reviewer"), {})
+        reviewer = Path("/profiles/reviewer")
+        await runner._start_one_profile_adapters("reviewer", reviewer, {})
         for bridge in list(runner._background_tasks):
             bridge.cancel()
         # Healable in ITS scope (the launch scope holds a registration), so it was queued.
-        assert [e for e in seen if e[0] == "classify"] == [("classify", "/profiles/reviewer")]
+        assert [e for e in seen if e[0] == "classify"] == [("classify", str(reviewer))]
         assert len(runner._background_tasks) == 1
 
         async def stop_after_backoff(_delay):
@@ -274,10 +275,10 @@ class TestSecondaryAdapterUnavailableRecovery:
         seen.clear()
         await runner._run_secondary_profile_reconnect("reviewer", Platform("irc"))
 
-        assert ("load", "/profiles/reviewer", False) in seen  # the import a re-arm enables runs off the loop
+        assert ("load", str(reviewer), False) in seen  # the import a re-arm enables runs off the loop
         assert [e for e in seen if e[0] in ("classify", "rearm")] == [
-            ("classify", "/profiles/reviewer"),
-            ("rearm", "/profiles/reviewer"),
+            ("classify", str(reviewer)),
+            ("rearm", str(reviewer)),
         ]
 
     @pytest.mark.asyncio

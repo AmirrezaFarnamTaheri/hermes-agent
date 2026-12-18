@@ -2944,7 +2944,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
             return SendResult(success=False, error="no images to send")
         chat_id = await self._dm_target(chat_id, metadata)
         try:
-            from urllib.parse import unquote as _unquote
+            from urllib.request import url2pathname
             from utils.url_safety import create_ssrf_safe_async_client, is_safe_url as _is_safe_url
         except Exception:
             return await super().send_multiple_images(chat_id, images, metadata, human_delay)
@@ -2958,7 +2958,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
             retry = list(chunk)  # what the per-image fallback still owes (refused links already went out)
             try:
                 file_uploads, initial_comment_parts, refused = await collect_image_uploads(
-                    chunk, _unquote, _is_safe_url, create_ssrf_safe_async_client, safe_url_for_log)
+                    chunk, url2pathname, _is_safe_url, create_ssrf_safe_async_client, safe_url_for_log)
                 for image_url, alt_text in refused:  # already left the reply text: keep the link
                     await self.send(chat_id, f"{alt_text}\n{image_url}" if alt_text else image_url,
                                     metadata=metadata)

@@ -29,7 +29,7 @@ async def verify_envelope_guards(runner, source):
     else:
         raise AssertionError('client supplied its own trusted source')
     unsupported = [
-        MessageEvent(text='MEDIA', source=source, media_urls=['/unretained/image.png']),
+        MessageEvent(text='MEDIA', source=source, media_urls=[str(Path('/unretained/image.png').absolute())]),
         MessageEvent(text='INTERNAL', source=source, internal=True),
         MessageEvent(text='RELAY', source=replace(source, delivered_via_upstream_relay=True)),
         MessageEvent(text='ROLE', source=replace(source, role_authorized=True)),
@@ -40,7 +40,7 @@ async def verify_envelope_guards(runner, source):
         except AuthorityRefusal as exc:
             assert exc.reason == 'invalid_params'
         else:
-            raise AssertionError('unsupported envelope ACKed without recoverable trust')
+            raise AssertionError(f'unsupported {event.text} envelope ACKed without recoverable trust')
         assert not event._gateway_accepted
     assert rows(authority, ref.session_id) == before
 

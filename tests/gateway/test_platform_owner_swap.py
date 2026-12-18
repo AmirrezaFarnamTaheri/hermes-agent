@@ -170,7 +170,8 @@ def test_a_named_profile_keeps_the_print_of_a_platform_registered_outside_its_sc
             plugins.discover_plugins()
             platform, config = Platform("rootchat"), PlatformConfig(enabled=True)
             manager = plugins.get_plugin_manager()
-            assert manager.scope_key == platform_registry.current_scope_key() == str(named.resolve())
+            assert manager.scope_key == platform_registry.current_scope_key()
+            assert Path(manager.scope_key) == named.resolve()
             assert not [r for r in manager._registration_order if r.kind == "platform" and r.key == "rootchat"]
             startup = platform_build_print(platform, config, named)
             _enable(named, "owner-b")

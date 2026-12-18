@@ -3,6 +3,7 @@ is saved (dokterdok N28), in whichever spelling the note used, and is bounded by
 age once settled, as main's document cache cleanup bounded the staging copy the note used to name."""
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -33,7 +34,7 @@ def _settled_native_document(tmp_path, monkeypatch, note):
 @pytest.mark.parametrize('note', [
     lambda path: f"[The user sent a document: 'report.pdf'. It is saved at: {path}.]",
     # A docker/modal backend's agent-visible spelling of the same retained file.
-    lambda path: "It is saved at: /root/.hermes/cache/documents/" + path.split('/documents/', 1)[1],
+    lambda path: "It is saved at: /root/.hermes/cache/documents/" + Path(path).as_posix().split('/documents/', 1)[1],
 ], ids=['host-path', 'agent-visible-path'])
 def test_settled_native_document_named_by_the_transcript_survives_settlement(tmp_path, monkeypatch, note):
     import gateway.session_ingress_media as media_module

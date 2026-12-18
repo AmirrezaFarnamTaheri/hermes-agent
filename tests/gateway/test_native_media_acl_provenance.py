@@ -12,6 +12,7 @@ import pytest
 
 import hermes_dir_acl
 from gateway import session_ingress_media as media
+from tests.fixtures.directory_link import link_directory
 
 
 def _elevated(monkeypatch, home):
@@ -28,7 +29,7 @@ def test_capture_never_grants_through_a_link_below_the_home(tmp_path, monkeypatc
     home, outside = tmp_path / "home", tmp_path / "outside"
     (home / "cache").mkdir(parents=True)
     (outside / "native-inputs").mkdir(parents=True)
-    (home / "cache" / "documents").symlink_to(outside, target_is_directory=True)
+    link_directory(home / "cache" / "documents", outside)
     source = tmp_path / "sample.txt"
     source.write_text("native-media sentinel")
     grants = _elevated(monkeypatch, home)

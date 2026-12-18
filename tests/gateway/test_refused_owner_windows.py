@@ -39,11 +39,16 @@ def test_a_same_token_owner_is_not_misnamed():
 
 
 def _session_zero_pid() -> int | None:
+    from gateway import runtime_bootstrap_windows as native
+
     rows = subprocess.run(["tasklist", "/fo", "csv", "/nh", "/fi", "SESSION eq 0"], capture_output=True,
                           text=True, check=False).stdout
     for row in csv.reader(io.StringIO(rows)):
         if len(row) > 1 and row[1].isdigit() and int(row[1]) > 4:
-            return int(row[1])
+            # tasklist includes protected system processes that deny session queries.
+            pid = int(row[1])
+            if native._session_of(pid) is not None:
+                return pid
     return None
 
 
@@ -56,7 +61,7 @@ def test_a_session_zero_owner_reads_as_another_logon_session():
         pytest.skip("this runner itself runs in session 0")
     pid = _session_zero_pid()
     if pid is None:
-        pytest.skip("no session-0 process visible")
+        pytest.skip("no session-0 process with a readable session")
     named = native.probe_refused_owner(pid)
     assert named is not None and named[0] == "gateway_other_session", named
     assert f"PID {pid}" in named[1] and "session 0" in named[1]

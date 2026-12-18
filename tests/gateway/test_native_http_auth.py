@@ -233,7 +233,9 @@ async def test_native_http_preserves_gated_auth_and_actual_socket_boundary(tmp_p
             # Real non-loopback local interface, not a forged ASGI scope or testclient IP.
             import ipaddress
             import psutil
-            addresses = {info.address for entries in psutil.net_if_addrs().values()
+            stats = psutil.net_if_stats()
+            addresses = {info.address for name, entries in psutil.net_if_addrs().items()
+                         if name in stats and stats[name].isup
                          for info in entries if info.family == socket.AF_INET
                          and not ipaddress.ip_address(info.address).is_loopback}
             assert addresses, 'real non-loopback interface required for this invariant'

@@ -48,6 +48,7 @@ class _AbortedStartupRunner:
         return True
 
 
+@pytest.mark.platforms("linux", "macos")
 @pytest.mark.asyncio
 async def test_sigusr1_handler_installed_by_start_gateway_logs_graceful_restart(tmp_path, monkeypatch, caplog):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))

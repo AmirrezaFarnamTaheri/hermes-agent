@@ -11,7 +11,7 @@ from tests.fixtures.child_env import hermes_child_env
 def _probe(tmp_path, source):
     root = Path(__file__).resolve().parents[2]
     env = hermes_child_env(('PATH', 'LANG', 'TZ', 'TIRITH_ENABLED'))
-    env['PYTHONPATH'] = str(root)
+    env.update(PYTHONPATH=str(root), PYTHONUTF8='1')
     result = subprocess.run([sys.executable, str(root / 'tests/gateway/fixtures/local_automation_peer.py'),
         str(tmp_path), source], cwd=root, env=env, stdin=subprocess.DEVNULL,
         capture_output=True, text=True, timeout=150, check=False)

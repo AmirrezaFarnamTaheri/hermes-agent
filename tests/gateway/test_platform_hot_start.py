@@ -6,6 +6,7 @@ reachable port, so "started" is a socket that accepts and "stopped" is one that 
 """
 import asyncio
 import os
+import time
 import socket
 import sys
 import threading
@@ -508,7 +509,16 @@ class _FileDrivenPrimary:
     def _append(self, name, lines, profile=None):
         path, staged = self._dir(profile) / name, self._dir(profile) / f".{name}.new"
         staged.write_text(path.read_text(encoding="utf-8") + "".join(f"{ln}\n" for ln in lines), encoding="utf-8")
-        os.replace(staged, path)
+        # Windows won't replace the file while the racing reader holds it open.
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                os.replace(staged, path)
+                break
+            except PermissionError:
+                if os.name != "nt" or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
 
     def _lines(self, name, prefix, profile=None):
         text = (self._dir(profile) / name).read_text(encoding="utf-8")

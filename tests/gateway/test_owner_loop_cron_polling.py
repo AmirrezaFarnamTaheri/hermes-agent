@@ -11,6 +11,7 @@ choke points (and the journal write), so the stall is measured as loop-tick lag,
 """
 import asyncio
 import threading
+from pathlib import Path
 import time
 
 import pytest
@@ -114,7 +115,7 @@ async def test_cron_receipt_journal_fsync_keeps_the_loop_ticking(tmp_path, monke
     real_write, slow_writes = utils.atomic_json_write, []
 
     def slow_journal_write(path, *args, **kwargs):
-        if '/cron/admissions/' in str(path):
+        if '/cron/admissions/' in Path(path).as_posix():
             slow_writes.append(threading.get_ident())
             time.sleep(SLOW_S / 2)  # health: allow HX013 -- a slow (NFS) fsync IS the stall under test
         return real_write(path, *args, **kwargs)

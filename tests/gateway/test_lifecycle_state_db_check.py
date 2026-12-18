@@ -24,6 +24,7 @@ import logging
 import sqlite3
 import threading
 import time
+import os
 from pathlib import Path
 
 from gateway.lifecycle_ledger import (
@@ -267,7 +268,7 @@ def test_deferred_scan_skips_a_rollback_journal_store(tmp_path: Path, monkeypatc
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
     assert "unclean" in warnings[0].lower() and "skipped" in warnings[0].lower()
-    assert str(path) in warnings[0] and "PRAGMA quick_check" in warnings[0]
+    assert os.path.normcase(path) in os.path.normcase(warnings[0]) and "PRAGMA quick_check" in warnings[0]
     # The journal-mode probe left no lock behind: a live writer commits without waiting.
     writer = sqlite3.connect(path, timeout=0)
     try:

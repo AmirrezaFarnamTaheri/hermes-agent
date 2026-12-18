@@ -112,9 +112,18 @@ def test_project_env_judged_on_canonical_path_in_every_mode(tmp_path, monkeypatc
     monkeypatch.setattr("gateway.platforms.base.MEDIA_DELIVERY_SAFE_ROOTS", (cache,))
     (cache / ".ENVRC").write_text("TOKEN=SECRET\n")
     (cache / "report.txt").write_text("ok\n")
+    assert validate_media_delivery_path(str(cache / ".ENVRC")) is None
+    assert validate_media_delivery_path(str(cache / "report.txt")) == str((cache / "report.txt").resolve())
+
+
+@pytest.mark.require_symlinks
+@pytest.mark.parametrize("strict", [False, True])
+def test_project_env_refused_through_innocent_file_alias(tmp_path, monkeypatch, strict):
+    monkeypatch.setattr("gateway.media_policy.media_delivery_strict", lambda: strict)
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr("gateway.platforms.base.MEDIA_DELIVERY_SAFE_ROOTS", (cache,))
+    (cache / ".ENVRC").write_text("TOKEN=SECRET\n")
     link = tmp_path / "notes.txt"
     link.symlink_to(cache / ".ENVRC")
-
-    for candidate in (cache / ".ENVRC", link):
-        assert validate_media_delivery_path(str(candidate)) is None, candidate
-    assert validate_media_delivery_path(str(cache / "report.txt")) == str((cache / "report.txt").resolve())
+    assert validate_media_delivery_path(str(link)) is None

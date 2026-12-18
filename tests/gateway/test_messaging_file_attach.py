@@ -128,7 +128,7 @@ async def test_resumed_messaging_attachment_is_durable_and_submittable(messaging
     ('local-without-policy', 'permission_denied'),
     ('api-session', 'permission_denied'),
 ])
-async def test_messaging_attachment_keeps_admission_and_storage_fences(messaging, case, reason):
+async def test_messaging_attachment_keeps_admission_and_storage_fences(messaging, case, reason, monkeypatch):
     import io
     from gateway.session_identity import RoutingIdentity
     from hermes_cli.staged_uploads import publish_staged_upload, staged_upload_descriptor
@@ -148,7 +148,13 @@ async def test_messaging_attachment_keeps_admission_and_storage_fences(messaging
         return {'staged_upload': {**receipt, **changes[case]}}
 
     def missing_home():
-        env.home.rename(env.home.with_name('removed-home'))
+        try:
+            env.home.rename(env.home.with_name('removed-home'))
+        except PermissionError:
+            # Windows locks the live SQLite database's parent. Simulate its
+            # absence at the filesystem check while keeping routing live.
+            is_dir = Path.is_dir
+            monkeypatch.setattr(Path, 'is_dir', lambda path: path != env.home and is_dir(path))
         return {}
 
     def storage_failure():

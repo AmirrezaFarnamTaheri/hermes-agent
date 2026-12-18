@@ -160,6 +160,7 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         self._preview_message_ids: set[str] = set()
         self._already_sent = False
         self._edit_supported = True  # False once progressive edits stop working
+        self.edits_unsupported = False  # Definitive adapter refusal, unlike a temporary flood limit.
         self._last_edit_time = 0.0
         self._last_edit_overflowed = False  # last _send_or_edit split into continuations
         self._flood_strikes = 0

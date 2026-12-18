@@ -11,6 +11,7 @@ import os
 import pytest
 
 from gateway.platforms.base import BasePlatformAdapter
+from tests.fixtures.directory_link import link_directory
 
 
 def _allow(monkeypatch, root):
@@ -23,7 +24,7 @@ def test_spaced_path_through_a_symlink_is_one_attachment(tmp_path, monkeypatch):
     (real / "Hermes Agent").mkdir(parents=True)
     (real / "Hermes Agent" / "notes.md").write_text("hi", encoding="utf-8")
     link = tmp_path / "link"
-    link.symlink_to(real)
+    link_directory(link, real)
     _allow(monkeypatch, tmp_path)
 
     media, cleaned = BasePlatformAdapter.extract_media(f"Done.\nMEDIA:{link}/Hermes Agent/notes.md\n")

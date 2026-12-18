@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 from time import monotonic
 from urllib.parse import quote as _quote
-from urllib.parse import unquote as _unquote
+from urllib.request import url2pathname
 from typing import Any, Dict, List, Optional, Tuple
 
 from gateway.config import Platform, PlatformConfig
@@ -419,7 +419,7 @@ class MattermostAdapter(BasePlatformAdapter):
         """Read a file:// or remote image for a batch post → (data, filename, content_type), or None to skip."""
         import aiohttp
         if image_url.startswith("file://"):
-            local_path = _unquote(image_url[7:])
+            local_path = url2pathname(image_url[7:])
             p = Path(local_path)
             if not p.exists():
                 logger.warning("Mattermost: skipping missing image %s", local_path)

@@ -692,6 +692,7 @@ class StreamTransportMixin:
         self._enter_fallback_mode(self._visible_prefix())
         # A turn-final flood skips the cosmetic cursor strip: it would burn the same
         # flood budget and delay the answer.
-        if not immediate_final_fallback:
+        self.edits_unsupported = getattr(result, "error", None) == "Not supported"
+        if not immediate_final_fallback and not self.edits_unsupported:
             await self._try_strip_cursor()
         return False

@@ -299,6 +299,8 @@ async def test_start_gateway_replace_writes_takeover_marker_before_sigterm(
     )
     monkeypatch.setattr("gateway.status.write_takeover_marker", record_write_marker)
     monkeypatch.setattr("gateway.status.terminate_pid", record_terminate)
+    # A simulated PID cannot own a real Windows control pipe.
+    monkeypatch.setattr("gateway.run_bootstrap._start_gateway_start_control_socket", AsyncMock())
     monkeypatch.setattr("gateway.run.os.getpid", lambda: 100)
     # Simulate old process exiting on first check so we don't loop into force-kill
     monkeypatch.setattr(

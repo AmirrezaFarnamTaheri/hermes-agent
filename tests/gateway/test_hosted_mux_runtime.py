@@ -3,6 +3,8 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+import sys
+import tempfile
 import threading
 import time
 
@@ -21,6 +23,11 @@ def mux(tmp_path, monkeypatch, request):
     from gateway.run_runtime import initialize_gateway_runtime
     from gateway.runtime_ownership import process_ownership
 
+    if sys.platform == 'win32':
+        # The profile + two SHA-256 components exceed MAX_PATH under pytest's nested tmp_path.
+        base = tempfile.TemporaryDirectory()
+        request.addfinalizer(base.cleanup)
+        tmp_path = Path(base.name)
     root, homes = _reserve_homes(tmp_path, monkeypatch)
     for name, home in homes:
         config = {'model': {'default': 'fixture-' + name}, 'platform_toolsets': {'cli': []},

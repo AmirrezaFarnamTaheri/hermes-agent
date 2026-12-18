@@ -33,9 +33,9 @@ class Model(BaseHTTPRequestHandler):
             self.server.release.wait(120)
         message = {'role': 'assistant', 'content': 'AUTOMATION_ACK'}
         if 'SPAWN_AUTOMATION' in str(last) and messages[-1]['role'] != 'tool':
-            code = ('import pathlib,time; p=pathlib.Path(' + repr(str(self.server.gate)) + '); '
+            code = ('import pathlib,time; p=pathlib.Path(' + repr(self.server.gate.as_posix()) + '); '
                     '\nwhile not p.exists(): time.sleep(.02)\nprint("REAL_TERMINAL_COMPLETION",flush=True)')
-            command = shlex.join([sys.executable, '-c', code])
+            command = shlex.join([Path(sys.executable).as_posix(), '-c', code])
             message = {'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'terminal-spawn',
                 'type': 'function', 'function': {'name': 'terminal', 'arguments': json.dumps({
                     'command': command, 'background': True, 'notify_on_complete': not getattr(self.server, 'watch', False),
