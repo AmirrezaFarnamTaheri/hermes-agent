@@ -6886,13 +6886,10 @@ def _aggregate_chat_stream(
 ) -> Any:
     """Consume a chunk stream into a complete response; TimeoutError (phrased "timed out" so the
     classifier reads a timeout) past *total_ceiling* or the *no_progress* windows (#100501)."""
-    from agent.auxiliary_stream_watchdog import _close_chunk_stream, consume_chat_stream
+    from agent.auxiliary_stream_watchdog import consume_chat_stream
     acc = _ChatStreamAccumulator(
         model=model, total_ceiling=total_ceiling, host_deadline=_current_aux_stream_deadline, clock=clock)
-    try:
-        consume_chat_stream(chunks, acc, no_progress)
-    finally:
-        _close_chunk_stream(chunks)
+    consume_chat_stream(chunks, acc, no_progress)
     return acc.finish()
 
 

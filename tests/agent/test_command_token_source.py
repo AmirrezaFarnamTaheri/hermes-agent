@@ -14,6 +14,7 @@ behaviours that make the feature work:
 
 from __future__ import annotations
 
+import sys
 import time
 from hermes_time import deadline_clock
 from types import SimpleNamespace
@@ -104,18 +105,20 @@ class TestNoCredentialLeak:
         assert "SENTINEL" not in str(excinfo.value)
 
 
+def _python_command(code):
+    return f'"{sys.executable}" -c "{code}"'
+
+
 class TestCaching:
     def test_token_is_cached_between_calls(self):
         """Without caching the command would run on every request."""
         # A command whose output changes each run: equal results prove caching.
-        source = CommandTokenSource("date +%s%N", "dbx")
+        source = CommandTokenSource(_python_command("import uuid; print(uuid.uuid4())"), "dbx")
         assert source() == source()
 
     def test_expired_token_is_reminted(self):
-        # date +%s%N changes every run; $RANDOM would be bash-only (empty
-        # under dash, which is what /bin/sh is on Debian-family CI).
         source = CommandTokenSource(
-            """printf '{"access_token":"tok-%s","expires_in":3600}' "$(date +%s%N)" """,
+            _python_command("import json, uuid; print(json.dumps(dict(access_token=str(uuid.uuid4()), expires_in=3600)))"),
             "dbx",
         )
         first = source()
@@ -133,7 +136,7 @@ class TestCaching:
         """
         from agent.command_token_source import _NO_TTL_REFRESH_SECONDS
 
-        source = CommandTokenSource("date +%s%N", "dbx")
+        source = CommandTokenSource(_python_command("import uuid; print(uuid.uuid4())"), "dbx")
         first = source()
         assert 0 < source._expires_at - deadline_clock() <= _NO_TTL_REFRESH_SECONDS
         assert source() == first  # cached inside the window
@@ -283,12 +286,14 @@ class TestAbsoluteExpiry:
         )
         assert ttl is None
 
-    def test_the_token_actually_gets_re_minted(self, tmp_path):
+    def test_the_token_actually_gets_re_minted(self, tmp_path, monkeypatch):
         """The regression that mattered: a deadline must expire the cache."""
+        monkeypatch.chdir(tmp_path)
         counter = tmp_path / "calls"
-        cmd = (
-            f"printf x >> {counter}; "
-            f"printf '%s' '{{\"access_token\":\"t\",\"expiry\":\"{self._iso(1)}\"}}'"
+        cmd = _python_command(
+            "import json; from pathlib import Path; "
+            "Path('calls').open('a').write('x'); "
+            f"print(json.dumps(dict(access_token='t', expiry='{self._iso(1)}')))"
         )
         src = CommandTokenSource(cmd, "p")
         src()

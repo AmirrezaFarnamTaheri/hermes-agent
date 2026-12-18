@@ -11,7 +11,9 @@ so the pool drops the dead connection instead of recycling it.
 from __future__ import annotations
 
 import inspect
+import os
 import threading
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import Any, Optional
 
@@ -55,6 +57,7 @@ class ChatStreamWatchdog:
         self._done = False
         self.saw_progress = False
         self.fired = False
+        self.wake: threading.Event | None = None
         # Pin THIS attempt's socket now and retire the watchdog before the response hands its
         # connection back to the pool: a timer callback that already woke must never shut down a
         # pooled connection a later request has acquired (keepalive reuse).
@@ -113,6 +116,8 @@ class ChatStreamWatchdog:
             if self._sock is not None:
                 from agent.agent_runtime_helpers import _shutdown_socket
                 _shutdown_socket(self._sock)
+            if self.wake is not None:
+                self.wake.set()
 
     def finish(self) -> None:
         with self._lock:
@@ -162,19 +167,61 @@ def consume_chat_stream(chunks: Any, acc: Any, no_progress: Optional[tuple[float
     """Feed *chunks* into the accumulator *acc*. Under a ``(window, first_token_window)`` watchdog a
     silent stream raises TimeoutError, except after the terminal chunk: with finish_reason (and any
     usage) in hand a stall is teardown, so the completed response and its billed usage are kept."""
-    if not no_progress:
-        for chunk in chunks:
-            acc.feed(chunk)
-        return
-    watchdog = ChatStreamWatchdog(chunks, no_progress[0], first_token_window=no_progress[1])
+    watchdog = ChatStreamWatchdog(chunks, no_progress[0], first_token_window=no_progress[1]) if no_progress else None
+    if os.name == "nt" and watchdog and watchdog._sock is not None:
+        _consume_windows_stream(chunks, acc, watchdog)
+    else:
+        _read_and_close(chunks, acc, watchdog)
+    if watchdog and watchdog.fired and not acc.finish_reason:
+        raise watchdog.timeout_error()
+
+
+def _read_and_close(chunks, acc, watchdog, feed_lock=None):
+    guard = feed_lock or nullcontext()
     try:
         for chunk in chunks:
-            if acc.feed(chunk):
-                watchdog.progress()
+            with guard:
+                if watchdog and watchdog.fired:
+                    break
+                if acc.feed(chunk) and watchdog:
+                    watchdog.progress()
     except Exception:
-        if not watchdog.fired:
+        if not watchdog or not watchdog.fired:
             raise
     finally:
+        if watchdog:
+            watchdog.finish()
+        _close_chunk_stream(chunks)
+
+
+def _consume_windows_stream(chunks, acc, watchdog):
+    """Winsock shutdown does not wake a timed select. Let the reader own cleanup
+    until its read returns, while the caller can retry at the stall deadline."""
+    from agent.memory_provider import spawn_context_thread
+
+    wake = threading.Event()
+    feed_lock = threading.Lock()
+    errors = []
+
+    def read():
+        try:
+            _read_and_close(chunks, acc, watchdog, feed_lock)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            wake.set()
+
+    watchdog.wake = wake
+    try:
+        spawn_context_thread(read, name="aux-stream-reader").start()
+    except RuntimeError:
         watchdog.finish()
-    if watchdog.fired and not acc.finish_reason:  # outside the handler: no context, the deadline is the verdict
-        raise watchdog.timeout_error()
+        _close_chunk_stream(chunks)
+        raise
+    if not watchdog.fired:
+        wake.wait()
+    # Finish an in-flight feed before the caller reads terminal usage. Late
+    # chunks see fired under the same lock and never mutate the accumulator.
+    with feed_lock:
+        if errors:
+            raise errors[0]
