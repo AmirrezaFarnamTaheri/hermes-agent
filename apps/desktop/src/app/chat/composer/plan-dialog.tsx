@@ -179,6 +179,41 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
             value={plan}
           />
         )}
+        <PlanActions
+          busy={busy}
+          changesPlanner={changesPlanner}
+          discard={() => setPlan(null)}
+          draftChanged={draftChanged}
+          failed={failed}
+          generate={generate}
+          locked={plannerLocked || !source.trim()}
+          onClose={onClose}
+          onInsert={onInsert}
+          plan={plan}
+          saved={saved}
+        />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+interface PlanActionsProps extends Pick<PlanProps, 'onClose' | 'onInsert'> {
+  draftChanged: boolean
+  saved: boolean
+  failed: boolean
+  busy: boolean
+  plan: string | null
+  discard: () => void
+  generate: () => Promise<void>
+  changesPlanner: boolean
+  locked: boolean
+}
+
+function PlanActions({
+  draftChanged, saved, failed, busy, plan, discard, generate, changesPlanner, locked, onClose, onInsert
+}: PlanActionsProps) {
+  return (
+    <>
         {draftChanged && <p role="alert">Your draft changed. Reopen Orchestrator to plan the updated task.</p>}
         {saved && failed && <p>Planner settings were saved. Retry to generate the plan.</p>}
         {failed && <p role="alert">Couldn’t generate a plan. Check your planner model and retry.</p>}
@@ -187,7 +222,7 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
             Cancel
           </Button>
           {plan !== null && (
-            <Button disabled={busy} onClick={() => setPlan(null)} variant="ghost">
+            <Button disabled={busy} onClick={discard} variant="ghost">
               Discard plan
             </Button>
           )}
@@ -202,12 +237,11 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
               Insert plan
             </Button>
           ) : (
-            <Button disabled={plannerLocked || !source.trim() || draftChanged} onClick={() => void generate()}>
+            <Button disabled={locked || draftChanged} onClick={() => void generate()}>
               {busy ? 'Planning…' : changesPlanner ? 'Save planner and generate' : 'Generate plan'}
             </Button>
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+    </>
   )
 }
