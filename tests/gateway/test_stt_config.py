@@ -132,7 +132,7 @@ async def test_successful_transcription_keeps_the_audio_path():
 
 
 @pytest.mark.asyncio
-async def test_successful_transcription_uses_the_media_placeholder_grammar():
+async def test_successful_transcription_uses_the_media_placeholder_grammar(tmp_path):
     """The marker must be the one media consumers actually parse.
 
     ``_build_media_placeholder`` emits ``[User sent audio: <path>]`` and
@@ -154,10 +154,10 @@ async def test_successful_transcription_uses_the_media_placeholder_grammar():
     ):
         result, _ = await runner._enrich_message_with_transcription(
             "",
-            ["/tmp/cache/audio/aud_abc123.ogg"],
+            [str(tmp_path / "aud_abc123.ogg")],
         )
 
-    assert "[User sent audio: /tmp/cache/audio/aud_abc123.ogg]" in result
+    assert f"[User sent audio: {tmp_path / 'aud_abc123.ogg'}]" in result
     assert "The user sent a voice message" not in result
 
 
@@ -217,7 +217,7 @@ async def test_empty_transcript_still_emits_no_media_marker():
 
 
 @pytest.mark.asyncio
-async def test_each_clip_in_a_batch_keeps_its_own_path():
+async def test_each_clip_in_a_batch_keeps_its_own_path(tmp_path):
     """Several voice notes in one turn must each stay individually locatable.
 
     A shared or last-wins marker would silently collapse a multi-clip turn to
@@ -230,8 +230,8 @@ async def test_each_clip_in_a_batch_keeps_its_own_path():
     runner._has_setup_skill = lambda: False
 
     transcripts_by_path = {
-        "/tmp/cache/audio/aud_one.ogg": "first clip",
-        "/tmp/cache/audio/aud_two.ogg": "second clip",
+        str(tmp_path / "aud_one.ogg"): "first clip",
+        str(tmp_path / "aud_two.ogg"): "second clip",
     }
 
     def fake_transcribe(path, *args, **kwargs):
@@ -247,6 +247,6 @@ async def test_each_clip_in_a_batch_keeps_its_own_path():
             list(transcripts_by_path),
         )
 
-    assert "[User sent audio: /tmp/cache/audio/aud_one.ogg]" in result
-    assert "[User sent audio: /tmp/cache/audio/aud_two.ogg]" in result
+    for path in transcripts_by_path:
+        assert f"[User sent audio: {path}]" in result
     assert transcripts == ["first clip", "second clip"]

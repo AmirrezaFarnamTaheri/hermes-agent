@@ -40,7 +40,7 @@ async def test_authority_read_after_the_shutdown_closes_reopens_once_per_store(s
             assert authority.persistence.sessions.get("nope") is None
             assert authority.persistence.admissions.pending_targets(statuses=frozenset({"queued"})) == frozenset()
     assert sorted(reopen._reopen_warnings(caplog)) == sorted(
-        _WARNING.format(store_location(authority.persistence.scope)) for authority in authorities)
+        _WARNING.format(store_location(authority.persistence.scope).resolve()) for authority in authorities)
 
 
 @pytest.mark.asyncio

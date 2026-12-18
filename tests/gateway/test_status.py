@@ -1143,15 +1143,18 @@ class TestScopedLockOwnerLabel:
         assert status.scoped_lock_owner_label(None) is None
         assert status.scoped_lock_owner_label("not-a-dict") is None
 
-    def test_conflict_with_unresolvable_holder_home_reads_foreign(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("use_loop", [False, pytest.param(True, marks=pytest.mark.require_symlinks)])
+    def test_conflict_with_unresolvable_holder_home_reads_foreign(self, tmp_path, monkeypatch, use_loop):
         # A home stamp that cannot be resolved proves nothing: foreign, exactly like no stamp.
         from gateway.status_scoped_locks import scoped_lock_conflict
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-        loop = tmp_path / "loop"
-        loop.symlink_to(loop)
-        for home in (str(loop), "/bad\0home"):
-            assert scoped_lock_conflict({"pid": 4242, "hermes_home": home}, "Telegram bot token") == (
-                "Telegram bot token already in use (PID 4242). Stop the other gateway first.", False)
+        home = "/bad\0home"
+        if use_loop:
+            loop = tmp_path / "loop"
+            loop.symlink_to(loop)
+            home = str(loop)
+        assert scoped_lock_conflict({"pid": 4242, "hermes_home": home}, "Telegram bot token") == (
+            "Telegram bot token already in use (PID 4242). Stop the other gateway first.", False)
 
 
 class TestTakeoverMarker:
@@ -1423,6 +1426,7 @@ class TestPlannedStopMarker:
 class TestReadProcessCmdlinePsFallback:
     """Tests for _read_process_cmdline falling back to ps on non-Linux."""
 
+    @pytest.mark.platforms("not windows")
     def test_ps_fallback_when_proc_unavailable(self, monkeypatch):
         monkeypatch.setattr(status.Path, "read_bytes", lambda self: (_ for _ in ()).throw(FileNotFoundError))
         # psutil sits between /proc and ps; left real, it reads whatever process holds this pid on the
@@ -1563,6 +1567,7 @@ class TestRespawnStormBreaker:
             assert result is None
 
 
+@pytest.mark.platforms("not windows")
 class TestLaunchdPlistRespawnGovernance:
     def test_plist_has_throttle_interval(self, tmp_path, monkeypatch):
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
