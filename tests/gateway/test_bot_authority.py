@@ -10,6 +10,7 @@ def test_bot_delivery_busy_retry_keeps_exact_target(tmp_path):
     root = Path(__file__).resolve().parents[2]
     env = hermes_child_env(('PATH', 'LANG', 'TZ', 'TIRITH_ENABLED'))
     env['PYTHONPATH'] = str(root)
+    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), HERMES_HOME=str(tmp_path / "peer"))
     proc = subprocess.run([sys.executable, str(root / 'tests/gateway/fixtures/bot_authority_peer.py'),
                            str(tmp_path)], cwd=root, env=env, stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, timeout=150, check=False)

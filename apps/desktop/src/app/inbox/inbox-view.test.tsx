@@ -4,11 +4,14 @@ import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/i18n'
+import { $cronFocusJobId, $cronJobs, $cronJobsSnapshotScope } from '@/store/cron'
 import * as Gateway from '@/store/gateway'
 import { $inboxItems, $inboxLoaded } from '@/store/inbox'
+import { $activeGatewayProfile, $profileScope, sidebarProfileForScope } from '@/store/profile'
 import { providePortalPresentation } from '@/store/shell-presentation'
 import { $shellChoice } from '@/store/shell-variant'
 
+import { cronRequestScope } from '../cron/cron-actions'
 import { CRON_ROUTE } from '../routes'
 
 import { InboxView } from './index'
@@ -21,6 +24,9 @@ vi.mock('@/store/gateway', async importActual => ({
 
 afterEach(() => {
   cleanup()
+  $cronFocusJobId.set(null)
+  $cronJobs.set([])
+  $cronJobsSnapshotScope.set('')
   providePortalPresentation(atom(false))
   $shellChoice.set(null)
   $inboxItems.set([])
@@ -46,6 +52,29 @@ async function renderInbox(redesign: boolean) {
   )
   await act(async () => {})
 }
+
+it.each([true, false])(
+  'opens only outstanding failures in the current scope without replay (portal %s)',
+  async portal => {
+    const job = { id: 'report', enabled: true, profile: $activeGatewayProfile.get(), last_status: 'error' }
+    $cronJobs.set([
+      job,
+      { ...job, id: 'foreign', profile: 'another-profile' },
+      { ...job, id: 'resolved', latest_execution: { id: 'new', status: 'succeeded' } },
+      { ...job, id: 'retrying', state: 'running' }
+    ])
+    await renderInbox(portal)
+    expect(screen.queryByText('report')).toBeNull()
+    act(() => $cronJobsSnapshotScope.set(cronRequestScope(sidebarProfileForScope($profileScope.get()))))
+    expect(screen.queryByText(/foreign|resolved|retrying/)).toBeNull()
+    vi.mocked(Gateway.requestGatewayForAgent).mockClear()
+    expect(screen.queryByText('No results yet')).toBeNull()
+    fireEvent.click(screen.getByText('report'))
+    expect(screen.getByLabelText('path').textContent).toBe(CRON_ROUTE)
+    expect($cronFocusJobId.get()).toBe('report')
+    expect(Gateway.requestGatewayForAgent).not.toHaveBeenCalled()
+  }
+)
 
 it('says which routine results land here and where to check the rest', async () => {
   await renderInbox(true)

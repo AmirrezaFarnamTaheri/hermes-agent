@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -99,6 +100,8 @@ class TestLiveGatewayGuard:
             lambda pid: "bash -c adb forward tcp:8888 tcp:8889" if pid == 777 else None,
         )
         killed: list[int] = []
+        # The simulated Linux cgroup uses SIGKILL even on a Windows test host.
+        monkeypatch.setattr(cgroup_cleanup, "signal", SimpleNamespace(SIGKILL=9))
         monkeypatch.setattr(cgroup_cleanup.os, "kill", lambda pid, sig: killed.append(pid))
         assert cgroup_cleanup.reap_cgroup(cgroup_path) == 1
         assert killed == [777]

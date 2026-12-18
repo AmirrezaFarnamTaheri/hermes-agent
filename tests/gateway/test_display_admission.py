@@ -75,7 +75,10 @@ def test_real_daemon_persists_hidden_rows_and_the_paste_title_preview(tmp_path, 
         'auxiliary': {'title_generation': {'enabled': True, 'model_upgrade_enabled': False}},
         'platform_toolsets': {'gui': []}, 'terminal': {'cwd': str(home)},
     }))
-    env = child_env() | dict(HOME=str(user), USERPROFILE=str(user), HERMES_HOME=str(home),
+    # Keep the daemon's account home separate from the test client's home.
+    daemon_user = tmp_path / 'daemon-user'
+    daemon_user.mkdir()
+    env = child_env() | dict(HOME=str(daemon_user), USERPROFILE=str(daemon_user), HERMES_HOME=str(home),
         PYTHONPATH=str(root), OPENAI_API_KEY='loopback-only', OPENAI_BASE_URL=base, PYTHONUNBUFFERED='1')
 
     paste = home / 'paste.txt'

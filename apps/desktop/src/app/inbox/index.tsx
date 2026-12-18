@@ -16,6 +16,8 @@ import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { MINUTE, relativeTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
+import { $activeConnectionId } from '@/store/connections'
+import { $cronJobs, $cronJobsLoadFailure, $cronJobsSnapshotScope, setCronFocusJobId } from '@/store/cron'
 import {
   $inboxItems,
   $inboxLoaded,
@@ -25,11 +27,13 @@ import {
   refreshInbox
 } from '@/store/inbox'
 import { notifyError } from '@/store/notifications'
-import { $activeGatewayProfile } from '@/store/profile'
+import { $activeGatewayProfile, $profileScope, sidebarProfileForScope } from '@/store/profile'
 import { forgetSessionOwnerHintsForSession, requestSessionResume } from '@/store/session'
 import { usePortalShell } from '@/store/shell-variant'
 import type { SessionInfo } from '@/types/hermes'
 
+import { cronRequestScope } from '../cron/cron-actions'
+import { jobLastRunFailed } from '../cron/job-state'
 import { openCronRun } from '../cron/open-cron-run'
 import { useRefreshHotkey } from '../hooks/use-refresh-hotkey'
 import { openSession } from '../open-session'
@@ -68,11 +72,59 @@ function useMinuteClock(): number {
   return now
 }
 
+function useFailedRoutines() {
+  const profile = useStore($activeGatewayProfile)
+  const scope = sidebarProfileForScope(useStore($profileScope))
+  const snapshot = useStore($cronJobsSnapshotScope)
+  const failure = useStore($cronJobsLoadFailure)
+  const jobs = useStore($cronJobs)
+  useStore($activeConnectionId)
+  if (failure || snapshot !== cronRequestScope(scope)) {
+    return []
+  }
+
+  return jobs.filter(job => {
+    if ((job.profile ?? scope) !== profile || job.live_execution || job.state === 'running' || !jobLastRunFailed(job)) {
+      return false
+    }
+    // The routine picker resolves the first matching id or name across the sidebar scope.
+    return jobs.find(row => row.id === job.id || row.name?.trim() === job.id) === job
+  })
+}
+
+function FailedRoutines({ failed }: { failed: ReturnType<typeof useFailedRoutines> }) {
+  const { t } = useI18n()
+  const navigate = useNavigate()
+  if (!failed.length) {
+    return null
+  }
+
+  return (
+    <ul aria-label={t.sidebar.nav.cron} className="mx-auto max-h-40 w-full max-w-3xl shrink-0 overflow-y-auto px-3">
+      {failed.map(job => (
+        <li key={job.id}>
+          <RowButton
+            className="flex w-full items-center gap-2 px-3 py-2 text-sm"
+            onClick={() => {
+              setCronFocusJobId(job.id)
+              void navigate(CRON_ROUTE)
+            }}
+          >
+            <span className="shrink-0 text-destructive">{t.cron.lastRunFailed}</span>
+            <span className="truncate">{job.name || job.id}</span>
+          </RowButton>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export function InboxView(props: InboxViewProps) {
   const { locale, t } = useI18n()
   const navigate = useNavigate()
   const copy = t.inbox
   const items = useStore($inboxItems)
+  const failed = useFailedRoutines()
   const loaded = useStore($inboxLoaded)
   const loadError = useStore($inboxLoadError)
   const profile = useStore($activeGatewayProfile)
@@ -137,7 +189,7 @@ export function InboxView(props: InboxViewProps) {
       </div>
     ) : !loaded ? (
       <PageLoader label={copy.loading} />
-    ) : items.length === 0 ? (
+    ) : items.length === 0 && failed.length ? null : items.length === 0 ? (
       // A page surface, like the sibling pages' empty states: the redesign caps the line width there.
       <div className="grid h-full place-items-center px-6" data-page-surface="">
         <EmptyState
@@ -208,7 +260,10 @@ export function InboxView(props: InboxViewProps) {
             description={items.length === 0 ? undefined : copy.emptyDesc}
             title={copy.title}
           />
-          <div className="inbox-body">{body}</div>
+          <div className="inbox-body">
+            <FailedRoutines failed={failed} />
+            {body}
+          </div>
         </div>
       </section>
     )
@@ -219,9 +274,12 @@ export function InboxView(props: InboxViewProps) {
       {...props}
       searchHidden={items.length === 0}
       searchTrailingAction={refreshControl}
-      tabs={[{ id: 'all', label: copy.title, meta: loaded ? items.length : null }]}
+      tabs={[{ id: 'all', label: copy.title, meta: loaded ? items.length + failed.length : null }]}
     >
-      {body}
+      <div className="flex h-full min-h-0 flex-col">
+        <FailedRoutines failed={failed} />
+        {body}
+      </div>
     </PageSearchShell>
   )
 }

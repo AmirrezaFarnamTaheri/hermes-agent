@@ -2792,6 +2792,8 @@ class TestInboundMediaAuthorizationGate:
         # path must therefore exceed the bound, but stay under PATH_MAX (1024 on
         # macOS; 4096 on Linux) so the directory can actually be created.
         parent = tmp_path
+        if tmp_path.drive.endswith(":"):
+            parent = type(tmp_path)("\\\\?\\" + str(tmp_path))
         private_parts = []
         while len(str(parent)) < _MAX_CLI_MESSAGE_CHARS:
             part = f"private-{len(private_parts)}-" + ("x" * 80)

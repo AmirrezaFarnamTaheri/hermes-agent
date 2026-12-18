@@ -20,7 +20,7 @@ auxiliary:
 quick_commands:
   probe-exec:
     type: exec
-    command: "touch {marker} && touch relative-exec-ran && echo QUICK_EXEC_OK"
+    command: 'touch "{marker}" && touch relative-exec-ran && echo QUICK_EXEC_OK'
 '''
 
 
@@ -36,7 +36,7 @@ async def probe(mode):
 
     home = Path(os.environ['HERMES_HOME'])
     marker = home / 'quick-exec-ran'
-    (home / 'config.yaml').write_text(_CONFIG.format(marker=marker), encoding='utf-8')
+    (home / 'config.yaml').write_text(_CONFIG.format(marker=marker.as_posix().replace("'", "''")), encoding='utf-8')
     runner = GatewayRunner()
     authority = await initialize_session_authority(runner, profile_id=str(home), instance_id='routes')
     api = await start_gateway_api(runner)
