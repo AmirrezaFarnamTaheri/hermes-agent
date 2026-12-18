@@ -83,7 +83,13 @@ export function TranslationReview({ entry, cancel, proceed }: ReviewProps) {
           translate installed Markdown prose.
           {listing.length > 2400 && ' Long listings may need multiple requests.'}
         </DialogDescription>
-        <div className="max-h-[45vh] overflow-auto text-sm whitespace-pre-wrap">{text || listing}</div>
+        {text && (
+            <details>
+              <summary>Original listing</summary>
+              <div className="max-h-[20vh] overflow-auto text-sm whitespace-pre-wrap">{listing}</div>
+            </details>
+          )}
+          <div className="max-h-[35vh] overflow-auto text-sm whitespace-pre-wrap">{text || listing}</div>
         {failed && (
           <p role="alert">Translation failed or still contains CJK text. Check the model connection and retry.</p>
         )}

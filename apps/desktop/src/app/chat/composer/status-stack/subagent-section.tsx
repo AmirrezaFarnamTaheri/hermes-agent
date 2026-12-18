@@ -180,7 +180,9 @@ export function SubagentSection({ defaultCollapsed, seedCount = 0, seedTasks = [
       expanded: selected === item.id,
       goal: item.goal,
       id: item.id,
-      line: item.stream.at(-1)?.text || (item.status === 'queued' ? t.agents.queued : t.agents.waitingActivity),
+      line: item.status === 'queued' ? t.agents.queued : item.currentTool ||
+        item.stream.findLast(event => event.kind === 'progress' || event.kind === 'summary')?.text ||
+        t.agents.waitingActivity,
       onActivate: () => setSelected(selected === item.id ? null : item.id),
       startedAt: item.startedAt,
       status: item.status === 'queued' ? 'queued' : 'running'
@@ -231,6 +233,16 @@ export function SubagentSection({ defaultCollapsed, seedCount = 0, seedTasks = [
               text={drafts[detail.id] ?? ''}
             />
             <LiveSubagentDetailRow detail={detail} />
+            {detail.delegationId && (
+              <p>{items.filter(item => item.delegationId === detail.delegationId && item.status === 'completed').length}
+                {' / '}{items.filter(item => item.delegationId === detail.delegationId).length} in this group completed</p>
+            )}
+            {detail.filesWritten?.length > 0 && (
+              <details>
+                <summary>Reported writes ({detail.filesWritten.length})</summary>
+                <pre className="whitespace-pre-wrap break-all">{detail.filesWritten.join('\n')}</pre>
+              </details>
+            )}
             <SubagentTranscript key={`tail:${sessionId}:${detail.id}`} sessionId={sessionId} subagentId={detail.id} />
           </div>
         )}

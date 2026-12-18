@@ -34,6 +34,10 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
 
+  const changesPlanner = Boolean(choice) || effort !== undefined
+  const [saved, setSaved] = useState(false)
+  const [owner] = useState(() => JSON.stringify([profileScopeKey(profile), sessionId]))
+  const ownerChanged = owner !== JSON.stringify([profileScopeKey(profile), sessionId])
   const plannerLocked = busy || !planner || plan !== null
   const draftChanged = source !== draft
 
@@ -41,7 +45,7 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
     setBusy(true)
     setFailed(false)
     try {
-      if (choice || effort !== undefined) {
+      if (changesPlanner) {
         const selected = model.quickModels?.find(row => JSON.stringify([row.provider, row.model]) === choice)
         if (!planner || (choice && !selected)) {
           throw new Error('Planner unavailable')
@@ -57,6 +61,7 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
           },
           profile
         )
+        setSaved(true)
         await routes.refetch()
         setChoice('')
         setEffort(undefined)
@@ -78,6 +83,18 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
     }
   }
 
+  if (ownerChanged) {
+    return (
+      <Dialog onOpenChange={open => { if (!open) { onClose() } }} open>
+        <DialogContent>
+          <DialogTitle>Chat or profile changed</DialogTitle>
+          <p>Reopen Orchestrator in the intended chat.</p>
+          <Button onClick={onClose}>Close</Button>
+        </DialogContent>
+      </Dialog>
+    )
+  }
+
   return (
     <Dialog
       onOpenChange={open => {
@@ -90,8 +107,8 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
       <DialogContent>
         <DialogTitle>Orchestrator</DialogTitle>
         <DialogDescription>
-          Planner settings save to this profile when you generate a plan. Only the draft text goes to the planner. Your
-          chat model executes when you send.
+          Only the draft text goes to the planner. The current chat model executes when you send.
+          {changesPlanner && ` Saving changes future plans in ${profile || 'this profile'}.`}
         </DialogDescription>
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 text-sm">
           <span>Planner</span>
@@ -99,7 +116,11 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
             aria-label="Planner model"
             className="min-w-0 bg-transparent"
             disabled={plannerLocked}
-            onChange={event => setChoice(event.target.value)}
+            onChange={event => {
+              setChoice(event.target.value)
+              setEffort(event.target.value ? '' : undefined)
+              setSaved(false)
+            }}
             value={choice}
           >
             <option value="">{planner?.model ? planner.provider + ' · ' + planner.model : 'Use main model'}</option>
@@ -144,6 +165,7 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
           />
         )}
         {draftChanged && <p role="alert">Your draft changed. Reopen Orchestrator to plan the updated task.</p>}
+        {saved && failed && <p>Planner settings were saved. Retry to generate the plan.</p>}
         {failed && <p role="alert">Couldn’t generate a plan. Check your planner model and retry.</p>}
         <div className="flex justify-end gap-2">
           <Button onClick={onClose} variant="ghost">
@@ -166,7 +188,7 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
             </Button>
           ) : (
             <Button disabled={plannerLocked || !source.trim() || draftChanged} onClick={() => void generate()}>
-              {busy ? 'Planning…' : 'Generate plan'}
+              {busy ? 'Planning…' : changesPlanner ? 'Save planner and generate' : 'Generate plan'}
             </Button>
           )}
         </div>

@@ -33,7 +33,7 @@ it('routes planning to the selected profile and waits for review before handing 
   await waitFor(() => expect(select.disabled).toBe(false))
   fireEvent.change(select, { target: { value: select.options[1].value } })
   fireEvent.change(screen.getByLabelText('Planner effort'), { target: { value: 'high' } })
-  fireEvent.click(screen.getByText('Generate plan'))
+  fireEvent.click(screen.getByText('Save planner and generate'))
   const accept = await screen.findByText('Insert plan')
   expect(setModelAssignment).toHaveBeenCalledWith(
     { scope: 'auxiliary', task: 'planner', provider: 'other', model: 'deep', reasoning_effort: 'high' },
@@ -50,4 +50,26 @@ it('routes planning to the selected profile and waits for review before handing 
   fireEvent.change(editor, { target: { value: 'Run the regression tests' } })
   fireEvent.click(accept)
   expect(insert).toHaveBeenCalledWith(expect.stringContaining('Run the regression tests'))
+})
+
+it('hides the old draft and disables handoff when the profile changes', () => {
+  const client = new QueryClient()
+  const view = (profile: string) => (
+    <QueryClientProvider client={client}>
+      <PlanDialog
+        draft="Private task"
+        model={{ provider: 'worker', model: 'fast', canSwitch: true, quickModels: [] }}
+        onClose={vi.fn()}
+        onInsert={vi.fn()}
+        profile={profile}
+        sessionId="same-id"
+      />
+    </QueryClientProvider>
+  )
+  const { rerender } = render(view('first'))
+  expect(screen.getByText('Private task')).toBeTruthy()
+  rerender(view('second'))
+  expect(screen.queryByText('Private task')).toBeNull()
+  expect(screen.getByText('Chat or profile changed')).toBeTruthy()
+  expect(screen.queryByText('Generate plan')).toBeNull()
 })

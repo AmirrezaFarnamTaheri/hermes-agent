@@ -48,6 +48,7 @@ function runAttemptKey(job: CronJob): string {
  *  (`openCronRun`); its View / View error shows on hover, on keyboard focus, and always on touch. */
 export function RoutineRuns({ job, live, onOpenSession, source }: RoutineRunsProps) {
   const copy = useRoutinesCopy()
+  const { locale } = useI18n()
   const changeEvents = useStore($changeEventsAvailable)
   const cronChangeTick = useStore($cronChangeTick)
   const scope = source.scopeFor(job)
@@ -93,12 +94,38 @@ export function RoutineRuns({ job, live, onOpenSession, source }: RoutineRunsPro
     >
       {runs.isPending ? (
         <RunsSkeleton />
+      ) : runs.isError && !list.length ? (
+        <PageCard>
+          <p role="alert">Run history unavailable. <button onClick={() => void refetch()} type="button">Retry</button></p>
+        </PageCard>
       ) : list.length === 0 && !starting ? (
         <PageCard>
           <p className="routines-runs-empty">{copy.noRuns}</p>
         </PageCard>
       ) : (
         <PageCard className="routines-runs-table-card" data-card="table">
+          {list.length > 1 && (
+            <p className="routines-runs-note">
+              {list.slice(0, 10).map(run => {
+                const chip = runChip(run, job)
+                const when = formatMoment((run.started_at || run.last_active) * 1000, locale)
+                const label = when + ' · ' + (chip ? copy.runChips[chip] : '—')
+                return (
+                  <button
+                    aria-label={label}
+                    className="px-1"
+                    disabled={!onOpenSession || !isCronRunRow(run)}
+                    key={run.id}
+                    onClick={() => onOpenSession && openCronRun(run, onOpenSession)}
+                    title={label}
+                    type="button"
+                  >
+                    {chip === 'succeeded' ? '✓' : chip === 'failed' ? '✗' : chip ? copy.runChips[chip] : '—'}
+                  </button>
+                )
+              })}
+            </p>
+          )}
           <table className="routines-runs-table">
             <thead>
               <tr>

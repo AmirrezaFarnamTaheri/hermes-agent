@@ -182,6 +182,12 @@ export function MemoryLayersSlot({ sectionId, subpage, ...panel }: MemoryLayersS
  *  `$memoryStatusRevision` moves (config autosave, provider setup, OAuth). */
 export function MemoryLayersPanel({ builtin, profile: requestedProfile, provider }: MemoryLayersPanelProps) {
   const profile = useSettingsRequestScope(requestedProfile)
+  return <ScopedMemoryLayers builtin={builtin} key={JSON.stringify(profile)} profile={profile} provider={provider} />
+}
+
+function ScopedMemoryLayers({ builtin, profile, provider }: Omit<MemoryLayersPanelProps, 'profile'> & {
+  profile: ReturnType<typeof useSettingsRequestScope>
+}) {
   const revision = useStore($memoryStatusRevision)
   const [status, setStatus] = useState<MemoryStatusResponse | null>(null)
   const [failed, setFailed] = useState(false)

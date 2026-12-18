@@ -61,16 +61,17 @@ export function ContextUsagePanel({ breakdown, compact, loading, routeCatalog, u
 
         <span className="text-[0.6875rem] text-muted-foreground">
           {copy.tokenSummary(
-            `${usage.context_estimated ? '~' : ''}${compactNumber(contextUsed)}`,
-            compactNumber(contextMax)
+            usage.context_used == null ? '—' : `${usage.context_estimated ? '~' : ''}${compactNumber(contextUsed)}`,
+            contextMax > 0 ? compactNumber(contextMax) : '—'
           )}
         </span>
       </div>
 
       <p className="flex items-center justify-between gap-2 text-[0.6875rem] text-foreground">
         <span>
-          {usage.context_estimated ? '~' : ''}
-          {copy.percentFull(contextPercent)}
+          {contextMax > 0 && usage.context_percent != null && (
+            <>{usage.context_estimated ? '~' : ''}{copy.percentFull(contextPercent)}</>
+          )}
         </span>
 
         {usage.compressions !== undefined && (

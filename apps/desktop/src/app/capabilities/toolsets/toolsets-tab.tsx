@@ -50,6 +50,8 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
   const [bulkBusy, setBulkBusy] = useState(false)
   const ts = t.catalog.toolsets
   const toolCalls = useToolCalls(profile)
+  const [filter, setFilter] = useState('all')
+  const hasUsage = !!toolCalls && Object.keys(toolCalls).length > 0
   const [selectedToolset, setSelectedToolset] = useState<string | null>(null)
 
   const setToolsets = useCallback(
@@ -97,6 +99,7 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
         message: ''
       })
     } catch (err) {
+      refreshToolsets()
       notifyError(err, t.skills.failedToUpdate(t.skills.tabToolsets))
     } finally {
       invalidateSlashCompletions()
@@ -106,8 +109,12 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
 
   // Most-used first; absent counts sort A–Z until the analytics scan lands.
   const visibleToolsets = useMemo(
-    () => filteredToolsets(toolsets, query, toolCalls ?? {}, true),
-    [query, toolCalls, toolsets]
+    () => filteredToolsets(toolsets, query, toolCalls ?? {}, true).filter(row => {
+      if (filter === 'setup') {return row.configured === false}
+      if (filter === 'unused') {return hasUsage && row.enabled && toolsetCalls(row, toolCalls ?? {}) === 0}
+      return true
+    }),
+    [filter, hasUsage, query, toolCalls, toolsets]
   )
 
   // The dialog's toolset; null when closed or when search filters it out.
@@ -127,6 +134,11 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
         scope={t.skills.tabToolsets}
         value={query}
       />
+      <select aria-label="Filter toolsets" className="max-w-full text-xs" onChange={event => setFilter(event.target.value)} value={filter}>
+        <option value="all">{t.skills.all}</option>
+        <option value="setup">Needs setup</option>
+        <option disabled={!hasUsage} value="unused">Enabled without recorded calls · 365 days</option>
+      </select>
     </header>
   )
 
