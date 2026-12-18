@@ -103,6 +103,21 @@ export function getMemoryProviderOAuthStatus(
 // Memory data + curator (parity with `hermes memory` / `hermes curator`).
 // ---------------------------------------------------------------------------
 
+export interface MemoryPreview {
+  name: string
+  bytes: number
+  modified: number
+  text: string
+  truncated: boolean
+}
+
+export function previewMemory(profile?: ProfileScope) {
+  return hermesApi<{ files?: MemoryPreview[] }>({
+    ...capabilityScoped(profile),
+    path: '/api/memory?preview=true'
+  })
+}
+
 export function getMemoryStatus(profile?: ProfileScope): Promise<MemoryStatusResponse> {
   return hermesApi<MemoryStatusResponse>({
     ...capabilityScoped(profile),

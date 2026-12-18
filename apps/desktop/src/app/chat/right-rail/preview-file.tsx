@@ -627,6 +627,36 @@ function startLineDrag(event: ReactDragEvent<HTMLElement>, filePath: string, { e
 /** Windowed, syntax-highlighted source. The gutter's line selection produces a
  *  `path:line` composer ref, so it is inert without a `filePath` (artifact
  *  content has no path to reference lines against). */
+function FindSource({ onJump, text }: { onJump: (line: number) => void; text: string }) {
+  const [query, setQuery] = useState('')
+  const [missing, setMissing] = useState(false)
+  const offset = useRef(0)
+
+  return (
+    <form className="flex items-center gap-2 text-xs" onSubmit={event => {
+      event.preventDefault()
+      if (!query) {
+        return
+      }
+      const next = text.indexOf(query, offset.current)
+      const found = next < 0 ? text.indexOf(query) : next
+      setMissing(found < 0)
+      if (found >= 0) {
+        offset.current = found + query.length
+        onJump(text.slice(0, found).split('\n').length)
+      }
+    }}>
+      <input aria-label="Find in source" className="min-w-0 flex-1 p-1" onChange={event => {
+        setQuery(event.target.value)
+        setMissing(false)
+        offset.current = 0
+      }} placeholder="Find in source" type="search" value={query} />
+      {missing && <span role="status">No match</span>}
+      <button disabled={!query} type="submit">Find next</button>
+    </form>
+  )
+}
+
 export function SourceView({ filePath, language, text }: { filePath?: string; language: string; text: string }) {
   const { t } = useI18n()
   const chunks = useMemo(() => chunkTextLines(text, SOURCE_CHUNK_LINES), [text])
@@ -707,7 +737,14 @@ export function SourceView({ filePath, language, text }: { filePath?: string; la
   }, [filePath, selection])
 
   return (
-    <div className="h-full overflow-auto" onScroll={onScroll} ref={scrollerRef}>
+    <div className="flex h-full flex-col">
+      <FindSource key={filePath} onJump={line => {
+        setSelection({ start: line, end: line })
+        if (scrollerRef.current) {
+          scrollerRef.current.scrollTop = Math.max(0, line - 3) * SOURCE_LINE_PX
+        }
+      }} text={text} />
+    <div className="min-h-0 flex-1 overflow-auto" onScroll={onScroll} ref={scrollerRef}>
       <div className="grid min-w-max grid-cols-[auto_minmax(0,1fr)] font-mono text-[0.7rem] leading-relaxed">
         {beforeRows > 0 && <div aria-hidden className="col-span-2" style={{ height: beforeRows * SOURCE_LINE_PX }} />}
         {visibleChunks.map(chunk => (
@@ -745,6 +782,7 @@ export function SourceView({ filePath, language, text }: { filePath?: string; la
         ))}
         {afterRows > 0 && <div aria-hidden className="col-span-2" style={{ height: afterRows * SOURCE_LINE_PX }} />}
       </div>
+    </div>
     </div>
   )
 }

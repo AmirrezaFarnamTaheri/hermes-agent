@@ -64,8 +64,30 @@ def _commit_message_template(variables: dict[str, Any]) -> tuple[str, str]:
 
 
 # Registry of named templates; add an entry to give a new surface a reusable prompt.
+def _temporary_plan(variables: dict[str, Any]) -> tuple[str, str]:
+    draft = variables.get("draft")
+    if not isinstance(draft, str) or not draft.strip():
+        raise ValueError("A plan requires a draft")
+    return ("Draft a concise execution plan in the user's language. Include constraints, assumptions "
+            "to check and verification. Do not execute anything or claim access to files.", draft)
+
+
+def _plan_options(variables: dict[str, Any]) -> dict[str, Any]:
+    from hermes_constants import parse_reasoning_effort
+
+    provider, model = variables.get("provider"), variables.get("model")
+    if not all(isinstance(value, str) and value.strip() and value != "auto" for value in (provider, model)):
+        raise ValueError("Choose a specific planner provider and model")
+    effort = variables.get("effort")
+    reasoning = parse_reasoning_effort(effort) if isinstance(effort, str) and effort else None
+    if effort and not reasoning:
+        raise ValueError("Unsupported planner effort")
+    return {"provider": provider, "model": model, "reasoning_config": reasoning}
+
+
 PROMPT_TEMPLATES: dict[str, PromptTemplate] = {
     "commit_message": _commit_message_template,
+    "temporary_plan": _temporary_plan,
 }
 
 
@@ -101,13 +123,16 @@ def run_oneshot(
         raise ValueError("run_oneshot requires a template or instructions/user_input")
     messages = [{"role": "system", "content": instructions}] if has_instructions else []
     messages.append({"role": "user", "content": user_input or ""})
+    # A temporary plan must never inherit an unrelated saved endpoint, key or effort.
+    override = _plan_options(variables or {}) if template == "temporary_plan" else {}
     response = call_llm(
-        task=task,
+        task=None if override else task,
+        **override,
         messages=messages,
         max_tokens=max_tokens,
         temperature=temperature,
         timeout=timeout,
-        main_runtime=main_runtime,
+        main_runtime=None if override else main_runtime,
     )
     return _strip_code_fence((extract_content_or_reasoning(response) or "").strip())
 

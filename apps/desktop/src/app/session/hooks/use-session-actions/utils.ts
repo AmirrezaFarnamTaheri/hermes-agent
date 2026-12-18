@@ -2223,7 +2223,7 @@ export function applyStoredSessionPreviewRuntimeInfo(
   options: { sameSession?: boolean } = {}
 ) {
   // Compressions, cache-hit rate, t/s: live runtime state — a switch drops them (#146430), a re-resume keeps them.
-  const staleRates = options.sameSession ? {} : { avg_tps: undefined, cache_hit_pct: undefined }
+  const staleRates = options.sameSession ? {} : { avg_tps: undefined, cache_hit_pct: undefined, turn_budget: undefined }
   setCurrentUsage(current => ({ ...current, ...staleRates, compressions: undefined }))
   // Transient: this is a PREVIEW painted while `session.resume` is still in
   // flight. If the resume is abandoned (user starts a new chat before it

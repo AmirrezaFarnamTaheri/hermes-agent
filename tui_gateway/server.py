@@ -37,6 +37,7 @@ from tui_gateway.pet_sheet import _clone_pet_payload, _pet_row_frame_counts, _pe
 from utils import is_truthy_value
 from session_rules.session_ids import new_session_id
 from terminal_backends.local import hermes_subprocess_env
+from agent.run_budget import usage_budget
 from agent.fast_mode import STATIC_TIERS
 from agent.replay_cleanup import canonicalize_replay_history
 from agent.reasoning_effort import session_effort_wire
@@ -1265,6 +1266,7 @@ def _restart_slash_worker(sid: str, session: dict):
 def _get_usage(agent) -> dict:
     g = lambda k, fb=None: getattr(agent, k, 0) or (getattr(agent, fb, 0) if fb else 0)
     usage = {
+        **usage_budget(agent),
         "model": getattr(agent, "model", "") or "",
         "input": g("session_input_tokens", "session_prompt_tokens"),
         "output": g("session_output_tokens", "session_completion_tokens"),

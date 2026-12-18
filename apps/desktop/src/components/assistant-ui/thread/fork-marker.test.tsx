@@ -176,6 +176,9 @@ describe('BranchForkMarker inside Portal ThreadMessageList (HADESK-472)', () => 
 
     expect(slots).toEqual(['aui_message-group', 'branch-fork-marker', 'aui_message-group'])
 
+    fireEvent.click(screen.getByText('Compare with parent'))
+    expect(screen.getByText('Parent · Auth refactor')).toBeTruthy()
+    expect(screen.getByText('Branch · Try passkeys')).toBeTruthy()
     const parentButton = screen.getByRole('button', { name: 'Open parent chat: Auth refactor' })
 
     fireEvent.click(parentButton)

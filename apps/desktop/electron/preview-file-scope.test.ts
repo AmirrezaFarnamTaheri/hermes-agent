@@ -339,7 +339,9 @@ describe('pages opened from a shared folder load only themselves', () => {
   it('an empty HOME names no shared folder, so a page in the working directory keeps its siblings', async () => {
     write('cwd-project/index.html')
     write('cwd-project/style.css')
-    stubHome('')
+    // libuv throws ENOENT on Windows for an empty USERPROFILE. Exercise
+    // the empty-path contract directly without changing the process home.
+    vi.spyOn(os, 'homedir').mockReturnValue('')
     vi.spyOn(process, 'cwd').mockReturnValue(at('cwd-project'))
 
     try {

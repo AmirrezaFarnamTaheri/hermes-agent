@@ -443,6 +443,20 @@ async function cloneToTemp(gitBin: string, gitUrl: string, subdir: string | null
   }
 }
 
+// Git for Windows can materialize symlinks as plain files, so a filesystem
+// walk alone cannot tell whether the reviewed tree contained a link.
+async function checkDesktopLinks(gitBin: string, cloneRoot: string, subdir: string) {
+  const relative = subdir ? `${subdir}/desktop` : 'desktop'
+  const { code, stdout } = await execGit(gitBin, ['ls-tree', '-r', '-z', 'HEAD', '--', `:(literal)${relative}`], {
+    cwd: cloneRoot,
+    env: noninteractiveGitEnv(),
+    timeoutMs: GIT_TIMEOUT_MS
+  })
+  if (code !== 0 || stdout.split('\0').some(row => row.startsWith('120000 '))) {
+    throw new Error('Cannot verify desktop tree or it contains a symbolic link')
+  }
+}
+
 const COMMIT_SHA = /^[0-9a-f]{40}$/
 
 async function headSha(gitBin: string, cloneRoot: string, revision = 'HEAD'): Promise<string> {
@@ -637,6 +651,7 @@ export async function installDesktopPluginFromGit(
 
     try {
       const head = sha === undefined ? null : await checkoutReviewedCommit(gitBin, cloneRoot, sha)
+      await checkDesktopLinks(gitBin, cloneRoot, subdir || '')
 
       const pluginRoot = await resolvePluginRoot(cloneRoot, subdir)
       const detected = await detectPluginComponents(pluginRoot)

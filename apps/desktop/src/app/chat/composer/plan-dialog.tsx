@@ -78,6 +78,8 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
   const [failed, setFailed] = useState(false)
 
   const changesPlanner = Boolean(choice) || effort !== undefined
+  const [temporary, setTemporary] = useState(true)
+  const useOverride = temporary && Boolean(choice)
   const [saved, setSaved] = useState(false)
   const plannerLocked = busy || !planner || plan !== null
   const draftChanged = source !== draft
@@ -86,7 +88,11 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
     setBusy(true)
     setFailed(false)
     try {
-      if (changesPlanner) {
+      const selected = useOverride ? model.quickModels?.find(row => JSON.stringify([row.provider, row.model]) === choice) : null
+      if (useOverride && !selected) {
+        throw new Error('Planner unavailable')
+      }
+      if (changesPlanner && !useOverride) {
         await savePlanner(model, planner, choice, effort, profile)
         setSaved(true)
         await routes.refetch()
@@ -99,6 +105,10 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
         instructions:
           'Draft a concise execution plan for the requested task in the user’s language. Include constraints, assumptions to check and verification. Do not execute anything or claim access to files.',
         input: source,
+        ...(selected && {
+          template: 'temporary_plan',
+          variables: { draft: source, provider: selected.provider, model: selected.model, effort }
+        }),
         maxTokens: 2000
       })
       setPlan(result.trim() || null)
@@ -123,8 +133,14 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
         <DialogTitle>Orchestrator</DialogTitle>
         <DialogDescription>
           Only the draft text goes to the planner. The current chat model executes when you send.
-          {changesPlanner && ` Saving changes future plans in ${profile || 'this profile'}.`}
+          {changesPlanner && !useOverride && ` Saving changes future plans in ${profile || 'this profile'}.`}
         </DialogDescription>
+        {choice && (
+          <label className="flex items-center gap-2 text-sm">
+            <input checked={!temporary} disabled={plannerLocked} onChange={event => setTemporary(!event.target.checked)} type="checkbox" />
+            Save as profile default (unchecked applies to this plan only)
+          </label>
+        )}
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 text-sm">
           <span>Planner</span>
           <select
@@ -181,7 +197,7 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
         )}
         <PlanActions
           busy={busy}
-          changesPlanner={changesPlanner}
+          changesPlanner={changesPlanner && !useOverride}
           discard={() => setPlan(null)}
           draftChanged={draftChanged}
           failed={failed}

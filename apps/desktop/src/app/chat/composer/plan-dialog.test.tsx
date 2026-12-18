@@ -33,6 +33,7 @@ it('routes planning to the selected profile and waits for review before handing 
   await waitFor(() => expect(select.disabled).toBe(false))
   fireEvent.change(select, { target: { value: select.options[1].value } })
   fireEvent.change(screen.getByLabelText('Planner effort'), { target: { value: 'high' } })
+  fireEvent.click(screen.getByLabelText(/Save as profile default/))
   fireEvent.click(screen.getByText('Save planner and generate'))
   const accept = await screen.findByText('Insert plan')
   expect(setModelAssignment).toHaveBeenCalledWith(
@@ -72,4 +73,28 @@ it('hides the old draft and disables handoff when the profile changes', () => {
   expect(screen.queryByText('Private task')).toBeNull()
   expect(screen.getByText('Chat or profile changed')).toBeTruthy()
   expect(screen.queryByText('Generate plan')).toBeNull()
+})
+
+it('plans on a temporary route without saving any profile changes', async () => {
+  vi.clearAllMocks()
+  const model = {
+    provider: 'worker',
+    model: 'fast',
+    canSwitch: true,
+    quickModels: [{ provider: 'other', providerName: 'Other', model: 'deep' }]
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PlanDialog draft="Fix the bug" model={model} onClose={vi.fn()} onInsert={vi.fn()} profile="dev" sessionId="s" />
+    </QueryClientProvider>
+  )
+  const select = screen.getByLabelText('Planner model') as HTMLSelectElement
+  await waitFor(() => expect(select.disabled).toBe(false))
+  fireEvent.change(select, { target: { value: select.options[1].value } })
+  fireEvent.click(screen.getByText('Generate plan'))
+  await screen.findByLabelText('Execution plan')
+  expect(setModelAssignment).not.toHaveBeenCalled()
+  expect(requestOneShot).toHaveBeenCalledWith(
+    expect.objectContaining({ template: 'temporary_plan', variables: expect.objectContaining({ model: 'deep' }) })
+  )
 })

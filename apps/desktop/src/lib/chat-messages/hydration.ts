@@ -444,6 +444,10 @@ function promptSubmission(message: SessionMessage): Pick<ChatMessage, 'submissio
 }
 
 // `session_rules/turns.py::VOICE_ASIDE_DISPLAY_METADATA_KEY`.
+function memoryReceipt(message: SessionMessage): Pick<ChatMessage, 'memoryContextIncluded'> {
+  return message.memory_context_included === true ? { memoryContextIncluded: true } : {}
+}
+
 function voiceAsideField(message: SessionMessage): Pick<ChatMessage, 'voiceAside'> {
   return message.role === 'user' && parseDisplayMetadata(message.display_metadata)?.voice_aside === true
     ? { voiceAside: true }
@@ -969,6 +973,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
       ...(rowId !== undefined ? { rowId } : {}),
       ...promptSubmission(message),
       ...voiceAsideField(message),
+      ...memoryReceipt(message),
       ...(pendingAbsorbedRows > 0 ? { serverRowSpan: pendingAbsorbedRows + 1 } : {}),
       ...(reactions.length ? { reactions } : {}),
       ...(message.role === 'assistant' && messageInterrupted(message.display_metadata) ? { interrupted: true } : {}),

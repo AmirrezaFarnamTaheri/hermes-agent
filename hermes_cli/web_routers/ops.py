@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.responses import FileResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
@@ -517,8 +518,31 @@ async def remove_credential_pool_entry(provider: str, index: int, profile: Optio
 _MEMORY_FILES = (("MEMORY.md", "memory"), ("USER.md", "user"))
 
 
+def _memory_preview(home):
+    directory = home / "memories"
+    if directory.resolve() != home.resolve() / "memories":
+        raise HTTPException(status_code=403, detail="Linked memory directory")
+    result = []
+    for name, _ in _MEMORY_FILES:
+        path = directory / name
+        if path.is_symlink() or not path.is_file():
+            continue
+        with path.open("rb") as stream:
+            stat = os.fstat(stream.fileno())
+            if stat.st_nlink > 1:
+                continue
+            data = stream.read(65536)
+        result.append({"name": name, "bytes": stat.st_size, "modified": stat.st_mtime,
+                       "text": data.decode("utf-8", errors="replace"), "truncated": stat.st_size > len(data)})
+    return result
+
+
 @router.get("/api/memory")
-async def get_memory_status(profile: Optional[str] = None):
+async def get_memory_status(profile: Optional[str] = None, preview: bool = False):
+    if preview:
+        files = await config_scoped_to_thread(profile, lambda: _memory_preview(get_hermes_home()))
+        return JSONResponse({"files": files}, headers={"Cache-Control": "no-store"})
+
     def _run():  # load_config(), stats and discovery are disk reads — off-loop
         cfg = load_config()
         mem = cfg.get("memory")

@@ -225,3 +225,13 @@ describe('ContextMeterDetail', () => {
     expect(screen.getByTestId('context-meter-compressions').textContent).toBe('2')
   })
 })
+
+it('keeps shared turn reservations separate from context usage', () => {
+  const budget = {
+    token_limit: 100, tokens: 40, reserved_tokens: 15,
+    usd_limit: null, estimated_usd: null, reserved_usd: null
+  }
+  render(<ContextUsagePanel breakdown={breakdown} loading={false} usage={{ ...usage, turn_budget: budget }} />)
+  expect(screen.getByText('40 used · 15 reserved · 45 tokens available')).toBeTruthy()
+  expect(screen.queryByText(/USD/)).toBeNull()
+})

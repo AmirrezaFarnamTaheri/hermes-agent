@@ -78,7 +78,7 @@ function PoolUsageTip({ accounts, copy }: { accounts: PoolAccountView[]; copy: M
               ? copy.limitedUntil(accountReset)
               : copy.limited
             : tightest
-              ? copy.usageWindow(tightest.label, tightest.remaining, null)
+              ? copy.usageWindow(tightest.label, tightest.remaining, reset(tightest.resetMs))
               : copy.poolUnknown
 
         return (
@@ -95,6 +95,11 @@ function PoolUsageTip({ accounts, copy }: { accounts: PoolAccountView[]; copy: M
                 {status}
               </span>
             </span>
+            {!unavailable && entry.windows.slice(limited ? 0 : 1).map(window => (
+              <span className="text-xs tabular-nums" key={window.label}>
+                {copy.usageWindow(window.label, window.remaining, reset(window.resetMs))}
+              </span>
+            ))}
             <span
               aria-hidden
               className={cn(

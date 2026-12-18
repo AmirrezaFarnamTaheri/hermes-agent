@@ -146,8 +146,9 @@ def test_a_failed_skill_file_read_is_retried_on_the_next_scan(tmp_path, monkeypa
     monkeypatch.setattr(uf, "RACY_MTIME_WINDOW_NS", 0)
     real_digest, failures = uf._file_digest, ["<OSError>"]
     monkeypatch.setattr(uf, "_file_digest", lambda path: failures.pop() if failures else real_digest(path))
-    assert pb._build_skills_manifest(skills)["devops/ops-a/SKILL.md"][-1] == "<OSError>"
-    assert pb._build_skills_manifest(skills)["devops/ops-a/SKILL.md"][-1] == real_digest(
+    key = str((skills / "devops" / "ops-a" / "SKILL.md").relative_to(skills))
+    assert pb._build_skills_manifest(skills)[key][-1] == "<OSError>"
+    assert pb._build_skills_manifest(skills)[key][-1] == real_digest(
         skills / "devops" / "ops-a" / "SKILL.md")
 
 

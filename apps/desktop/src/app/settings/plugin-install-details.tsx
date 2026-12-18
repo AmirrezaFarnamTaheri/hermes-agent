@@ -79,7 +79,7 @@ function VersionRow({
   busy
 }: Pick<PluginInstallDetailsProps, 'busy' | 'copy' | 'pin' | 'request'> & { agent: boolean }) {
   if (request.catalogName) {
-    return <Row label={copy.versionLabel}>{copy.reviewedPin(request.sha?.slice(0, 8) ?? '')}</Row>
+    return <Row label={copy.versionLabel}><span title={request.sha ?? undefined}>{copy.reviewedPin(request.sha?.slice(0, 8) ?? '')}</span></Row>
   }
 
   if (!agent) {

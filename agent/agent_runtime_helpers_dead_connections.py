@@ -15,7 +15,7 @@ def _socket_is_dead(sock) -> bool:
     import socket as _socket
     try:
         sock.setblocking(False)
-        return sock.recv(1, _socket.MSG_PEEK | _socket.MSG_DONTWAIT) == b""
+        return sock.recv(1, _socket.MSG_PEEK) == b""
     except BlockingIOError:
         return False  # no data available: socket is healthy
     except OSError:

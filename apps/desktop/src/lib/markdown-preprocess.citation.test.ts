@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { preprocessMarkdown } from './markdown-preprocess'
+import { listedSources, preprocessMarkdown } from './markdown-preprocess'
 
 // Web-citation transport markers (Gemini-style grounding) arrive in model
 // output as private-use-delimited id lists. Desktop must never paint them:
@@ -66,4 +66,17 @@ describe('web citation transport markers', () => {
       'Both shapes and  go away.'
     )
   })
+})
+
+it('groups repeated citations and ignores fenced or credential-bearing URLs', () => {
+  const sources = listedSources([
+    '## Sources',
+    '[1] https://example.org/article',
+    '[2] https://example.org/article',
+    '~~~',
+    '[3] https://example.org/other',
+    '~~~',
+    '[4] https://user:pass@example.org/secret'
+  ].join('\n'))
+  expect([...sources]).toEqual([['https://example.org/article', new Set(['1', '2'])]])
 })

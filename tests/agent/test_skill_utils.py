@@ -211,6 +211,7 @@ def test_configured_home_paths_expand_against_the_tool_home(tmp_path, monkeypatc
     """#12260: a configured ``${HOME}`` / ``~`` skill path resolves against the HOME tools see, so
     the config must reach the skill reader unexpanded (the shared expanding loaders resolve
     ``${HOME}`` against the control process first)."""
+    from pathlib import Path
     from agent import skill_utils
 
     home = tmp_path / ".hermes"
@@ -225,8 +226,10 @@ def test_configured_home_paths_expand_against_the_tool_home(tmp_path, monkeypatc
 
     resolved = resolve_skill_config_values([{"key": "wiki.path"}, {"key": "notes.path"}])
 
-    assert resolved == {"wiki.path": str(tmp_path / "tool-home" / "wiki"),
-                        "notes.path": str(tmp_path / "tool-home" / "notes")}
+    assert {key: Path(value) for key, value in resolved.items()} == {
+        "wiki.path": tmp_path / "tool-home" / "wiki",
+        "notes.path": tmp_path / "tool-home" / "notes",
+    }
 
 
 class TestParseConfigStringList:
@@ -286,6 +289,7 @@ class TestDisabledSkillsJsonArrayString:
 def test_skill_config_home_vars_use_subprocess_home(tmp_path, monkeypatch):
     """``~`` / ``$HOME`` / ``${HOME}`` defaults resolve against the HOME tools receive, not the
     control process HOME; other variables keep normal expansion (#12260)."""
+    from pathlib import Path
     from agent import skill_utils
 
     # A backslash in the home path must not be read as a regex-replacement escape.
@@ -307,11 +311,11 @@ def test_skill_config_home_vars_use_subprocess_home(tmp_path, monkeypatch):
         {"key": "wiki.tilde_var", "default": "~/$LEAF"},
     ])
 
-    assert resolved["wiki.home_var"] == str(subprocess_home / "wiki")
-    assert resolved["wiki.braced_home"] == str(subprocess_home / "notes")
-    assert resolved["wiki.tilde"] == str(subprocess_home / "scratch")
+    assert Path(resolved["wiki.home_var"]) == subprocess_home / "wiki"
+    assert Path(resolved["wiki.braced_home"]) == subprocess_home / "notes"
+    assert Path(resolved["wiki.tilde"]) == subprocess_home / "scratch"
     assert resolved["wiki.other_var"] == "/proj/cache"
-    assert resolved["wiki.tilde_var"] == str(subprocess_home / "leaf")
+    assert Path(resolved["wiki.tilde_var"]) == subprocess_home / "leaf"
 
 
 def test_iter_skill_index_files_prunes_skill_support_dirs(tmp_path):

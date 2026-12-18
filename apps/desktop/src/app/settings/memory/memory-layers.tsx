@@ -1,6 +1,7 @@
 import { useStore } from '@nanostores/react'
 import { useEffect, useState } from 'react'
 
+import { type MemoryPreview, previewMemory } from '@/api/system'
 import { Button } from '@/components/ui/button'
 import { getMemoryStatus } from '@/hermes'
 import { useI18n } from '@/i18n'
@@ -216,12 +217,58 @@ function ScopedMemoryLayers({ builtin, profile, provider }: Omit<MemoryLayersPan
   }, [attempt, profile, revision])
 
   return (
-    <MemoryLayersSummary
-      builtin={builtin}
-      onRetry={() => setAttempt(n => n + 1)}
-      provider={provider}
-      status={status}
-      statusFailed={failed}
-    />
+    <>
+      <MemoryLayersSummary
+        builtin={builtin}
+        onRetry={() => setAttempt(n => n + 1)}
+        provider={provider}
+        status={status}
+        statusFailed={failed}
+      />
+      {status && <MemoryInspector key={revision} profile={profile} />}
+    </>
+  )
+}
+
+function MemoryInspector({ profile }: { profile: ReturnType<typeof useSettingsRequestScope> }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>Inspect built-in memory</summary>
+      {open && <MemoryFiles profile={profile} />}
+    </details>
+  )
+}
+
+function MemoryFiles({ profile }: { profile: ReturnType<typeof useSettingsRequestScope> }) {
+  const [files, setFiles] = useState<MemoryPreview[] | null>()
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    previewMemory(profile)
+      .then(result => !cancelled && setFiles(result.files ?? null))
+      .catch(() => !cancelled && setFiles(null))
+    return () => { cancelled = true }
+  }, [profile])
+  if (!files) {
+    return <p role="status">{files === null ? 'Preview unavailable. Check your gateway and reopen.' : 'Loading…'}</p>
+  }
+  if (!files.length) {
+    return <p>No built-in memory files.</p>
+  }
+  return (
+    <div className="grid gap-2 text-sm">
+      <p>Current profile files. Past requests may have used different content.</p>
+      <input aria-label="Search memory" onChange={event => setQuery(event.target.value)} placeholder="Search memory" type="search" value={query} />
+      {files.map(file => (
+        <section key={file.name}>
+          <strong>{file.name}</strong> · {file.bytes} bytes · {new Date(file.modified * 1000).toLocaleString()}
+          {file.truncated && <p>Showing and searching the first 64 KiB.</p>}
+          <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all">
+            {file.text.split('\n').filter(line => line.toLowerCase().includes(query.trim().toLowerCase())).join('\n') || 'No matching text'}
+          </pre>
+        </section>
+      ))}
+    </div>
   )
 }

@@ -41,7 +41,7 @@ import { parseGithubPrUrl } from '@/lib/github-pr-links'
 import { createMemoizedMathPlugin } from '@/lib/katex-memo'
 import { parseLinearIssueUrl } from '@/lib/linear-issue-links'
 import { parseMarkdownIntoBlocksCached } from '@/lib/markdown-blocks'
-import { preprocessMarkdown } from '@/lib/markdown-preprocess'
+import { listedSources, preprocessMarkdown } from '@/lib/markdown-preprocess'
 import {
   isBlockedRemoteFileMediaPath,
   isFileMediaPath,
@@ -687,6 +687,26 @@ function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlo
   )
 }
 
+function AnswerSources({ text }: { text: string }) {
+  const sources = useMemo(() => listedSources(text), [text])
+  if (!sources.size) {
+    return null
+  }
+  return (
+    <details className="my-2 text-xs">
+      <summary className="cursor-pointer">Cited links ({sources.size})</summary>
+      <p>Listed by the answer. Content has not been verified.</p>
+      <ul>
+        {[...sources].map(([href, refs]) => (
+          <li key={href}>
+            [{[...refs].join(', ')}] <ExternalLink className="wrap-anywhere" href={href}>{href}</ExternalLink>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
 function MarkdownTextSurface({
   containerClassName,
   containerProps,
@@ -866,6 +886,7 @@ function MarkdownTextSurface({
             remarkPlugins={REMARK_PLUGINS}
           />
         </TextMessagePartProvider>
+        {!isStreaming && !disableArtifacts && !previewOnly && !scratchpad && <AnswerSources text={text} />}
       </MarkdownStreamingContext>
     </ErrorBoundary>
   )

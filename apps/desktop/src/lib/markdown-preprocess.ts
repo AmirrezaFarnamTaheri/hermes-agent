@@ -762,7 +762,7 @@ function routeFileLinksToPreview(text: string): string {
 // LAST `Sources` header, then collect entry ids only from the section that
 // header opens (fenced code excluded). A marker survives only when this
 // response actually lists a corresponding `[n] url` entry.
-function collectSourceListIds(text: string): Set<string> {
+function collectSourceListIds(text: string, onSource?: (ids: string, line: string) => void): Set<string> {
   const ids = new Set<string>()
   const lines = text.split('\n')
   let inFence = false
@@ -804,6 +804,7 @@ function collectSourceListIds(text: string): Set<string> {
     const match = line.match(SOURCE_LIST_ENTRY_RE)
 
     if (match) {
+      onSource?.(match[1], line)
       for (const id of match[1].split(',')) {
         ids.add(id.trim())
       }
@@ -811,6 +812,28 @@ function collectSourceListIds(text: string): Set<string> {
   }
 
   return ids
+}
+
+export function listedSources(text: string) {
+  const sources = new Map<string, Set<string>>()
+  if (/sources/i.test(text)) {
+    collectSourceListIds(text, (ids, line) => {
+      const url = line.match(/https?:\/\/[^\s]+/)?.[0]
+      if (!url || !URL.canParse(url)) {
+        return
+      }
+      const parsed = new URL(url)
+      if (parsed.username || parsed.password) {
+        return
+      }
+      const refs = sources.get(parsed.href) ?? new Set<string>()
+      for (const id of ids.split(',')) {
+        refs.add(id.trim())
+      }
+      sources.set(parsed.href, refs)
+    })
+  }
+  return sources
 }
 
 function rewriteProseSegment(segment: string, sourceListIds: Set<string>): string {

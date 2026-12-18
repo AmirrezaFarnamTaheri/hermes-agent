@@ -134,11 +134,14 @@ def test_empty_response_exhaustion_has_one_text_everywhere():
     assert EMPTY_RESPONSE_EXPLANATION.format(model="llama3") in text
 
 
-def test_persistence_failure_default_copy_is_actionable_and_profile_aware(monkeypatch):
-    monkeypatch.setenv("HERMES_HOME", "/srv/hermes-profile")
+def test_persistence_failure_default_copy_is_actionable_and_profile_aware(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    home = tmp_path / "hermes-profile"
+    monkeypatch.setenv("HERMES_HOME", str(home))
     text = TurnExplainersMixin._format_turn_completion_explanation("session_persistence_failed", "replaced")
     assert "hermes gateway stop" in text and "hermes doctor" in text
-    assert "~/.hermes" not in text and "/srv/hermes-profile" in text
+    assert "~/.hermes" not in text and "~/hermes-profile" in text
     assert "manifest" not in text  # the runbook stays in logger.error at hermes_state
 
 

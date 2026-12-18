@@ -21,6 +21,7 @@ import {
   TurnWorkSummary
 } from './turn-work-fold'
 import { VoiceSpokenLines } from './voice-spoken-lines'
+import { WorkReceipt } from './work-receipt'
 
 interface GroupMessage {
   role: string
@@ -334,6 +335,15 @@ function useTurnWorkFold(ids: readonly string[], promptId?: string): null | Turn
 }
 
 /** A response's container, and the line its finished work folds into (`turn-work-fold.tsx`). */
+function ExpandedWork({ ids }: { ids: readonly string[] }) {
+  const messages = useAuiState(s => s.thread.messages)
+  const parts = ids.flatMap(id => {
+    const content = messageById(messages, id)?.content
+    return Array.isArray(content) ? content : []
+  })
+  return <WorkReceipt parts={parts} />
+}
+
 function TurnWorkSection({
   children,
   ids,
@@ -384,6 +394,7 @@ function TurnWorkSection({
             userDevice={fold.userDevice}
           />
         )}
+        {fold && open && <ExpandedWork ids={ids} />}
         {children}
       </div>
     </TurnWorkFoldContext.Provider>

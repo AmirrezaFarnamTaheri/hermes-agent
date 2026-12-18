@@ -194,10 +194,42 @@ def _read_and_close(chunks, acc, watchdog, feed_lock=None):
         _close_chunk_stream(chunks)
 
 
+def _aux_worker_context(cancel_check):
+    from contextlib import contextmanager
+    from agent.local_prompt_progress import current_prompt_reading_hook, prompt_reading_hook
+    from agent.auxiliary_client import (
+        _aux_progress, _aux_dispatch, _aux_provider_response, _aux_stream_deadline,
+        _aux_thread_local_hook, aux_progress_hook, aux_interrupt_protection, aux_stream_deadline,
+    )
+
+    # Context variables cross the thread boundary, thread-local stream hooks do not.
+    progress_hook = getattr(_aux_progress, "hook", None)
+    dispatch_hook = getattr(_aux_dispatch, "hook", None)
+    provider_response_hook = getattr(_aux_provider_response, "hook", None)
+    host_deadline = getattr(_aux_stream_deadline, "value", None)
+    reading_hook = current_prompt_reading_hook()
+
+    @contextmanager
+    def restore():
+        with (
+            aux_progress_hook(progress_hook),
+            _aux_thread_local_hook(_aux_dispatch, dispatch_hook),
+            _aux_thread_local_hook(_aux_provider_response, provider_response_hook),
+            aux_stream_deadline(host_deadline), prompt_reading_hook(reading_hook),
+            aux_interrupt_protection(cancel_check=cancel_check),
+        ):
+            yield
+
+    return restore()
+
+
 def _consume_windows_stream(chunks, acc, watchdog):
     """Winsock shutdown does not wake a timed select. Let the reader own cleanup
     until its read returns, while the caller can retry at the stall deadline."""
+    from agent.auxiliary_client import _capture_aux_cancel_check
     from agent.memory_provider import spawn_context_thread
+
+    worker_context = _aux_worker_context(_capture_aux_cancel_check())
 
     wake = threading.Event()
     feed_lock = threading.Lock()
@@ -205,7 +237,8 @@ def _consume_windows_stream(chunks, acc, watchdog):
 
     def read():
         try:
-            _read_and_close(chunks, acc, watchdog, feed_lock)
+            with worker_context:
+                _read_and_close(chunks, acc, watchdog, feed_lock)
         except BaseException as exc:  # health: allow BLE001 -- re-raised on the waiting caller thread
             errors.append(exc)
         finally:

@@ -7,6 +7,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -14,6 +17,7 @@ import { Tip } from '@/components/ui/tooltip'
 import type { DesktopConnectionKind, DesktopRegistryConnection } from '@/global'
 import { useI18n } from '@/i18n'
 import { sameBackendPeerLabel } from '@/lib/connection-display'
+import { copyTextToClipboard } from '@/lib/desktop-fs'
 import { triggerHaptic } from '@/lib/haptics'
 import { Check, Cloud, Globe, Loader2, Monitor, MoreHorizontal, Pencil, RefreshCw, Terminal, Trash2 } from '@/lib/icons'
 import { $cloudDialFailures } from '@/store/cloud-dial-failure'
@@ -22,6 +26,7 @@ import { $activeConnectionId } from '@/store/connections'
 import { $fleetRoster, refreshFleetRoster } from '@/store/fleet-roster'
 import { machineRowFacts } from '@/store/machine-status'
 import { $machineVersions, refreshMachineVersion } from '@/store/machine-versions'
+import { notify, notifyError } from '@/store/notifications'
 import { $gatewayState } from '@/store/session'
 import { usePortalShell } from '@/store/shell-variant'
 
@@ -191,7 +196,11 @@ function PortalConnectionRow({ cloudOrigin, isCurrent, kindMeta, peerHint, ...ac
         <>
           <MachineUpdateAction row={conn} />
           <ConnectionStatusIndicator cloudOrigin={cloudOrigin} status={status} />
-          <ConnectionManageMenu {...actions} />
+          <ConnectionManageMenu
+            {...actions}
+            status={status}
+            version={version?.state === 'known' ? version.current : undefined}
+          />
         </>
       }
       description={description}
@@ -319,7 +328,14 @@ function ClassicConnectionActions({
 
 /** The redesign's one control per saved connection (856:5142): a quiet ··· that carries every action
  *  classic lays out as separate buttons. The app-managed local entry cannot be edited or removed. */
+export function diagnosticSummary(kind: DesktopConnectionKind, status: ConnectionStatus | null, version?: string | null) {
+  const safeVersion = version && /^v?\d+\.\d+\.\d+$/.test(version) ? version : 'unknown'
+  return [`Transport: ${kind}`, `Gateway: ${status ?? 'unknown'}`, `Backend version: ${safeVersion}`].join('\n')
+}
+
 function ConnectionManageMenu({
+  status,
+  version,
   busy,
   conn,
   isPrimary,
@@ -328,10 +344,11 @@ function ConnectionManageMenu({
   onMakePrimary,
   onRemove,
   onTest
-}: ConnectionActions) {
+}: ConnectionActions & { status: ConnectionStatus | null; version?: string | null }) {
   const { t } = useI18n()
   const s = t.settings.connections
   const pages = useSettingsPagesCopy()
+  const summary = diagnosticSummary(conn.kind, status, version)
   const editable = conn.kind !== 'local'
 
   return (
@@ -363,6 +380,21 @@ function ConnectionManageMenu({
           <RefreshCw />
           {s.testConnection}
         </DropdownMenuItem>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>Diagnostics</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <pre className="p-2 text-xs">{summary}</pre>
+            <DropdownMenuItem
+              onSelect={() => {
+                void copyTextToClipboard(summary)
+                  .then(() => notify({ kind: 'success', title: 'Diagnostics copied', message: '' }))
+                  .catch(error => notifyError(error, 'Could not copy diagnostics'))
+              }}
+            >
+              Copy summary
+            </DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
         {!isPrimary && (
           <DropdownMenuItem onSelect={onMakePrimary}>
             <Check />

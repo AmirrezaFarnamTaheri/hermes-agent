@@ -57,6 +57,12 @@ describe('withUniqueToolCallIdsWithinMessage', () => {
 })
 
 describe('toChatMessages', () => {
+  it('hydrates a recorded memory receipt without guessing from user text', () => {
+    const row = { role: 'user', content: '<memory-context>quoted</memory-context>', timestamp: 2 } as SessionMessage
+    expect(toChatMessages([row])[0].memoryContextIncluded).toBeUndefined()
+    expect(toChatMessages([{ ...row, memory_context_included: true }])[0].memoryContextIncluded).toBe(true)
+  })
+
   it('does not render an opaque native_assistant reasoning_details carrier as Thought (#126588)', () => {
     const carrier = JSON.stringify([
       {

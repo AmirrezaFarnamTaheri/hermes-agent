@@ -56,6 +56,7 @@ import type { RoutineSource } from './routine-source'
 import { RoutineTemplates } from './routine-templates'
 import { useRoutinesCopy } from './routines-copy'
 import { $routineSheet, closeRoutineSheet, refOf, sameRoutine, selectRoutine, type RoutineSheet as SheetState } from './routines-store'
+import { WorkflowReview } from './workflow-review'
 
 /** Where each draft error sends focus: the field that has to change. */
 const ERROR_FIELD: Record<DraftError, string> = { prompt: 'routine-instruction', schedule: 'routine-frequency' }
@@ -434,6 +435,12 @@ function RoutineFields({ developer, draft, error, job, set, source }: FieldsProp
             onChange={event => set({ prompt: event.target.value })}
             placeholder={copy.instructionPlaceholder}
             value={draft.prompt}
+          />
+          <WorkflowReview
+            apply={prompt => set({ prompt })}
+            jobs={source.jobs.filter(row => row.profile === draft.profile && row.prompt && row.id !== job?.id)}
+            key={JSON.stringify([source.connectionId, draft.profile])}
+            prompt={draft.prompt}
           />
           {error === 'prompt' && (
             <span id="routine-instruction-error">

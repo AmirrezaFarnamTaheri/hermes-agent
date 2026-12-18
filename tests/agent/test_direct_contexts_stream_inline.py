@@ -194,9 +194,12 @@ def test_inline_stream_stale_detector_still_fires_from_monitor_thread(
     # stream is undelivered: with the retry budget spent the error surfaces to the
     # conversation loop instead of an empty partial-stream stub (same contract as the
     # worker path, #112419).
-    with pytest.raises(httpx.RemoteProtocolError):
+    # Winsock reports the monitor's local abort as WSAECONNABORTED rather than peer EOF.
+    with pytest.raises((httpx.RemoteProtocolError, httpx.ReadError)) as caught:
         interruptible_streaming_api_call(agent, dict(_KW))
     elapsed = time.time() - started
+    if isinstance(caught.value, httpx.ReadError):
+        assert "10053" in str(caught.value)
 
     assert elapsed < 6.0, f"inline stream was not bounded by the stale detector ({elapsed:.1f}s)"
 

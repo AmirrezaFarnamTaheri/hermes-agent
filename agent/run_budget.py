@@ -115,6 +115,15 @@ class RunBudget:
                 self._tokens += tokens
                 self._usd += cost
 
+def usage_budget(agent: Any) -> dict:
+    """Only the owning turn reports its shared budget; omit it for delegates."""
+    budget = getattr(agent, "_run_budget", None)
+    if not isinstance(budget, RunBudget) or getattr(agent, "_inherited_run_budget", None):
+        return {}
+    return {"turn_budget": {**budget.snapshot(), "token_limit": budget.tokens,
+                            "usd_limit": float(budget.usd) if budget.usd is not None else None}}
+
+
 _active: ContextVar[RunBudget | None] = ContextVar("active_run_budget", default=None)
 
 

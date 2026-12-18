@@ -53,6 +53,14 @@ def fake_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     rsp._protected_snapshot.cache_clear()
 
 
+def _directory_link(link, target):
+    if os.sep == "\\":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
 def test_pyvenv_home_is_parsed(fake_runtime):
     assert rsp._pyvenv_home(fake_runtime["venv"]) == fake_runtime["base_dir"]
 
@@ -174,8 +182,8 @@ def test_relative_delete_after_cd_resolves_against_that_directory(fake_runtime, 
     monkeypatch.chdir(tmp_path)  # the process cwd is an ancestor of the install
     project = tmp_path / "projects" / "x"
     project.mkdir(parents=True)
-    assert rsp.command_deletes_runtime(f"cd {project}; find . -name __pycache__ -prune -exec rm -r {{}} +") is None
-    assert rsp.command_deletes_runtime(f"cd {project} && rm -rf .") is None
+    assert rsp.command_deletes_runtime(f"cd {project.as_posix()}; find . -name __pycache__ -prune -exec rm -r {{}} +") is None
+    assert rsp.command_deletes_runtime(f"cd {project.as_posix()} && rm -rf .") is None
     # Control: the same delete spelled absolutely was never a hit.
     assert rsp.command_deletes_runtime(f"find {project} -name __pycache__ -prune -exec rm -r {{}} +") is None
 
@@ -226,7 +234,7 @@ def test_cd_dash_p_keeps_the_old_directory(fake_runtime, tmp_path, monkeypatch):
     # `cd -P` enters the symlink's target, so a later `cd ..` returns to the install.
     install = tmp_path / "hermes-agent"
     (install / "child").mkdir()
-    (tmp_path / "link").symlink_to(install / "child")
+    _directory_link(tmp_path / "link", install / "child")
     monkeypatch.chdir(install)
     for cd in ("cd -P", "cd -LP"):
         assert rsp.command_deletes_runtime(f"{cd} {tmp_path / 'link'}; cd ..; rm -rf ../hermes-agent/venv") is not None, cd
@@ -275,7 +283,7 @@ def test_a_cd_that_may_not_move_the_shell_keeps_the_old_directory(fake_runtime, 
     assert rsp.command_deletes_runtime(f"cd {elsewhere} | rm -rf venv") is not None
     assert rsp.command_deletes_runtime(f"cd {tmp_path / 'missing'}; rm -rf venv") is not None
     # A cd that certainly moved the shell elsewhere does clear the relative target.
-    assert rsp.command_deletes_runtime(f"cd {elsewhere}; rm -rf venv") is None
+    assert rsp.command_deletes_runtime(f"cd {elsewhere.as_posix()}; rm -rf venv") is None
     # A cd that fails here may succeed in the shell's own cwd, so this keeps main's reading.
     assert rsp.command_deletes_runtime(f"cd {tmp_path / 'missing'} && rm -rf venv") is not None
 
@@ -367,7 +375,7 @@ def test_a_cd_the_walk_thinks_fails_still_checks_an_absolute_target(fake_runtime
     # `cd -L` resolves `..` before the lookup: link/../safe is tmp_path/safe for bash.
     (tmp_path / "safe").mkdir()
     (tmp_path / "elsewhere" / "child").mkdir(parents=True)
-    (tmp_path / "link").symlink_to(tmp_path / "elsewhere" / "child")
+    _directory_link(tmp_path / "link", tmp_path / "elsewhere" / "child")
     assert rsp.command_deletes_runtime(f"cd -L {tmp_path / 'link' / '..' / 'safe'} && rm -rf {venv}") is not None
 
 

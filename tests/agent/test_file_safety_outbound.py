@@ -21,7 +21,17 @@ def _write(base, files: dict[str, bytes | str]) -> None:
         path.write_bytes(data.encode() if isinstance(data, str) else data)
 
 
-def test_directory_scan_uploads_ordinary_files_and_reports_every_exclusion(tmp_path):
+def _link(link, target):
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Creating symlinks requires Windows Developer Mode or the symlink privilege")
+        raise
+
+
+@pytest.mark.parametrize("links", [False, True])
+def test_directory_scan_uploads_ordinary_files_and_reports_every_exclusion(tmp_path, links):
     outer = tmp_path / "outer"
     root = outer / "site"
     kept = {"index.html": "<h1>hi</h1>", "keep_me.txt": "plain", "img/logo.png": PNG, "src/app.py": "print('ok')\n",
@@ -31,19 +41,22 @@ def test_directory_scan_uploads_ordinary_files_and_reports_every_exclusion(tmp_p
                   ".git/config": "[core]", "node_modules/x.js": "x", "build/out.js": "x", "debug.log": "x",
                   "docs/draft.md": "x"})
     _write(outer, {".gitignore": "keep_me.txt\n", "outside.txt": "outside"})  # the root's parent: never applied
-    (root / "linked.txt").symlink_to(root / "src" / "app.py")
-    (root / "other.txt").symlink_to(root / "docs" / "draft.md")
-    (root / "escape.txt").symlink_to(outer / "outside.txt")
-    (root / "dirlink").symlink_to(root / "src", target_is_directory=True)
+    if links:
+        _link(root / "linked.txt", root / "src" / "app.py")
+        _link(root / "other.txt", root / "docs" / "draft.md")
+        _link(root / "escape.txt", outer / "outside.txt")
+        _link(root / "dirlink", root / "src")
     skipped = {".env", ".netrc", "id_rsa", "deploy.pem", ".bash_history", ".git", "node_modules", "build",
-               "debug.log", "docs/draft.md", "escape.txt", "dirlink", "other.txt"}
+               "debug.log", "docs/draft.md"}
+    if links:
+        skipped.update({"escape.txt", "dirlink", "other.txt"})
     if hasattr(os, "mkfifo"):
         os.mkfifo(root / "pipe")
         skipped.add("pipe")
 
     scan = scan_outbound_directory(root)
 
-    expected = {**kept, "linked.txt": kept["src/app.py"]}
+    expected = {**kept, "linked.txt": kept["src/app.py"]} if links else kept
     raw = {rel: data.encode() if isinstance(data, str) else data for rel, data in expected.items()}
     assert [f.path for f in scan.files] == sorted(raw)
     assert {f.path: (f.size, f.sha256) for f in scan.files} == {
@@ -76,7 +89,8 @@ def test_directory_scan_refuses_the_whole_tree(tmp_path, files, limits, code, pa
 def test_single_file_scan_refuses_credentials_secrets_and_empty_files(tmp_path, name, code):
     _write(tmp_path, {".netrc": "machine x", "repo/.git/config": "[core]", ".npmrc": "//r/:_authToken=x",
                       "empty.txt": "", "key.txt": FAKE_KEY})
-    (tmp_path / "notes.txt").symlink_to(tmp_path / ".npmrc")
+    if name == "notes.txt":
+        _link(tmp_path / name, tmp_path / ".npmrc")
 
     with pytest.raises(OutboundFileError) as caught:
         scan_outbound_file(tmp_path / name)

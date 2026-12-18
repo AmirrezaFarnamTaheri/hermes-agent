@@ -126,6 +126,8 @@ def _git_c_operands(command: str) -> list[str]:
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
+        if os.sep == "\\":
+            lexer.escape = ""  # Windows git -C operands retain their path separators.
         tokens = list(lexer)
     except ValueError:  # unbalanced quotes: the command never ran as written
         return []

@@ -339,10 +339,18 @@ def command_deletes_runtime(command: str) -> Optional[str]:
     """
     if not command or not command.strip():
         return None
-    protected = _protected()
-    if not protected:
+    if not _protected():
         return None
 
+    # POSIX tokenization consumes Windows path separators. Check both readings
+    # because a Windows host may run a native shell or Git Bash.
+    match = _walk_command(command)
+    if not match and os.sep == "\\" and "\\" in command:
+        match = _walk_command(command.replace("\\", "/"))
+    return match
+
+
+def _walk_command(command: str) -> Optional[str]:
     try:
         start = _normalize_path(os.getcwd())
     except OSError:  # the process cwd was removed under us

@@ -809,6 +809,7 @@ export interface MessageReaction {
 }
 
 export interface SessionMessage {
+  memory_context_included?: boolean
   /**
    * Full tool arguments for a gateway-projected tool row (`role: 'tool'`).
    * `context` is an 80-char display preview. The expanded tool row rebuilds
@@ -1022,6 +1023,14 @@ export interface SessionRuntimeInfo {
 }
 
 export interface UsageStats {
+  turn_budget?: {
+    token_limit: number | null
+    tokens: number
+    reserved_tokens: number
+    usd_limit: number | null
+    estimated_usd: number | null
+    reserved_usd: number | null
+  }
   /** Rolling tokens-per-second over the last ~10 API calls (tui_gateway `_get_usage`). */
   avg_tps?: number
   /** Session prompt-cache hit rate, 0–100. Omitted (not 0) when the provider reports no cache reads. */

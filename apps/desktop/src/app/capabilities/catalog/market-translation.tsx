@@ -1,10 +1,14 @@
+import { useStore } from '@nanostores/react'
 import { useEffect, useRef, useState } from 'react'
 
+import { previewSkillHub } from '@/api/skills'
+import { useSettingsOwner } from '@/app/settings/profile-scope'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { requestOneShot } from '@/lib/oneshot'
+import { $translateMarketContent } from '@/store/market-translation'
 
-import type { CatalogEntry } from './catalog-data'
+import type { CatalogEntry, CatalogKind } from './catalog-data'
 
 const cjk = /[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}\p{Script=Hangul}\p{Script=Bopomofo}]/u
 
@@ -18,11 +22,46 @@ export function needsTranslation(entry: CatalogEntry) {
 
 interface ReviewProps {
   entry: CatalogEntry
+  kind: CatalogKind
   cancel: () => void
   proceed: () => void
 }
 
-export function TranslationReview({ entry, cancel, proceed }: ReviewProps) {
+function SkillPreview({ entry }: { entry: CatalogEntry }) {
+  const owner = useSettingsOwner()
+  const [preview, setPreview] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  async function load() {
+    setBusy(true)
+    setFailed(false)
+    try {
+      const result = await previewSkillHub(entry.installIdentifier || entry.identifier, owner)
+      setPreview(result.skill_md.slice(0, 32000))
+      setFailed(!result.skill_md)
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return preview ? (
+    <details open>
+      <summary>Source SKILL.md · first 32,000 characters</summary>
+      <pre className="max-h-[20vh] overflow-auto whitespace-pre-wrap text-xs">{preview}</pre>
+    </details>
+  ) : (
+    <Button disabled={busy} onClick={() => void load()} variant="ghost">
+      {busy ? 'Loading…' : failed ? 'Preview unavailable · Retry' : 'Preview original SKILL.md'}
+    </Button>
+  )
+}
+
+export function TranslationReview({ entry, kind, cancel, proceed }: ReviewProps) {
+  const translateContent = useStore($translateMarketContent)
+  const owner = useSettingsOwner()
   const [text, setText] = useState('')
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -79,10 +118,14 @@ export function TranslationReview({ entry, cancel, proceed }: ReviewProps) {
       <DialogContent>
         <DialogTitle>Review English translation</DialogTitle>
         <DialogDescription>
-          Translate the listing with your model before installing. Use Translate content in the toolbar to also
-          translate installed Markdown prose.
+          This translation covers the listing only.
+          {translateContent
+            ? ' The installer will also translate eligible Markdown prose with your model during staging.'
+            : ' Package contents will stay unchanged. Enable Translate content in the toolbar to translate Markdown.'}
           {listing.length > 2400 && ' Long listings may need multiple requests.'}
         </DialogDescription>
+        <p className="break-all text-xs">{entry.source} · {entry.sha || entry.version || 'Revision unavailable'}</p>
+        {kind === 'skills' && <SkillPreview entry={entry} key={JSON.stringify(owner)} />}
         {text && (
             <details>
               <summary>Original listing</summary>

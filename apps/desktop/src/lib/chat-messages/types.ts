@@ -129,6 +129,7 @@ export type ChatMessage = {
   /** Something said to Voice Chat while a task ran (`display_metadata.voice_aside`): the mid-turn
    *  steer row, or the turn its leftover became. It continues that voice turn; it is not a new prompt. */
   voiceAside?: true
+  memoryContextIncluded?: true
   /** Backend transcript rows this message represents — the hydration fold
    *  merges a turn's tool rows into the assistant message they belong to, so a
    *  message is not one backend row. The older-page offset (transcript-tail) is

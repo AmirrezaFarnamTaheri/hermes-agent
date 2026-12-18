@@ -28,7 +28,7 @@ from agent.conversation_compression_deadline import compression_call_clock
 from agent.run_budget import auxiliary_attempt
 from agent.auxiliary_call_outcome import outcome as _outcome, aoutcome as _aoutcome
 from agent.local_prompt_progress import (
-    PromptReadingClock, current_prompt_reading_hook, prompt_progress, prompt_reading_hook, with_prompt_progress)
+    PromptReadingClock, prompt_progress, with_prompt_progress)
 from agent import auxiliary_call_outcome, auxiliary_error_policy as aux_errors
 from agent.error_classifier import (
     FailoverReason,
@@ -467,11 +467,8 @@ def _run_protected_sync_provider_call(callback: Callable[[dict[str, Any]], Any],
         raise AuxiliaryExplicitCancellation()
     # Thread-locals do not cross into the daemon: timing hooks fire from the thread running
     # the callback, and the host deadline is inert unless carried along.
-    progress_hook = getattr(_aux_progress, "hook", None)
-    dispatch_hook = getattr(_aux_dispatch, "hook", None)
-    provider_response_hook = getattr(_aux_provider_response, "hook", None)
-    host_deadline = getattr(_aux_stream_deadline, "value", None)
-    reading_hook = current_prompt_reading_hook()
+    from agent.auxiliary_stream_watchdog import _aux_worker_context
+    worker_context = _aux_worker_context(cancel_check)
     # #99692: the stream is consumed on the daemon below, and thread-locals do not cross that boundary — an
     # owner-thread-only deadline would leave the fix inert on exactly the path large-session compression
     # takes (protected call + hard-cancel source installed).
@@ -481,13 +478,7 @@ def _run_protected_sync_provider_call(callback: Callable[[dict[str, Any]], Any],
 
     def _provider_worker() -> None:
         try:
-            with (
-                aux_progress_hook(progress_hook),
-                _aux_thread_local_hook(_aux_dispatch, dispatch_hook),
-                _aux_thread_local_hook(_aux_provider_response, provider_response_hook),
-                aux_stream_deadline(host_deadline), prompt_reading_hook(reading_hook),
-                aux_interrupt_protection(cancel_check=cancel_check),
-            ):
+            with worker_context:
                 outcome["result"] = callback(kwargs)
         except BaseException as exc:
             outcome["exception"] = exc

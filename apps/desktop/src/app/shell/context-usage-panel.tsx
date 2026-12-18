@@ -107,8 +107,24 @@ export function ContextUsagePanel({ breakdown, compact, loading, routeCatalog, u
 
       {compact && <CompactConversationRow compact={compact} />}
 
+      {usage.turn_budget && <TurnBudget budget={usage.turn_budget} />}
       {allowance && <PlanAllowanceSection allowance={allowance} nowMs={nowMs} />}
     </div>
+  )
+}
+
+function TurnBudget({ budget }: { budget: NonNullable<UsageStats['turn_budget']> }) {
+  const { token_limit, tokens, reserved_tokens, usd_limit, estimated_usd, reserved_usd } = budget
+  return (
+    <section className="border-t pt-2 text-xs tabular-nums">
+      <strong>Turn budget</strong>
+      {token_limit != null && (
+        <p>{tokens} used · {reserved_tokens} reserved · {Math.max(0, token_limit - tokens - reserved_tokens)} tokens available</p>
+      )}
+      {usd_limit != null && estimated_usd != null && reserved_usd != null && (
+        <p>USD {estimated_usd.toFixed(4)} estimated · {reserved_usd.toFixed(4)} reserved · {Math.max(0, usd_limit - estimated_usd - reserved_usd).toFixed(4)} available</p>
+      )}
+    </section>
   )
 }
 

@@ -833,6 +833,21 @@ def _is_untyped_scaffold_notice(message) -> bool:
     return isinstance(content, str) and content.lstrip().startswith("[System:")
 
 
+def _display_memory_receipt(message: dict) -> dict:
+    """Expose the presence of a recorded recall block, never its private contents."""
+    sent = message.get("api_content")
+    if message.get("role") != "user" or not isinstance(sent, str):
+        return message
+    visible = message.get("content")
+    row = {**message, "api_content": None}
+    # Only the appended API sidecar is evidence. User text may quote a memory fence.
+    if isinstance(visible, str) and sent.startswith(visible):
+        prefix = "\n\n<memory-context>\n[System note: The following is recalled memory context, "
+        if sent.startswith(prefix, len(visible)) and "\n</memory-context>" in sent[len(visible):]:
+            row["memory_context_included"] = True
+    return row
+
+
 def _project_for_display(messages: list, *, home=None, inline_images: bool = True) -> list:
     """Replace compaction summaries with their display-only projection and hide untyped
     gateway-scaffold notices.
@@ -867,7 +882,7 @@ def _project_for_display(messages: list, *, home=None, inline_images: bool = Tru
 
     projected_messages = []
     for message in messages:
-        message = _with_tool_call_labels(message)
+        message = _display_memory_receipt(_with_tool_call_labels(message))
         if coerce is not None:
             message = coerce(message)
         # Same read-side typing as session.resume (tui_gateway/session_history.py).

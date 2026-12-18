@@ -575,6 +575,15 @@ function useUserBubbleClamp(readOnly: boolean, touch: boolean) {
   return { bodyClamped: pinned && bodyClamped, clampActive, clampInnerRef, expanded, setExpanded }
 }
 
+function MemoryReceipt() {
+  const recalled = useAuiState(s => s.message.metadata?.custom?.memoryContextIncluded === true)
+  return recalled ? (
+    <span className="self-end pr-1.5 text-xs text-muted-foreground" title="The stored request included recalled context. Individual sources were not recorded.">
+      Recalled memory included
+    </span>
+  ) : null
+}
+
 export const UserMessage: FC<{
   onCancel?: () => Promise<void> | void
   onRequestRestoreConfirm?: (messageId: string, target: RestoreMessageTarget) => void
@@ -817,6 +826,7 @@ export const UserMessage: FC<{
               onRetract={() => react(null)}
               reactions={shownReactions}
             />
+            <MemoryReceipt />
             <MessageTimelineTimestamp className="self-end pr-1.5" />
             <BranchPickerPrimitive.Root
               className={cn(

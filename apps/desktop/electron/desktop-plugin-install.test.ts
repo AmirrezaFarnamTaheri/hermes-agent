@@ -308,6 +308,7 @@ describe('installDesktopPluginFromGit', () => {
    *  `agentName` is given, the agent half that makes it a unified package. */
   function pluginRepo(agentName: null | string, desktopFiles: Record<string, string> = {}): string {
     const repo = mkdtemp('hermes-plugin-install-')
+    fs.writeFileSync(path.join(repo, '.gitattributes'), '*.js text eol=lf\n')
     roots.push(repo)
     const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
 
@@ -373,26 +374,20 @@ describe('installDesktopPluginFromGit', () => {
     expect(fs.readFileSync(path.join(appRoot, result.pluginName!, 'panel.js'), 'utf8')).toBe('reviewed\n')
   })
 
-  it.each([
-    [
-      'a symlinked file inside it',
-      (repo: string) => fs.symlinkSync('/etc/hostname', path.join(repo, 'desktop', 'leak.txt'))
-    ],
-    [
-      'a symlinked desktop folder',
-      (repo: string, outside: string) => {
-        fs.renameSync(path.join(repo, 'desktop'), path.join(outside, 'desktop'))
-        fs.symlinkSync(path.join(outside, 'desktop'), path.join(repo, 'desktop'))
-      }
-    ]
-  ])('refuses a desktop tree with %s and publishes nothing', async (_label, link) => {
-    // A symlink in the copied tree would publish whatever it points at on this machine as plugin files.
+  // Stage a real Git link without requiring Windows symlink privileges.
+  function stageLink(repo: string, target: string) {
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: 'outside' }).toString().trim()
+    if (target === 'desktop') {
+      execFileSync('git', ['rm', '-r', '--cached', 'desktop'], { cwd: repo })
+    }
+    execFileSync('git', ['update-index', '--add', '--cacheinfo', '120000', blob, target], { cwd: repo })
+  }
+
+  it.each(['desktop/leak.txt', 'desktop'])('refuses a symbolic link at %s and publishes nothing', async target => {
     const repo = pluginRepo(null)
-    const outside = mkdtemp('hermes-plugin-outside-')
     const appRoot = mkdtemp('hermes-plugin-root-')
-    roots.push(outside, appRoot)
-    link(repo, outside)
-    execFileSync('git', ['add', '-A'], { cwd: repo, stdio: 'pipe' })
+    roots.push(appRoot)
+    stageLink(repo, target)
     execFileSync('git', ['-c', 'user.email=f@example.com', '-c', 'user.name=F', 'commit', '-qm', 'link'], {
       cwd: repo,
       stdio: 'pipe'
@@ -412,8 +407,7 @@ describe('installDesktopPluginFromGit', () => {
     roots.push(appRoot)
     const installed = await installDesktopPluginFromGit('git', pathToFileURL(repo).href, appRoot)
     expect(installed).toMatchObject({ ok: true })
-    fs.symlinkSync('/etc/hostname', path.join(repo, 'desktop', 'leak.txt'))
-    git('add', '-A')
+    stageLink(repo, 'desktop/leak.txt')
     git('-c', 'user.email=f@example.com', '-c', 'user.name=F', 'commit', '-qm', 'link')
 
     const refused = await installDesktopPluginFromGit('git', pathToFileURL(repo).href, appRoot, { force: true })
@@ -425,7 +419,6 @@ describe('installDesktopPluginFromGit', () => {
     expect(fs.existsSync(path.join(appRoot, installed.pluginName!, 'plugin.js'))).toBe(true)
 
     // A plain replacement tree still replaces it.
-    fs.rmSync(path.join(repo, 'desktop', 'leak.txt'))
     fs.writeFileSync(path.join(repo, 'desktop', 'panel.js'), 'replaced\n')
     git('add', '-A')
     git('-c', 'user.email=f@example.com', '-c', 'user.name=F', 'commit', '-qm', 'plain')

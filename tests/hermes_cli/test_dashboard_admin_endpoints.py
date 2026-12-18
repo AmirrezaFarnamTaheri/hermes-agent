@@ -212,6 +212,20 @@ class TestMemoryEndpoints:
 
         (get_hermes_home() / "memories").mkdir(parents=True, exist_ok=True)
 
+    def test_memory_preview_is_explicit_bounded_and_not_cached(self):
+        from hermes_constants import get_hermes_home
+
+        directory = get_hermes_home() / "memories"
+        (directory / "MEMORY.md").write_bytes(b"fact" * 17000)
+        (directory / "other.md").write_text("private", encoding="utf-8")
+        assert "files" not in self.client.get("/api/memory").json()
+        response = self.client.get("/api/memory?preview=true")
+        assert "no-store" in response.headers["cache-control"]
+        files = response.json()["files"]
+        assert [row["name"] for row in files] == ["MEMORY.md"]
+        assert files[0]["text"] == "fact" * 16384
+        assert files[0]["truncated"] and files[0]["bytes"] == 68000
+
     def test_status_and_select(self):
         data = self.client.get("/api/memory").json()
         assert "active" in data and "providers" in data and "builtin_files" in data

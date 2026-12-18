@@ -16,6 +16,7 @@ export function PluginInstallCapabilities({ disclosure }: Props) {
   return (
     <section className="space-y-2">
       <h3 className="font-medium">{t.skills.plugins.capabilitiesTitle}</h3>
+      <p className="text-sm">Installing grants all {disclosure.declared.length} listed capabilities. Cancel to leave access unchanged.</p>
       <ul className="max-h-64 space-y-3 overflow-y-auto">
         {disclosure.declared.map(cap => (
           <li className="text-sm" key={cap}>

@@ -28,6 +28,7 @@ export interface BranchForkInfo {
   ownerRoute: SessionOwnerRoute | undefined
   parentId: string
   parentTitle: string
+  comparison?: { title: string; model: null | string; messages: number; preview: string }[]
   startedAt: number
 }
 
@@ -214,6 +215,12 @@ export function useBranchForkInfo(
       ownerRoute: owner,
       parentId: parent?.id ?? parentId,
       parentTitle,
+      comparison: parent ? [parent, current].map(row => ({
+        title: sessionTitle(row),
+        model: row.model,
+        messages: row.message_count,
+        preview: row.preview?.slice(0, 320) ?? ''
+      })) : undefined,
       startedAt: current.started_at || 0
     } satisfies BranchForkInfo)
   })
@@ -253,6 +260,7 @@ export function BranchForkMarker({ fork, visible = true }: { fork: BranchForkInf
   }
 
   return (
+    <>
     <div className="portal-branch-fork-marker" data-slot="branch-fork-marker" role="separator">
       <span aria-hidden="true" className="portal-branch-fork-rule" />
       <span className="portal-branch-fork-label">
@@ -270,6 +278,22 @@ export function BranchForkMarker({ fork, visible = true }: { fork: BranchForkInf
       </span>
       <span aria-hidden="true" className="portal-branch-fork-rule" />
     </div>
+    {fork.comparison && (
+      <details className="my-2 text-xs">
+        <summary className="cursor-pointer">Compare with parent</summary>
+        <div className="grid gap-3 py-2 sm:grid-cols-2">
+          {fork.comparison.map((row, index) => (
+            <section className="min-w-0 break-words" key={index}>
+              <strong>{index ? 'Branch' : 'Parent'} · {row.title || copy.untitledChat}</strong>
+              <p>{row.model || '—'} · {row.messages} messages</p>
+              <p>{row.preview || 'Preview unavailable'}</p>
+            </section>
+          ))}
+        </div>
+        <p>Session previews only. Branching does not restore files or undo external actions.</p>
+      </details>
+    )}
+    </>
   )
 }
 

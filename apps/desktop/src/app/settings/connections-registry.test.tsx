@@ -13,6 +13,7 @@ import { deferred } from '@/test/deferred'
 
 import { connectionTargetKey } from '../../../electron/connection-target'
 
+import { diagnosticSummary } from './connection-row'
 import {
   ConnectionsRegistrySection,
   findDuplicateConnection,
@@ -723,6 +724,7 @@ describe('ConnectionsRegistrySection in the redesign', () => {
         .map(item => item.textContent)
     ).toEqual([
       en.settings.connections.testConnection,
+      'Diagnostics',
       en.settings.connections.makePrimary,
       en.settings.connections.editConnection,
       en.settings.connections.removeConnection
@@ -924,4 +926,11 @@ describe('dedupe helpers', () => {
       )
     ).toBeNull()
   })
+})
+
+it('only copies known connection facts and a plain version number', () => {
+  expect(diagnosticSummary('local', 'online', '1.2.3')).toContain('Backend version: 1.2.3')
+  expect(diagnosticSummary('ssh', null, '1.2.3?token=secret')).toBe(
+    'Transport: ssh\nGateway: unknown\nBackend version: unknown'
+  )
 })

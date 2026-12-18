@@ -9,6 +9,19 @@ import asyncio
 import pytest
 
 
+def test_memory_receipt_requires_saved_sidecar_and_never_exposes_recall():
+    from agent.memory_context import build_memory_context_block
+
+    fence = build_memory_context_block("private fact")
+    row = {"role": "user", "content": "question", "api_content": "question\n\n" + fence}
+    projected = _project_for_display([row])[0]
+    assert projected["memory_context_included"] is True
+    assert "private fact" not in str(projected)
+    assert row["api_content"].endswith(fence)
+    quoted = {"role": "user", "content": fence, "api_content": fence}
+    assert "memory_context_included" not in _project_for_display([quoted])[0]
+
+
 def _row(text="I will inspect the files."):
     return {
         "role": "assistant",

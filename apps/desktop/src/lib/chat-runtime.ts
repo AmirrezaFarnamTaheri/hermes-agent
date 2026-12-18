@@ -549,6 +549,7 @@ export function toRuntimeMessage(message: ChatMessage): ThreadMessage {
       metadata: {
         custom: {
           attachmentRefs: message.attachmentRefs ?? [],
+          memoryContextIncluded: message.memoryContextIncluded,
           ...reactionMeta,
           ...timelineMeta,
           ...submissionMeta(message)

@@ -222,6 +222,14 @@ describe('preprocessMarkdown', () => {
     ]
 
     const cpuMs = (input: string): number => {
+      // Windows process CPU time advances in ~16 ms ticks, larger than these samples.
+      if (process.platform === 'win32') {
+        const before = performance.now()
+        preprocessMarkdown(input)
+
+        return performance.now() - before
+      }
+
       const start = process.cpuUsage()
       preprocessMarkdown(input)
       const used = process.cpuUsage(start)

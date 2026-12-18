@@ -1262,7 +1262,8 @@ export const CatalogBrowser = memo(function CatalogBrowser(props: CatalogBrowser
         <TranslationReview
           cancel={() => setReview(null)}
           entry={review}
-          key={review.id}
+          key={JSON.stringify([review.id, review.sha, review.version])}
+          kind={props.kind}
           proceed={() => {
             setReview(null)
             onInstall(review)

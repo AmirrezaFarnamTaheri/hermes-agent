@@ -479,3 +479,16 @@ def test_nested_turn_uses_remaining_budget_when_usage_is_missing():
         assert root._run_budget.snapshot()["reserved_tokens"] == 0
         with pytest.raises(RunBudgetExceeded):
             root._run_budget.dispatch(nested, request, lambda: pytest.fail("overspent"))
+
+
+def test_usage_includes_only_root_turn_budget():
+    from types import SimpleNamespace
+    from agent.run_budget import RunBudget, usage_budget
+
+    root = SimpleNamespace(_run_budget=RunBudget.from_limits(100, 1.5))
+    view = usage_budget(root)["turn_budget"]
+    assert view["token_limit"] == 100
+    assert view["usd_limit"] == 1.5
+    assert view["reserved_tokens"] == 0
+    root._inherited_run_budget = root._run_budget
+    assert usage_budget(root) == {}
