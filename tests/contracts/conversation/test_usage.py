@@ -184,7 +184,7 @@ def test_two_callers_queueing_into_one_session_sum(backend, scope_a):
         for i in range(rounds):
             # Alternate routes so nothing merges and every delta is its own write.
             usage.queue_usage(SessionId("uq-two-callers"), delta(ROUTE_A if i % 2 == lane else ROUTE_B, inp=1, out=1, cost=0.01))
-        return usage.flush_usage()
+        return usage.flush_usage(timeout=120.0)
 
     assert race_on_threads([lambda lane=lane: caller(lane) for lane in range(2)]) == [True, True]
     read = accounting(store_a, "uq-two-callers")

@@ -4,7 +4,6 @@ The owner lends its existing store; timeout/failure must not fall through to a
 local writer or an agent without persistence. Late borrows are still released.
 """
 
-import concurrent.futures
 import threading
 import time
 from types import SimpleNamespace
@@ -118,7 +117,11 @@ def test_owner_store_failure_never_runs_unpersisted_agent(owner_run, failure):
     assert wrong_db.close.call_count == (0 if failure == "acquire-error" else 1)
 
 
-@pytest.mark.parametrize("replaced", [False, True])
+@pytest.mark.parametrize("replaced", [
+    False,
+    # Windows denies replacement while the owner holds the SQLite file open.
+    pytest.param(True, marks=pytest.mark.platforms("linux", "macos")),
+])
 def test_a_store_replaced_under_the_owner_refuses_the_run(owner_run, tmp_path, monkeypatch, replaced):
     """A handle opened after state.db was replaced serves another generation, where the run's writes would miss
     the owner's accepted-work record, so cron refuses it; an unreplaced store serves the run."""

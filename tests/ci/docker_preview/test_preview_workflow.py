@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping
 
 import pytest
+
+from tests.ci.shell_tools import provide_python3
 from ruamel.yaml import YAML
 
 from scripts.ci.docker_preview import gate
@@ -354,6 +356,7 @@ def run_bash(script: str, env: Mapping[str, str], tmp_path: Path, cwd: Path | No
     """A ``run:`` step as GitHub's default Linux shell runs it, with fake git/docker first on PATH."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
+    provide_python3(bin_dir)
     for name, body in (("git", FAKE_GIT), ("docker", FAKE_DOCKER)):
         (bin_dir / name).write_text(body, encoding="utf-8")
         (bin_dir / name).chmod(0o755)

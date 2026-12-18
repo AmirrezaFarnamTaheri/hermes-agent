@@ -34,7 +34,7 @@ def test_directory_reference_is_skipped_before_open(tmp_path, monkeypatch, symli
     # A directory reference must not stop the walk from reading the regular script after it.
     script = tmp_path / "lifecycle.sh"
     script.write_text("hermes gateway " + "restart\n", encoding="utf-8")
-    command = f"python3 - <<'PY'\nprint(open('{candidate}'))\nPY\nbash {script}"
+    command = f"python3 - <<'PY'\nprint(open('{candidate}'))\nPY\nbash {script.as_posix()}"
     assert lifecycle_guard.scan_gateway_lifecycle(command, cwd=str(tmp_path)) == (True, None)
     assert spawned == [script]
 

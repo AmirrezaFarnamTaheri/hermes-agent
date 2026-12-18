@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 
 import pytest
+
+from tests.ci.shell_tools import provide_python3
 from ruamel.yaml import YAML
 
 from scripts.releases import lanes as lane_set, stable
@@ -776,6 +778,7 @@ def test_docker_recovery_refuses_to_replace_a_divergent_version_tag(tmp_path):
     docker.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "{fake.as_posix()}" "$@"\n',
                       encoding="utf-8", newline="\n")
     docker.chmod(0o755)
+    provide_python3(bindir)
     result = subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c",
          # Relative to cwd: the step's ``cd /tmp/digests`` is unquoted, so an absolute temp path

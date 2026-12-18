@@ -93,16 +93,18 @@ def test_turn_lease_two_contenders_on_two_threads_one_winner(backend, scope_a):
     assert coord.refresh_turn_lease(session_id=OTHER, holder=winner, ttl_seconds=300.0) is True
 
 
-def test_turn_lease_holder_reacquire_confirms_without_extending(backend, scope_a):
+def test_turn_lease_holder_reacquire_confirms_without_extending(backend, scope_a, monkeypatch):
     coord = backend.open(scope_a).coordination
     start = time.time()
+    now = start
+    monkeypatch.setattr(time, "time", lambda: now)
     assert coord.try_acquire_turn_lease(session_id=ROOT, holder="holder-a", ttl_seconds=TTL) is True
     expires = coord.turn_lease_expires_at(session_id=ROOT, holder="holder-a")
     assert expires is not None and start + TTL <= expires <= time.time() + TTL
-    wait_past(start + HALF)
+    now = start + HALF
     assert coord.try_acquire_turn_lease(session_id=ROOT, holder="holder-a", ttl_seconds=300.0) is True
     assert coord.turn_lease_expires_at(session_id=ROOT, holder="holder-a") == expires
-    wait_past(expires)
+    now = expires + 0.1
     assert coord.try_acquire_turn_lease(session_id=ROOT, holder="holder-b", ttl_seconds=300.0) is True
 
 

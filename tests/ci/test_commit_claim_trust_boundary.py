@@ -17,10 +17,11 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+
+from tests.ci.shell_tools import provide_python3
 
 from scripts.releases import handoff
 from scripts.releases import lanes as lane_set
@@ -331,6 +332,7 @@ def test_claim_staging_runs_the_controller_recorder_on_the_built_artifacts(
     (staged / "deb" if target == "termux" else staged).mkdir(parents=True)
     extra_bin = tmp_path / "bin"
     extra_bin.mkdir()
+    provide_python3(extra_bin)
     _built_packages(staged, target)
     built = {path.relative_to(staged).as_posix() for path in staged.rglob("*") if path.is_file()}
     if target == "darwin-arm64":
@@ -342,13 +344,13 @@ def test_claim_staging_runs_the_controller_recorder_on_the_built_artifacts(
         "inputs": _candidate_dispatch(COMMIT_TAG),
         "needs": {"validate": {"result": "success", "outputs": {
             "sha": SHA, "channel-build": "", "archive-tag": COMMIT_TAG, "legacy-commit-build": legacy}}},
-        "github": {"workspace": str(controller)},
+        "github": {"workspace": controller.as_posix()},
     }
     # The record step, then the R2 upload, in the job's order.
     for step in [s for s in stager["steps"] if any(module in s.get("run", "") for module in (
             "scripts.bundles.release_artifacts record", "scripts.releases.handoff stage"))]:
         replay = {**step, "env": {**stager.get("env", {}), **step.get("env", {}),
-                                  "GITHUB_WORKSPACE": str(controller), "STAGING_RECEIPTS": str(receipts),
+                                  "GITHUB_WORKSPACE": controller.as_posix(), "STAGING_RECEIPTS": str(receipts),
                                   "PATH": f"{extra_bin}{os.pathsep}{os.environ['PATH']}"}}
         workflow_steps.outputs(replay, context, cwd=controller)
 
@@ -409,7 +411,10 @@ _PLANTED = {"win32-x64": ("version-info-x64.json", "nested/HermesBundled-0.33.0-
                        "deb/.other_0.33.0_aarch64.deb", "<package symlink>")}
 
 
-@pytest.mark.parametrize("target,planted", [(t, p) for t, paths in _PLANTED.items() for p in paths])
+@pytest.mark.parametrize("target,planted", [
+    pytest.param(t, p, marks=pytest.mark.require_symlinks) if p.endswith(" symlink>") else (t, p)
+    for t, paths in _PLANTED.items() for p in paths
+])
 def test_claim_staging_refuses_anything_but_the_built_packages(tmp_path, target, planted):
     """The build leg ran the claimed code, so its artifact may hold more than its upload step's
     patterns: the stager refuses any other entry before recording or staging anything."""
@@ -434,8 +439,8 @@ def test_claim_staging_refuses_anything_but_the_built_packages(tmp_path, target,
     receipts = tmp_path / "receipts.jsonl"
     (step,) = [s for s in stager["steps"] if "scripts.bundles.release_artifacts record" in s.get("run", "")]
     replay = {**step, "env": {**stager.get("env", {}), **step.get("env", {}),
-                              "GITHUB_WORKSPACE": str(controller), "STAGING_RECEIPTS": str(receipts)}}
-    context = {"inputs": _candidate_dispatch(COMMIT_TAG), "github": {"workspace": str(controller)},
+                              "GITHUB_WORKSPACE": controller.as_posix(), "STAGING_RECEIPTS": str(receipts)}}
+    context = {"inputs": _candidate_dispatch(COMMIT_TAG), "github": {"workspace": controller.as_posix()},
                "needs": {"validate": {"result": "success", "outputs": {
                    "sha": SHA, "channel-build": "", "archive-tag": COMMIT_TAG, "legacy-commit-build": "false"}}}}
     with pytest.raises(AssertionError, match="unexpected commit-claim artifact entries"):
@@ -522,7 +527,7 @@ def test_build_termux_deb_action_never_saves_caches_or_pushes_ghcr_in_commit_mod
 
     tools = tmp_path / "tools"
     tools.mkdir()
-    (tools / "python3").symlink_to(sys.executable)
+    provide_python3(tools)
     uname_stub = tools / "uname"
     uname_stub.write_text("#!/usr/bin/env bash\necho aarch64\n", encoding="utf-8")
     uname_stub.chmod(0o755)

@@ -56,7 +56,6 @@ def test_worker_registers_owning_profile_config_hooks(homes, tmp_path, monkeypat
     from agent import outbound_webhooks
     from agent import shell_hooks
     from cron import scheduler
-    from hermes_constants import hermes_home_key
 
     payload = tmp_path / "payload.json"
     payload.write_text(
@@ -72,7 +71,7 @@ def test_worker_registers_owning_profile_config_hooks(homes, tmp_path, monkeypat
 
     assert scheduler._run_external_worker_payload(payload, tmp_path / "exec-1.ready") is True
     # Registered under the OWNING profile's home key, not the launch home's.
-    profile_key = hermes_home_key(profile)
+    profile_key = str(profile.resolve())
     assert any(home == profile_key and event == "on_session_start" and command == HOOK_CMD
                for home, event, _matcher, command in shell_hooks._registered)
     assert any(home == profile_key and event == "on_session_end" and url == OUTBOUND_URL

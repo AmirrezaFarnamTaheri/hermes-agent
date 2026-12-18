@@ -6,7 +6,11 @@ from persistence.conversation.sessions import NewSession
 from tests.contracts._scopes import MEDIA_ROOT
 
 
-@pytest.mark.parametrize("sid", ["plain", "a[bc]", "a*", "a?"])
+@pytest.mark.parametrize("sid", [
+    "plain", "a[bc]",
+    pytest.param("a*", marks=pytest.mark.platforms("linux", "macos")),
+    pytest.param("a?", marks=pytest.mark.platforms("linux", "macos")),
+])
 def test_delete_removes_only_the_addressed_session_artifacts(backend, scope_a, tmp_path, sid):
     store_a = backend.open(scope_a)
     directory = tmp_path / "artifacts"

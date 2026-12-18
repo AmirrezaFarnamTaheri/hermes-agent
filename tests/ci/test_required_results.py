@@ -345,9 +345,9 @@ def test_gate_scripts_run_from_the_gate_jobs_sparse_checkout(tmp_path):
     assert any("required_results.py" in run for run in scripts) and any("timings_report.py" in run for run in scripts)
     # -I -S: only the sparse tree, never the repo or an installed copy, as on the runner.
     env = {k: v for k, v in os.environ.items() if k != "GITHUB_OUTPUT"}
-    verdict = subprocess.run([sys.executable, "-I", "-S", "scripts/ci/required_results.py"], cwd=tmp_path, env=env,
+    verdict = subprocess.run([sys.executable, "-I", "-S", "-X", "utf8", "scripts/ci/required_results.py"], cwd=tmp_path, env=env,
                              input=json.dumps({"tests": {"result": "success"}}), capture_output=True,
-                             text=True, timeout=60, check=False)
+                             encoding="utf-8", timeout=60, check=False)
     assert verdict.returncode == 0, verdict.stderr
     report = subprocess.run([sys.executable, "-I", "-S", "scripts/ci/timings_report.py", "--help"], cwd=tmp_path, env=env,
                             capture_output=True, text=True, timeout=60, check=False)

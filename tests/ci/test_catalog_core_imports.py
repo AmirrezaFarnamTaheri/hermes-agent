@@ -170,6 +170,7 @@ def test_what_counts_as_a_lost_import(tmp_path, plugin, base, change, expected):
     assert _check(core, index, change) == expected
 
 
+@pytest.mark.require_symlinks
 def test_a_symlink_in_the_plugin_repository_is_not_followed(tmp_path):
     source = tmp_path / "plugin"
     for repo in (source, tmp_path / "work"):

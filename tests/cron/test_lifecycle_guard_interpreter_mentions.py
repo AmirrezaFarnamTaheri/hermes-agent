@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 from cron.lifecycle_guard import (
     _MAX_LIFECYCLE_SCAN_LINE_BYTES,
     _MAX_REFERENCED_SCRIPT_BYTES,
@@ -47,37 +49,38 @@ def test_python_script_naming_a_live_sqlite_db_is_allowed(tmp_path):
 def test_python_script_naming_an_oversized_file_is_allowed(tmp_path):
     data = _oversized(tmp_path / "history.jsonl")
     script = _script(tmp_path / "report.py", f'open("{data}").read()\n')
-    assert scan_gateway_lifecycle(str(script)) == (False, None)
+    assert scan_gateway_lifecycle(script.as_posix()) == (False, None)
 
 
 def test_env_dash_s_python_shebang_counts_as_an_interpreter(tmp_path):
     data = _oversized(tmp_path / "history.jsonl")
     script = _script(tmp_path / "report.py", f'open("{data}").read()\n',
                      shebang="#!/usr/bin/env -S python3 -u")
-    assert scan_gateway_lifecycle(str(script)) == (False, None)
+    assert scan_gateway_lifecycle(script.as_posix()) == (False, None)
 
 
 def test_python_script_that_restarts_the_gateway_is_still_blocked(tmp_path):
     script = _script(tmp_path / "bounce.py",
                      'import os\nos.system("systemctl --user restart hermes-gateway")\n')
-    assert scan_gateway_lifecycle(str(script))[0] is True
+    assert scan_gateway_lifecycle(script.as_posix())[0] is True
 
 
 def test_python_script_handing_off_to_a_restart_script_is_still_blocked(tmp_path):
     restart = _script(tmp_path / "restart.sh", "hermes gateway restart\n", shebang="#!/bin/sh")
     script = _script(tmp_path / "bounce.py",
-                     f'import os\nos.system("{restart}")\n')
-    assert scan_gateway_lifecycle(str(script))[0] is True
+                     f'import os\nos.system("{restart.as_posix()}")\n')
+    assert scan_gateway_lifecycle(script.as_posix())[0] is True
 
 
 def test_shell_script_executing_an_oversized_file_still_fails_closed(tmp_path):
     big = _oversized(tmp_path / "big.sh")
-    script = _script(tmp_path / "run.sh", f"{big}\n", shebang="#!/usr/bin/env bash")
-    unsafe, refusal = scan_gateway_lifecycle(str(script))
+    script = _script(tmp_path / "run.sh", f"{big.as_posix()}\n", shebang="#!/usr/bin/env bash")
+    unsafe, refusal = scan_gateway_lifecycle(script.as_posix())
     assert unsafe is True and refusal
 
 
-def test_bundled_node_cli_importing_an_oversized_chunk_is_allowed(tmp_path):
+@pytest.mark.parametrize("linked", [False, pytest.param(True, marks=pytest.mark.platforms("linux", "macos"))])
+def test_bundled_node_cli_importing_an_oversized_chunk_is_allowed(tmp_path, linked):
     # npm's node_modules/.bin/<cli> symlink to an ESM entry that imports a >1 MiB bundled chunk:
     # `import("./dist/chunk.js")` tokenizes as a command word. A readable chunk is still scanned.
     pkg = tmp_path / "node_modules" / "cli"
@@ -86,12 +89,15 @@ def test_bundled_node_cli_importing_an_oversized_chunk_is_allowed(tmp_path):
     (pkg / "dist" / "small.js").write_text("export const x = 1;\n", encoding="utf-8")
     entry = _script(pkg / "cli.mjs", 'await import("./dist/chunk.js");\nawait import("./dist/small.js");\n',
                     shebang="#!/usr/bin/env node")
-    (tmp_path / "node_modules" / ".bin").mkdir()
-    (tmp_path / "node_modules" / ".bin" / "cli").symlink_to(entry)
-    assert scan_gateway_lifecycle("node_modules/.bin/cli --help", cwd=str(tmp_path)) == (False, None)
+    command = "node_modules/cli/cli.mjs --help"
+    if linked:
+        (tmp_path / "node_modules" / ".bin").mkdir()
+        (tmp_path / "node_modules" / ".bin" / "cli").symlink_to(entry)
+        command = "node_modules/.bin/cli --help"
+    assert scan_gateway_lifecycle(command, cwd=str(tmp_path)) == (False, None)
 
     (pkg / "dist" / "small.js").write_text('run("hermes gateway restart");\n', encoding="utf-8")
-    assert scan_gateway_lifecycle("node_modules/.bin/cli --help", cwd=str(tmp_path))[0] is True
+    assert scan_gateway_lifecycle(command, cwd=str(tmp_path))[0] is True
 
 
 def test_a_mention_never_stands_in_for_a_later_shell_execution(tmp_path):
@@ -125,7 +131,7 @@ def test_shell_code_reached_from_interpreter_code_keeps_run_checks(tmp_path):
     # as a run by the later explicit `bash`.
     pid = 424242
     _script(tmp_path / "helper.sh", f"kill {pid}\n", shebang="#!/bin/sh")
-    _script(tmp_path / "run.py", f'import os\nos.system("{tmp_path}/helper.sh")\n')
+    _script(tmp_path / "run.py", f'import os\nos.system("{tmp_path.as_posix()}/helper.sh")\n')
     assert scan_gateway_lifecycle("./run.py", cwd=str(tmp_path), gateway_pid=pid)[0] is True
 
     _oversized(tmp_path / "oversize")
@@ -149,7 +155,8 @@ def test_data_files_interpreter_code_reads_are_not_run_as_shell(tmp_path):
     _script(tmp_path / "report.py", 'open("./files.txt").read()\n')
     assert scan_gateway_lifecycle("./report.py", cwd=str(tmp_path)) == (False, None)
 
-    _script(tmp_path / "helper", "./large.jsonl\n", shebang=None)
+    # Windows chmod cannot set the executable bit used to recognize an unmarked helper.
+    _script(tmp_path / "helper", "./large.jsonl\n", shebang="#!/bin/sh" if os.name == "nt" else None)
     _script(tmp_path / "run.py", 'import os\nos.system("./helper")\n')
     unsafe, refusal = scan_gateway_lifecycle("./run.py", cwd=str(tmp_path))
     assert unsafe is True and refusal
@@ -162,14 +169,14 @@ def test_unknown_or_env_wrapped_shell_shebangs_stay_shell(tmp_path):
         # option clusters and options we cannot read exactly keep main's shell reading
         "#!/usr/bin/env -S -iu node bash", "#!/usr/bin/env -S -iC python bash", "#!/usr/bin/env -S --argv0 node bash",
     ):
-        script = _script(tmp_path / "run", f"{big}\n", shebang=shebang)
-        unsafe, refusal = scan_gateway_lifecycle(str(script))
+        script = _script(tmp_path / "run", f"{big.as_posix()}\n", shebang=shebang)
+        unsafe, refusal = scan_gateway_lifecycle(script.as_posix())
         assert unsafe is True and refusal, shebang
 
 
 def test_script_without_a_shebang_is_still_read_as_shell(tmp_path):
     # execve() hands a shebang-less script to /bin/sh (ENOEXEC), so it stays shell.
     big = _oversized(tmp_path / "big.sh")
-    script = _script(tmp_path / "run", f"{big}\n", shebang=None)
-    unsafe, refusal = scan_gateway_lifecycle(str(script))
+    script = _script(tmp_path / "run", f"{big.as_posix()}\n", shebang=None)
+    unsafe, refusal = scan_gateway_lifecycle(script.as_posix())
     assert unsafe is True and refusal

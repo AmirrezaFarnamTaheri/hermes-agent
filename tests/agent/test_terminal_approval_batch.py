@@ -136,7 +136,12 @@ def test_desktop_publishes_final_commands_before_wait_and_runs_in_order(tmp_path
             assert executed[1][2][-1] == [c.id for c in calls[:-1]]
             assert "first" not in {call_id for flush in executed[0][2] for call_id in flush}
             assert [m["tool_call_id"] for m in messages] == [c.id for c in calls]
-            assert str(nested) in json.loads(messages[-1]["content"])["output"]
+            output = json.loads(messages[-1]["content"])["output"]
+            # Git Bash prints a drive path as /c/... even when cd received C:\...
+            expected = {str(nested), nested.as_posix()}
+            if nested.drive.endswith(":"):
+                expected.add(f"/{nested.drive[0].lower()}{nested.as_posix()[2:]}")
+            assert expected.intersection(output.splitlines()), output
             assert approval.list_gateway_approvals(key) == []
         finally:
             agent.interrupt("test cleanup")

@@ -9,7 +9,7 @@ from tests.contracts._scopes import CONTRACT_ROOT, profile_scope
 #: The store at the default root.
 ROOT_STORE = ProfileScope(profile_dir=CONTRACT_ROOT, name="default")
 #: A store outside ``<root>/profiles``.
-OUTSIDE = ProfileScope(profile_dir=CONTRACT_ROOT / "elsewhere" / "custom", name="custom")
+OUTSIDE = ProfileScope(profile_dir=CONTRACT_ROOT.absolute() / "elsewhere" / "custom", name="custom")
 
 
 def test_the_store_owner_is_the_profile_the_store_belongs_to(backend):

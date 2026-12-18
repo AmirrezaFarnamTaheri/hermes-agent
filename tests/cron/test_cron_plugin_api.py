@@ -5,6 +5,7 @@ Each test drives the two public functions against a real cron store in the test'
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -189,7 +190,7 @@ def test_names_cron_cannot_store_verbatim_are_refused_before_anything_is_written
 def test_missing_home_is_refused_and_not_created(tmp_path, registered):
     missing = tmp_path / "never-existed"
 
-    with pytest.raises(FileNotFoundError, match=str(missing)):
+    with pytest.raises(FileNotFoundError, match=re.escape(str(missing))):
         ensure_named_job("follow-up", prompt="check in", schedule="every 1h", home=missing)
 
     assert not missing.exists()

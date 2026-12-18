@@ -26,7 +26,7 @@ def test_inert_heredoc_body_path_not_walked_as_script(tmp_path):
 def test_prefixed_inert_heredoc_body_path_not_walked_as_script(tmp_path):
     big = _big_file(tmp_path)
     command = (
-        f"cd {tmp_path} && python3 - <<'PY'\n"
+        f"cd {tmp_path.as_posix()} && python3 - <<'PY'\n"
         f"from pathlib import Path\nprint(Path('{big}').stat().st_size)\nPY"
     )
     assert guard(command, cwd=str(tmp_path)) is False
@@ -55,7 +55,7 @@ def test_heredoc_body_belongs_to_its_owner_through_wrappers_and_pipes(tmp_path, 
     """A wrapped (`timeout 600 python3 - <<'PY'`) or filter-piped Python heredoc that only reads a
     >1 MiB data file is not refused as an unscannable script; shell consumers still are."""
     big = _big_file(tmp_path)
-    command = f"{opener}\n{body.format(big=big)}\n" + ("" if body.endswith("SH") else "PY")
+    command = f"{opener}\n{body.format(big=big.as_posix())}\n" + ("" if body.endswith("SH") else "PY")
     assert guard(command, cwd=str(tmp_path)) is blocked
 
 
@@ -67,7 +67,7 @@ def test_allowlisted_name_function_heredoc_stays_visible(tmp_path):
 def test_unquoted_heredoc_body_path_still_walked(tmp_path):
     """An expansion-capable body is not provably inert: the walk still sees it and fails closed."""
     big = _big_file(tmp_path)
-    assert guard(f"cat > /tmp/x <<EOF\n{big}\nEOF", cwd=str(tmp_path)) is True
+    assert guard(f"cat > /tmp/x <<EOF\n{big.as_posix()}\nEOF", cwd=str(tmp_path)) is True
 
 
 class TestCodeConsumerBodyVisibleToLifecycleScan:
@@ -138,12 +138,12 @@ def test_mentioned_data_file_that_cannot_be_scanned_is_not_a_verdict(tmp_path, m
 
     try:
         for data in (minified, notes, db):
-            command = f"cd {tmp_path} && python3 - <<'PY'\nt = open('{data}', encoding='utf-8').read()\nPY"
+            command = f"cd {tmp_path.as_posix()} && python3 - <<'PY'\nt = open('{data.as_posix()}', encoding='utf-8').read()\nPY"
             assert guard(command, cwd=str(tmp_path), read_remote_script=remote) is False, data.name
         assert remote_misses  # the notes table was walked and its misses were bounded, not fatal
-        unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {minified}")
+        unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {minified.as_posix()}")
         assert unsafe is True and "budget" in refusal
-        unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {db}")
+        unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {db.as_posix()}")
         assert unsafe is True and "SQLite" in refusal
     finally:
         conn.close()
@@ -156,7 +156,7 @@ def test_mentioned_script_with_lifecycle_command_still_blocks(tmp_path):
 
     script = tmp_path / "restart.sh"
     script.write_text("#!/bin/sh\nhermes gateway restart\n", encoding="utf-8")
-    command = f"cd {tmp_path} && python3 - <<'PY'\nimport os\nos.system('{script}')\nPY"
+    command = f"cd {tmp_path.as_posix()} && python3 - <<'PY'\nimport os\nos.system('{script}')\nPY"
     assert lifecycle_guard.scan_gateway_lifecycle(command, cwd=str(tmp_path)) == (True, None)
 
 

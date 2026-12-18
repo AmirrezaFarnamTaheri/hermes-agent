@@ -7,6 +7,7 @@ for a wedged inline call) and the shared "no visible text was delivered" check
 
 import contextlib
 import logging
+import os
 import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -20,6 +21,16 @@ logger = logging.getLogger(__name__)
 
 # Kills of one dispatched attempt whose worker never unwinds before the monitor gives up on it.
 _STALE_ABANDON_KILLS = 3
+
+
+def bounded_stream_read(read: float, stale: float | None) -> float:
+    """Winsock shutdown may leave a timed select parked until its read deadline.
+    Give the stale monitor one tick to signal cancellation, then let the owner
+    unwind and release its socket before the monitor abandons the request.
+    """
+    if os.name == "nt" and stale is not None and stale > 0:
+        return min(read, stale + 0.5)
+    return read
 
 
 class StreamingWaitMonitor:

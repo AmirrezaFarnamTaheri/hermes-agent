@@ -80,6 +80,7 @@ def test_pinned_profile_honours_tilde_and_resolves_relative_paths_against_hermes
     monkeypatch.setattr(runtime, "get_hermes_home", lambda: home)
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "user")
     monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
 
     _browser_config(monkeypatch, home, user_data_dir="~/pin")
     assert browser.profile_dir() == tmp_path / "user" / "pin"
@@ -126,6 +127,7 @@ def _devtools_server():
     return server
 
 
+@pytest.mark.platforms("linux", "macos")
 def test_running_instance_port_requires_live_pid_and_open_port(tmp_path):
     from browser import launcher
 
@@ -201,6 +203,7 @@ def _install_browsers(tmp_path, monkeypatch, *, playwright: bool, system: bool):
     return str(pw_exe), str(sys_exe)
 
 
+@pytest.mark.platforms("linux")
 def test_unprivileged_user_under_apparmor_userns_restriction_gets_the_system_browser(tmp_path, monkeypatch):
     """Playwright's bundled Chromium has no setuid chrome_sandbox; with
     kernel.apparmor_restrict_unprivileged_userns=1 it dies 'FATAL: No usable sandbox!' for a non-root user,
@@ -233,6 +236,7 @@ def _agent_sandbox_flags(exe: str) -> set:
     return set(argv) & set(CHROMIUM_SANDBOX_BYPASS_ARGS)
 
 
+@pytest.mark.platforms("linux", "macos")
 def test_root_dock_browser_starts_with_the_same_sandbox_args_as_the_agents_browser(monkeypatch):
     """Chromium refuses to start as root without --no-sandbox; the agent's launch gets that flag from one
     policy, and the dock icon (same binary, same profile) must get the very same flags or the human's

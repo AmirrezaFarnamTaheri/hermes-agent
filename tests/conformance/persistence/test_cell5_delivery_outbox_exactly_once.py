@@ -290,8 +290,14 @@ class Cell:
         })
         env.pop("CELL5_HANG_AFTER_SEND", None)
         env.update(extra or {})
+        python = sys.executable
+        if os.name == "nt":
+            # Kill the worker directly, not the Windows venv launcher that waits for it.
+            python = sys._base_executable
+            env["PYTHONPATH"] += os.pathsep + str(Path(sys.prefix) / "Lib" / "site-packages")
+            env["USERPROFILE"] = str(self.home)
         return subprocess.Popen(
-            [sys.executable, "-c", script], cwd=str(REPO_ROOT), env=env,
+            [python, "-c", script], cwd=str(REPO_ROOT), env=env,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
 
@@ -325,7 +331,8 @@ class Cell:
             assert child.poll() is None, f"{what}: exited early rc={child.returncode}"
         finally:
             kill9_and_reap(child)
-        assert child.returncode == -9, f"{what}: not SIGKILLed (rc={child.returncode})"
+        expected = 1 if os.name == "nt" else -9  # TerminateProcess or SIGKILL
+        assert child.returncode == expected, f"{what}: unexpected kill result {child.returncode}"
 
     def journal_entries(self) -> list[dict]:
         if not self.journal.exists():

@@ -315,13 +315,17 @@ def test_stop_and_status_follow_the_recorded_owner_not_the_current_setting(monke
 
 def test_forward_port_carries_bytes_both_ways_through_the_exec_stream(monkeypatch):
     """The sandbox's loopback (Chromium's CDP port) is reached from the host through a local listener whose
-    connections ride an exec stream running the in-sandbox relay. An empty exec prefix runs that relay
+    connections ride an exec stream running the in-sandbox relay. The test interpreter runs that relay
     locally, so the whole path (listener → Popen relay → TCP target → back) is real."""
     import socket
+    import sys
     import threading
 
-    monkeypatch.setattr(streams, "exec_prefix", lambda env, *, user=None, interactive=True: [])
-    monkeypatch.setattr(streams, "shell_joined", lambda env: False)
+    def local_command(env, argv, **kwargs):
+        assert argv[0] == "python3"
+        return [sys.executable, *argv[1:]]
+
+    monkeypatch.setattr(streams, "remote_command", local_command)
 
     srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
     target_port = srv.getsockname()[1]

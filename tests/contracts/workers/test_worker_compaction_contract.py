@@ -202,7 +202,7 @@ def test_publication_moves_the_conversation_and_the_worker_in_one_receipt(backen
     assert store.coordination.try_acquire_turn_lease(session_id=CHILD, holder="turn-b", ttl_seconds=300.0) is False
     # Both copies are written through the goal state class: every field of its JSON, the defaults filled in.
     moved = json.loads(GoalState.from_json(GOAL).to_json())
-    assert len(moved) == 20 and moved["goal"] == "ship it"
+    assert len(moved) == 31 and moved["goal"] == "ship it"
     assert json.loads(store.state_meta.get(f"goal:{CHILD}")) == moved
     assert json.loads(store.state_meta.get(f"goal:{SESSION}")) == dict(moved, status="cleared")
     # The worker now addresses the child; its old assignment is refused.

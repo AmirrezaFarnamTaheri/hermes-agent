@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 import pytest
 
@@ -13,7 +14,8 @@ from persistence.conversation.sessions import NewSession
 from session_rules.media import HOSTED_DOCUMENT_LINE
 
 SESSION = "sess-media"
-ROOT = "/contract-media/native-inputs"
+ROOT = Path("/contract-media/native-inputs").absolute().as_posix()
+OTHER_ROOT = Path("/other-media/native-inputs").absolute().as_posix()
 DIGEST = "a" * 64
 
 
@@ -120,7 +122,7 @@ def test_corrupt_media_reference_is_a_permanent_store_error(backend, scope_a):
 def test_a_delete_retires_the_hosted_documents_under_the_given_media_root(backend, scope_a):
     store = backend.open(scope_a)
     epoch = _seed(store)
-    other_root, other_digest = "/other-media/native-inputs", "b" * 64
+    other_root, other_digest = OTHER_ROOT, "b" * 64
     inside, outside = f"{ROOT}/{DIGEST}/doc.pdf", f"{other_root}/{other_digest}/doc.pdf"
     text = "q" + HOSTED_DOCUMENT_LINE + inside + "\n" + HOSTED_DOCUMENT_LINE + outside + "\n"
     store.sessions.create(NewSession(session_id="sess-media-2", source="contract"))
@@ -137,7 +139,7 @@ def test_a_delete_retires_the_hosted_documents_under_the_given_media_root(backen
 def test_a_runtime_delete_retires_the_hosted_documents_under_its_media_root(backend, scope_a):
     store = backend.open(scope_a)
     epoch = _seed(store)
-    other_root, other_digest = "/other-media/native-inputs", "b" * 64
+    other_root, other_digest = OTHER_ROOT, "b" * 64
     inside, outside = f"{ROOT}/{DIGEST}/doc.pdf", f"{other_root}/{other_digest}/doc.pdf"
     text = "q" + HOSTED_DOCUMENT_LINE + inside + "\n" + HOSTED_DOCUMENT_LINE + outside + "\n"
     store.sessions.create(NewSession(session_id="sess-media-2", source="contract"))

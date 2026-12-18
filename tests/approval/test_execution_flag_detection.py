@@ -24,6 +24,10 @@ def test_real_read_tool_binaries_confirm_option_ownership(
     if shutil.which(argv[0]) is None:
         pytest.skip(f"{argv[0]} is not installed")
 
+    if argv[0] == "sort":
+        version = subprocess.run(["sort", "--version"], input="", text=True, capture_output=True, check=False)
+        if "GNU coreutils" not in version.stdout:
+            pytest.skip("This option belongs to GNU sort")
     completed = subprocess.run(argv, input=stdin, text=True, capture_output=True, check=False)
 
     assert completed.returncode == expected_returncode

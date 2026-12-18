@@ -39,10 +39,15 @@ def test_binding_refuses_unbindable_chat_ids_atomically(backend, scope_a, value,
 def test_naive_binding_timestamp_uses_local_timezone(backend, scope_a, monkeypatch):
     store_a = backend.open(scope_a)
     import time
+    from datetime import datetime
 
     binding = make_binding()
     binding = replace(binding, entry={**binding.entry, "created_at": "2026-09-16T10:00:00"})
     epoch = begin(store_a)
+    if not hasattr(time, "tzset"):
+        store_a.bindings.reserve(epoch=epoch, binding=binding, owner=None)
+        assert store_a.sessions.get(binding.session_id).started_at == datetime(2026, 9, 16, 10).timestamp()
+        return
     try:
         with monkeypatch.context() as clock:
             clock.setenv("TZ", "Asia/Kolkata")

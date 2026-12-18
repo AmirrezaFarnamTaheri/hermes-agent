@@ -34,7 +34,9 @@ def test_self_repo_guard_imports_against_v0236_git_options(tmp_path, monkeypatch
     assert "--git-dir" in guard._GIT_GLOBAL_OPTIONS_WITH_ARG
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
-    blocked, msg = guard.detect_self_repo_git_mutation(f"git -C {repo} checkout main", str(tmp_path), source_root=repo)
+    blocked, msg = guard.detect_self_repo_git_mutation(
+        f'git -C "{repo.as_posix()}" checkout main', str(tmp_path), source_root=repo,
+    )
     assert blocked is True and msg is not None
 
 

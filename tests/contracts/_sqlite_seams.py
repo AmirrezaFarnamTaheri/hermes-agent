@@ -20,7 +20,7 @@ from persistence.conversation.messages import NewMessage
 from persistence.conversation.sessions import NewSession
 from persistence.sqlite import SQLiteBackend
 from persistence.sqlite._backend import SQLiteStore
-from persistence.sqlite._holder import StoreHolder
+from persistence.sqlite._holder import StoreHolder, _stat_db_file_identity
 from tests.contracts._scopes import CONTRACT_ROOT
 
 
@@ -207,7 +207,7 @@ def _attach_seams(store: SQLiteStore) -> SQLiteStore:
 def _contract_place(scope: ProfileScope) -> Path:
     """Where ``scope``'s home sits under the backend's root: its place under the suites' fake root, else ``profiles/<name>``."""
     try:
-        return scope.profile_dir.relative_to(CONTRACT_ROOT)
+        return scope.profile_dir.relative_to(CONTRACT_ROOT.absolute())
     except ValueError:
         return Path("profiles") / scope.name
 
@@ -251,4 +251,12 @@ class ContractSQLiteBackend(SQLiteBackend):
         path = self._stores[scope.hermes_home_key]
         copy = path.with_name("replacement.db")
         shutil.copyfile(path, copy)
-        os.replace(copy, path)
+        if os.name == "nt":
+            # SQLite denies rename of an open database on Windows. Use the
+            # copy's file identity for the opening generation, leaving all
+            # live reader connections on the original database and its WAL.
+            identity = _stat_db_file_identity(copy)
+            assert identity is not None
+            self.session_db(scope)._db_file_identity = identity
+        else:
+            os.replace(copy, path)

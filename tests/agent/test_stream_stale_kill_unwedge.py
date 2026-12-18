@@ -181,6 +181,6 @@ def test_wedged_stream_unwinds_within_its_stale_budget_and_reconnects(silent_wir
         "the reader stayed parked instead of unwinding"
     )
     assert response.choices[0].message.content == "reconnected"
-    # The stale budget is 2s; the byte-read timeout is 20s. A parked reader can
-    # only be recovered by the read timeout, which is what this pins out.
+    # Recovery must beat the configured 20s read timeout. Windows also bounds
+    # the socket read itself because shutdown may leave select parked.
     assert elapsed < 12.0, f"stream took {elapsed:.1f}s to recover — the reader was not unwedged by the kill"

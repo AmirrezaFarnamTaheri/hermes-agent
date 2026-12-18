@@ -44,7 +44,7 @@ def test_a_reader_without_a_valid_result_fails_closed(tmp_path, monkeypatch, sou
     _child(tmp_path, monkeypatch, source)
     script = _lifecycle_script(tmp_path)
 
-    unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {script}", cwd=str(tmp_path))
+    unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {script.as_posix()}", cwd=str(tmp_path))
 
     assert unsafe is True
     assert refusal == f"`{script}` could not be checked: the guard's reader process failed"
@@ -76,7 +76,7 @@ def test_a_reader_that_cannot_start_fails_closed(tmp_path, monkeypatch):
     monkeypatch.setattr(lifecycle_guard, "_reader_argv", lambda _path, _limit: [None])
     script = _lifecycle_script(tmp_path)
 
-    unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {script}", cwd=str(tmp_path))
+    unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {script.as_posix()}", cwd=str(tmp_path))
 
     assert unsafe is True
     assert refusal == f"`{script}` could not be checked: the guard's reader process failed to start"
@@ -114,7 +114,7 @@ def test_refusals_name_their_cause(tmp_path):
     big = tmp_path / "big.sh"
     big.write_bytes(b"x" * (lifecycle_guard._MAX_REFERENCED_SCRIPT_BYTES + 1))
 
-    unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {big}", cwd=str(tmp_path))
+    unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {big.as_posix()}", cwd=str(tmp_path))
 
     assert unsafe is True
     assert refusal == (
@@ -131,7 +131,7 @@ def test_a_child_read_that_never_returns_fails_closed_within_its_limit(tmp_path,
     script = _lifecycle_script(tmp_path)
 
     started = time.monotonic()
-    unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {script}", cwd=str(tmp_path))
+    unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {script.as_posix()}", cwd=str(tmp_path))
 
     assert time.monotonic() - started < 10
     assert unsafe is True
@@ -183,7 +183,7 @@ def test_a_stalled_mention_in_a_wrapper_refuses_the_command(tmp_path, monkeypatc
         [sys.executable, str(stuck)] if path == slow else real_argv(path, limit)))
     monkeypatch.setattr(lifecycle_guard, "_WORKER_TIMEOUT_S", 0.5)
 
-    unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {wrap}; bash {ok}", cwd=str(tmp_path))
+    unsafe, refusal = lifecycle_guard.scan_gateway_lifecycle(f"bash {wrap.as_posix()}; bash {ok.as_posix()}", cwd=str(tmp_path))
 
     assert unsafe is True
     assert refusal == f"`{slow}` could not be read within the 0.5 s scan time limit"
@@ -195,7 +195,7 @@ def test_repeated_unscanned_mentions_do_not_use_up_the_path_budget(tmp_path, mon
     big.write_bytes(b"x" * (lifecycle_guard._MAX_REFERENCED_SCRIPT_BYTES + 1))
     lifecycle = _lifecycle_script(tmp_path)
     monkeypatch.setattr(lifecycle_guard, "_MAX_LIFECYCLE_SCAN_PATHS", 6)
-    body = "\n".join([f"bash {big}"] * 8 + [f"bash {lifecycle}"])
+    body = "\n".join([f"bash {big.as_posix()}"] * 8 + [f"bash {lifecycle.as_posix()}"])
     command = f"python3 -c 'import os,sys; os.system(sys.stdin.read())' <<'EOF'\n{body}\nEOF"
 
     assert lifecycle_guard.scan_gateway_lifecycle(command, cwd=str(tmp_path)) == (True, None)
@@ -213,4 +213,4 @@ def test_a_large_script_mentioned_before_it_runs_is_allowed(tmp_path):
     notes = tmp_path / "notes.sh"
     notes.write_text(f"python3 - <<'PY'\nprint(open('{big}').read())\nPY\n", encoding="utf-8")
 
-    assert lifecycle_guard.scan_gateway_lifecycle(f"bash {notes}; bash {big}", cwd=str(tmp_path)) == (False, None)
+    assert lifecycle_guard.scan_gateway_lifecycle(f"bash {notes.as_posix()}; bash {big.as_posix()}", cwd=str(tmp_path)) == (False, None)

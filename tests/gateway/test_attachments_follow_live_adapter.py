@@ -5,8 +5,10 @@ moves to the replacement (``send_final_ledgered``); its ``MEDIA:`` images must t
 the user gets the text while the retired client answers the upload with "Not connected".
 """
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from urllib.request import url2pathname
 
 import pytest
 
@@ -68,7 +70,9 @@ async def test_reply_images_go_out_on_the_reconnected_adapter(tmp_path):
     await _reply_with_image(retired, tmp_path)
 
     assert live.sent == ["Here is the preview."]
-    assert [url.rsplit("/", 1)[-1] for url in live.uploaded] == ["preview.png"]
+    assert len(live.uploaded) == 1
+    assert live.uploaded[0].startswith("file://")
+    assert Path(url2pathname(live.uploaded[0][7:])) == tmp_path / "preview.png"
     assert retired.sent == [] and retired.uploaded == []
 
 

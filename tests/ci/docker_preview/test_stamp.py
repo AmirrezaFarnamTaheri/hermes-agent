@@ -55,6 +55,7 @@ def staged(ctx):
     return ctx["source"] / "install-stamp.json"
 
 
+@pytest.mark.platforms("linux", "macos")
 def test_the_trusted_script_writes_the_stamp_outside_the_tree(ctx):
     assert run(ctx) == 0
 
@@ -70,6 +71,7 @@ def test_the_trusted_script_writes_the_stamp_outside_the_tree(ctx):
     assert not staged(ctx).is_symlink()
 
 
+@pytest.mark.platforms("linux", "macos")
 def test_the_real_stamp_script_accepts_the_arguments(ctx):
     assert stamp.main(ctx["env"]) == 0
 
@@ -91,6 +93,7 @@ NOT_AN_ABBREVIATION = ["0.23.3+12.g1a2b3c", "0.23.3+12.g" + HEAD + "d", "0.23.3+
 
 
 @pytest.mark.parametrize("version", LONGER_ABBREVIATIONS)
+@pytest.mark.platforms("linux", "macos")
 def test_a_display_version_with_a_longer_unique_abbreviation_is_staged(ctx, version):
     assert run(ctx, VERSION=version) == 0
     [(argv, _)] = ctx["runner"].calls
@@ -132,7 +135,11 @@ CONTEXT_REFUSALS = {
 }
 
 
-@pytest.mark.parametrize("case", sorted(CONTEXT_REFUSALS))
+@pytest.mark.parametrize("case", [
+    pytest.param(case, marks=pytest.mark.require_symlinks) if case.endswith("-symlink")
+    else pytest.param(case, marks=pytest.mark.platforms("linux", "macos")) if case == "stamp-directory"
+    else case for case in sorted(CONTEXT_REFUSALS)
+])
 def test_an_unsafe_context_refuses(ctx, case, capsys):
     CONTEXT_REFUSALS[case](ctx)
 
@@ -143,12 +150,14 @@ def test_an_unsafe_context_refuses(ctx, case, capsys):
         assert not staged(ctx).exists()
 
 
+@pytest.mark.platforms("linux", "macos")
 def test_a_dockerfile_of_exactly_one_mib_is_accepted(ctx):
     (ctx["source"] / "Dockerfile").write_bytes(b"#" * (1024 * 1024))
 
     assert run(ctx) == 0
 
 
+@pytest.mark.platforms("linux", "macos")
 def test_no_ignore_files_is_fine(ctx):
     (ctx["source"] / ".dockerignore").unlink()
 
@@ -156,6 +165,7 @@ def test_no_ignore_files_is_fine(ctx):
 
 
 @pytest.mark.parametrize("kind", ["symlink-outside", "dangling-symlink", "regular-file", "hardlink-outside"])
+@pytest.mark.platforms("linux", "macos")
 def test_an_existing_stamp_entry_is_replaced_by_a_new_regular_file(ctx, kind):
     entry = staged(ctx)
     if kind == "symlink-outside":
@@ -175,6 +185,7 @@ def test_an_existing_stamp_entry_is_replaced_by_a_new_regular_file(ctx, kind):
     assert not (ctx["source"].parent / "nowhere").exists()
 
 
+@pytest.mark.platforms("linux", "macos")
 def test_stage_stamp_never_writes_through_a_symlinked_directory(tmp_path):
     real = tmp_path / "real"
     real.mkdir()

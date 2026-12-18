@@ -301,7 +301,10 @@ SET_REFUSALS = {
 }
 
 
-@pytest.mark.parametrize("case", sorted(SET_REFUSALS))
+@pytest.mark.parametrize("case", [
+    pytest.param(case, marks=pytest.mark.require_symlinks) if case == "symlinked-archive" else case
+    for case in sorted(SET_REFUSALS)
+])
 def test_any_other_artifact_set_refuses_all(tmp_path, case):
     root, _ = artifacts(tmp_path)
     SET_REFUSALS[case](root)
