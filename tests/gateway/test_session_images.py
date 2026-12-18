@@ -1,5 +1,6 @@
 """Canonical uploads stage bytes only after viewer and owner authorization."""
 import base64
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,7 +40,8 @@ async def test_upload_is_authorized_private_staging_not_legacy_execution(tmp_pat
         result = first['result']
         path = Path(result['path'])
         assert path.parent == home / 'cache/images' and path.read_bytes() == PNG
-        assert path.stat().st_mode & 0o777 == 0o600
+        if os.name == "posix":
+            assert path.stat().st_mode & 0o777 == 0o600
         assert result['mime'] == 'image/png' and result['bytes'] == len(PNG)
         second = await upload()
         assert second['result']['path'] != str(path)

@@ -64,7 +64,9 @@ async def test_renewed_peer_turn_recovers_after_member_goes_away(
     def tick(_timeout):
         nonlocal restarted
         assert now[0] < start + 200, 'the turn was never retired'
-        now[0] += 1
+        # After disconnect, sample each five seconds of the simulated lease.
+        # Each real refused loopback connection can take seconds on Windows.
+        now[0] += 5 if lost <= now[0] < lost + runtime.lease_ttl_seconds else 1
         if resolution == 'transient' and now[0] == lost + 10:
             restarted, _ = asyncio.run_coroutine_threadsafe(
                 peers.serve(gateway, monkeypatch, port=port, stop=True), loop).result(10)

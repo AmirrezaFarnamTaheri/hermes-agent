@@ -618,7 +618,8 @@ def _named_profile_dirs():
                 markers = tuple(_lstat_key(os.path.join(entry.path, marker))
                                 for marker in _PROFILE_IDENTITY_MARKERS)
                 tombstone = os.path.exists(profile_tombstone_path(Path(entry.path)))
-                rows.append((entry.name, _stat_key(entry.stat()), markers, tombstone))
+                # Windows directory listings can carry a stale mtime until the first open.
+                rows.append((entry.name, _stat_key(os.stat(entry.path)), markers, tombstone))
             signature = (_stat_key(os.stat(profiles_root)), tuple(sorted(rows)))
     except OSError:
         signature = None

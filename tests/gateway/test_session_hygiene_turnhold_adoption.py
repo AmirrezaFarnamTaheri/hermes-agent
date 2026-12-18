@@ -89,6 +89,7 @@ def _build_runner(gateway_run, adapter, fake_db):
     runner._voice_mode = {}
     runner.hooks = SimpleNamespace(emit=AsyncMock(), loaded_hooks=False)
     runner.session_store = MagicMock()
+    runner.session_store.get_model_override.return_value = None
     runner.session_store.get_or_create_session.return_value = SessionEntry(
         session_key="agent:main:telegram:dm:12345",
         session_id="sess-97963",
@@ -123,6 +124,7 @@ def _build_runner(gateway_run, adapter, fake_db):
 def _install_handle(monkeypatch, gateway_run, handle):
     """The runner's storage interface handle: the hygiene agent's store; cooldown and failure-streak writes land on it."""
     handle.messages.read_compression_cooldown.return_value = None
+    handle.aio.sessions.get = AsyncMock(return_value=None)
     monkeypatch.setattr(gateway_run.GatewayRunner, "persistence", handle)
     return handle
 
