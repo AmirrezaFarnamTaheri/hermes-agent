@@ -20,7 +20,26 @@ interface PlanProps {
   onInsert: (text: string) => void
 }
 
-export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert }: PlanProps) {
+export function PlanDialog(props: PlanProps) {
+  const { profile, sessionId, onClose } = props
+  const [owner] = useState(() => JSON.stringify([profileScopeKey(profile), sessionId]))
+  const ownerChanged = owner !== JSON.stringify([profileScopeKey(profile), sessionId])
+  if (ownerChanged) {
+    return (
+      <Dialog onOpenChange={open => { if (!open) { onClose() } }} open>
+        <DialogContent>
+          <DialogTitle>Chat or profile changed</DialogTitle>
+          <p>Reopen Orchestrator in the intended chat.</p>
+          <Button onClick={onClose}>Close</Button>
+        </DialogContent>
+      </Dialog>
+    )
+  }
+
+  return <PlanEditor {...props} />
+}
+
+function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: PlanProps) {
   const routes = useQuery({
     queryKey: ['orchestrator', profileScopeKey(profile)],
     queryFn: () => getAuxiliaryModels(profile),
@@ -36,8 +55,6 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
 
   const changesPlanner = Boolean(choice) || effort !== undefined
   const [saved, setSaved] = useState(false)
-  const [owner] = useState(() => JSON.stringify([profileScopeKey(profile), sessionId]))
-  const ownerChanged = owner !== JSON.stringify([profileScopeKey(profile), sessionId])
   const plannerLocked = busy || !planner || plan !== null
   const draftChanged = source !== draft
 
@@ -81,18 +98,6 @@ export function PlanDialog({ model, sessionId, profile, draft, onClose, onInsert
     } finally {
       setBusy(false)
     }
-  }
-
-  if (ownerChanged) {
-    return (
-      <Dialog onOpenChange={open => { if (!open) { onClose() } }} open>
-        <DialogContent>
-          <DialogTitle>Chat or profile changed</DialogTitle>
-          <p>Reopen Orchestrator in the intended chat.</p>
-          <Button onClick={onClose}>Close</Button>
-        </DialogContent>
-      </Dialog>
-    )
   }
 
   return (
