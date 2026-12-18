@@ -21,7 +21,8 @@ def test_the_session_store_keeps_one_handle_per_profile_however_its_folder_is_sp
     real = tmp_path / "home"
     real.mkdir()
     link = tmp_path / "link"
-    link.symlink_to(real, target_is_directory=True)
+    from tests.fixtures.directory_link import link_directory
+    link_directory(link, real)
     monkeypatch.setenv("HERMES_HOME", str(link))
     store = SessionStore(tmp_path / "sessions", GatewayConfig())
     try:
@@ -90,7 +91,7 @@ def test_approvals_suggest_reads_the_current_profiles_store(store_elsewhere, cap
 def test_a_recreated_worktree_is_locked_for_the_profiles_store(tmp_path, monkeypatch, store_elsewhere):
     import subprocess
     from hermes_cli.tui_worktree_resume import record_tui_worktree, recreate_tui_worktree
-    from hermes_cli.worktree_ops import _retained_store
+    from hermes_cli.worktree_ops import _retained_store, _worktree_lock_reason
     _seed(_home(), "s", "tui")
     repo = tmp_path / "repo"
     git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-C", str(repo)]
@@ -99,9 +100,8 @@ def test_a_recreated_worktree_is_locked_for_the_profiles_store(tmp_path, monkeyp
     tree = repo / ".worktrees" / "kept"
     record_tui_worktree({"path": str(tree), "branch": "hermes/kept", "repo_root": str(repo)})
     assert recreate_tui_worktree(str(tree), "s") == str(tree)
-    listing = subprocess.run([*git, "worktree", "list", "--porcelain"], capture_output=True, text=True,
-                             check=True).stdout
-    reason = next(line for line in listing.splitlines() if line.startswith("locked "))
+    found, reason = _worktree_lock_reason(str(repo), str(tree), timeout=10)
+    assert found and reason and reason.startswith("hermes session=s db=")
     assert _retained_store(reason.split(" db=", 1)[1]) is not None, reason
 
 
