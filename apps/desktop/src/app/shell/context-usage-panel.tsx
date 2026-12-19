@@ -52,13 +52,18 @@ export function ContextUsagePanel({ breakdown, compact, loading, routeCatalog, u
     [breakdown?.categories, copy]
   )
 
-  const attributed = segments.reduce((sum, category) => sum + category.tokens, 0)
-  // Compare only estimates from the same breakdown. Provider totals can refer to an earlier turn.
-  const remainder = (breakdown?.estimated_total ?? 0) - attributed
-  const categories = segments.length && remainder > 0
-    ? [...segments, { id: 'unattributed', label: 'Unattributed', tokens: remainder, color: 'var(--muted-foreground)' }]
-    : segments
-  const segmentTotal = Math.max(attributed, breakdown?.estimated_total ?? 0) || contextUsed || 1
+  function categoryTotals() {
+    const attributed = segments.reduce((sum, category) => sum + category.tokens, 0)
+    // Compare only estimates from the same breakdown. Provider totals can refer to an earlier turn.
+    const remainder = (breakdown?.estimated_total ?? 0) - attributed
+    const categories = segments.length && remainder > 0
+      ? [...segments, { id: 'unattributed', label: 'Unattributed', tokens: remainder, color: 'var(--muted-foreground)' }]
+      : segments
+    const segmentTotal = Math.max(attributed, breakdown?.estimated_total ?? 0) || contextUsed || 1
+
+    return { categories, segmentTotal }
+  }
+  const { categories, segmentTotal } = categoryTotals()
 
   return (
     <div className="flex w-72 flex-col gap-3 p-3 text-[0.75rem]" data-slot="context-usage-panel">

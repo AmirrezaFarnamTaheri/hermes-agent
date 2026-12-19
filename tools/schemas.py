@@ -17,6 +17,7 @@ import time
 from typing import Any, Optional
 
 from hermes_cli.nous_account import schema_account_probes
+from terminal_backends.hosted_scope import hosted_scope
 from tools import context as tool_context, schema_sanitizer
 from tools.registry import (
     CHECK_FN_CACHE_BYPASS, check_fn_cache_epoch, check_fn_cache_scope, check_fn_verdict_window, discover_builtin_tools,
@@ -165,7 +166,6 @@ def _tool_defs_cache_key(
         cfg_fp = config_cache_version(get_config_path())
     except (FileNotFoundError, OSError, ImportError):
         cfg_fp = None
-    from terminal_backends.hosted_scope import hosted_scope
     return (
         registry.current_scope_key(), frozenset(enabled_toolsets) if enabled_toolsets is not None else None,
         frozenset(disabled_toolsets) if disabled_toolsets else None, registry._generation, cfg_fp,

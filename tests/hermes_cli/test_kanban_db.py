@@ -2046,9 +2046,7 @@ def test_archive_running_task_terminates_worker(kanban_home, monkeypatch):
 
         monkeypatch.setattr(kb, "_pid_alive", lambda _pid: False)
         signalled = []
-        assert kb.archive_task(
-            conn, t, signal_fn=lambda pid, sig: signalled.append((pid, sig)),
-        ) is True
+        assert kb.archive_task(conn, t, signal_fn=lambda pid, sig: signalled.append((pid, sig))) is True
 
         assert signalled and signalled[0][0] == 54321
 
@@ -2072,9 +2070,7 @@ def test_archive_non_running_task_does_not_attempt_termination(kanban_home):
     with kbc.connect() as conn:
         t = kb.create_task(conn, title="x", assignee="a")
         signalled = []
-        assert kb.archive_task(
-            conn, t, signal_fn=lambda pid, sig: signalled.append((pid, sig)),
-        ) is True
+        assert kb.archive_task(conn, t, signal_fn=lambda pid, sig: signalled.append((pid, sig))) is True
         assert signalled == []
         row = conn.execute(
             "SELECT 1 FROM task_events "

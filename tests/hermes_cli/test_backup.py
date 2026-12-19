@@ -2613,9 +2613,7 @@ def _write_session_db(path: Path, sessions: int, messages_per_session: int) -> N
         )
         for s in range(sessions):
             sid = f"sess-{s}"
-            conn.execute(
-                "INSERT INTO sessions VALUES (?, ?)", (sid, messages_per_session)
-            )
+            conn.execute("INSERT INTO sessions VALUES (?, ?)", (sid, messages_per_session))
             for m in range(messages_per_session):
                 conn.execute(
                     "INSERT INTO messages (session_id, content) VALUES (?, ?)",

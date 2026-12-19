@@ -87,15 +87,21 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
 
-  const changesPlanner = Boolean(choice) || effort !== undefined
+  const changesPlanner = [Boolean(choice), effort !== undefined].some(Boolean)
   const [temporary, setTemporary] = useState(true)
   const useOverride = temporary && changesPlanner
-  const canOverrideEffort = Boolean(choice || (planner?.model && planner.provider && planner.provider !== 'auto' && !planner.base_url))
+  function supportsOverride() {
+    return Boolean(choice || (planner?.model && planner.provider && planner.provider !== 'auto' && !planner.base_url))
+  }
+  const canOverrideEffort = supportsOverride()
   const [saved, setSaved] = useState(false)
-  const plannerLocked = busy || !planner || plan !== null
+  const plannerLocked = [busy, !planner, plan !== null].some(Boolean)
   const draftChanged = source !== draft
 
-  const chosenRoute = choice ? model.quickModels?.find(row => JSON.stringify([row.provider, row.model]) === choice) : planner
+  function selectedRoute() {
+    return choice ? model.quickModels?.find(row => JSON.stringify([row.provider, row.model]) === choice) : planner
+  }
+  const chosenRoute = selectedRoute()
   function supportedEfforts() {
     if (!chosenRoute?.model || !chosenRoute.provider) {return []}
     const declared = cachedDeclaredEffortLevels({
@@ -106,6 +112,21 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
     return REASONING_EFFORT_VALUES.filter(value => !declared || declared.includes(value))
   }
   const efforts = supportedEfforts()
+
+  async function persistPlanner() {
+    await savePlanner(model, planner, choice, effort, profile)
+    if (!current.current) {return}
+    setSaved(true)
+    const refreshed = await routes.refetch()
+    if (!current.current) {return}
+    const actual = refreshed.data?.tasks.find(row => row.task === 'planner')
+    if (refreshed.isError || !actual || actual.model !== chosenRoute?.model || actual.provider !== chosenRoute.provider ||
+      (effort && actual.reasoning_effort !== effort)) {
+      throw new Error('Planner changed during save')
+    }
+    setChoice('')
+    setEffort(undefined)
+  }
 
   async function generate() {
     setBusy(true)
@@ -119,18 +140,7 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
         throw new Error('Planner unavailable')
       }
       if (changesPlanner && !useOverride) {
-        await savePlanner(model, planner, choice, effort, profile)
-        if (!current.current) {return}
-        setSaved(true)
-        const refreshed = await routes.refetch()
-        if (!current.current) {return}
-        const actual = refreshed.data?.tasks.find(row => row.task === 'planner')
-        if (refreshed.isError || !actual || actual.model !== chosenRoute?.model || actual.provider !== chosenRoute.provider ||
-          (effort && actual.reasoning_effort !== effort)) {
-          throw new Error('Planner changed during save')
-        }
-        setChoice('')
-        setEffort(undefined)
+        await persistPlanner()
       }
       if (!current.current || (effort && !supportedEfforts().some(value => value === effort))) {
         throw new Error('Planner selection changed')

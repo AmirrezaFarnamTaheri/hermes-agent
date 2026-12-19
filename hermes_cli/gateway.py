@@ -3852,10 +3852,7 @@ def _wait_for_api_server_port_free(*, timeout: float = 10.0) -> bool:
     host, port = listen_address(pconfig.extra or {})
     freed = _wait_for_tcp_port_free(host, port, timeout=timeout)
     if not freed:
-        print(
-            f"⚠ {host}:{port} still accepting connections — "
-            "new api_server may fail to bind"
-        )
+        print(f"⚠ {host}:{port} still accepting connections — " "new api_server may fail to bind")
     return freed
 
 
@@ -3988,9 +3985,7 @@ def _served_profile_needs_no_service() -> bool:
         from gateway.host_attach import standalone_rescan_message
         print_info(standalone_rescan_message(_current_profile_name()))
         return True
-    print_success(
-        f"Profile '{_current_profile_name()}' is already served by the default multiplexer."
-    )
+    print_success(f"Profile '{_current_profile_name()}' is already served by the default multiplexer.")
     print_info("  (served now by the running multiplexed gateway — add its bot token and it connects)")
     print_info("  No standalone gateway service was installed or started.")
     return True

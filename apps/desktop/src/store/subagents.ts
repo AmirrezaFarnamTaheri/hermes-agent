@@ -209,6 +209,14 @@ function streamFromPayload(
   return out
 }
 
+function snapshotStart(end: unknown, start: unknown, startedAt: number) {
+  return num(end) && num(start) ? startedAt : undefined
+}
+
+function reportedStart(seconds: unknown, fallback?: number) {
+  return (num(seconds) ?? 0) * 1000 || fallback
+}
+
 function toProgress(payload: SubagentPayload, prev: SubagentProgress | undefined, eventType = ''): SubagentProgress {
   const at = Date.now()
   const status = asStatus(payload.status, eventType === 'subagent.complete')
@@ -229,7 +237,7 @@ function toProgress(payload: SubagentPayload, prev: SubagentProgress | undefined
     taskIndex: num(payload.task_index) ?? prev?.taskIndex ?? 0,
     startedAt: prev?.startedAt ?? at,
     updatedAt: at,
-    reportedStartMs: (num(payload.started_at) ?? 0) * 1000 || prev?.reportedStartMs,
+    reportedStartMs: reportedStart(payload.started_at, prev?.reportedStartMs),
     durationSeconds: num(payload.duration_seconds) ?? prev?.durationSeconds,
     costUsd: num(payload.cost_usd) ?? prev?.costUsd,
     inputTokens: num(payload.input_tokens) ?? prev?.inputTokens,
@@ -308,7 +316,7 @@ export function reconcileSubagentSnapshot(
 
     next.push({
       ...toProgress({ ...payload, subagent_id: id, summary: str(payload.error) }, undefined, 'subagent.complete'),
-      reportedStartMs: num(payload.completed_at) && num(payload.dispatched_at) ? startedAt : undefined,
+      reportedStartMs: snapshotStart(payload.completed_at, payload.dispatched_at, startedAt),
       durationSeconds: Math.max(0, (at - startedAt) / 1000),
       id,
       startedAt,

@@ -1,9 +1,7 @@
-"""``hermes gateway migrate --backends --apply / --restore / --status``: move this home from the old
-``hermes dashboard`` / ``hermes serve`` backend to the gateway's Webapp on the same address.
+"""Move dashboard or serve to the gateway Webapp on the same address.
 
-Shape copied from ``hermes gateway migrate --multiplex`` (``gateway_migrate.py``): plan + preflight that
-change nothing, a manifest written before the first change, apply, verify, and a compensator that puts
-everything back. The manifest (``backend_migration.json`` in the home) is the single record of the
+Preflight is read-only. Save the manifest before applying, verifying or rolling back.
+The manifest (``backend_migration.json`` in the home) is the single record of the
 host's prior state and of where a run got to (``step``); ``--status`` reads it, ``--restore`` undoes a
 finished migration from it, and a manifest left in a non-final state by a killed run is rolled back by
 the next invocation before anything else happens (never continued forward).
@@ -244,8 +242,7 @@ def new_manifest(plan: BackendPlan, host) -> dict:
     return {
         "version": 1, "kind": "apply", "state": "running", "step": "manifest", "message": "",
         "steps": [{"name": n, "state": "done" if n == "preflight" else "pending"} for n in APPLY_STEPS],
-        "entered": [],
-        "old_address": format_address(plan.old_host, plan.old_port),
+        "entered": [], "old_address": format_address(plan.old_host, plan.old_port),
         "new_address": format_address(plan.new_host, plan.new_port),
         # ``old_host``: where the old backend answers (its own bind, never assumed loopback);
         # ``verify_hosts``: every address the gateway must answer on (a specific IP plus its loopback

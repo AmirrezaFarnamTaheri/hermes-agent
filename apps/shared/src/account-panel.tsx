@@ -66,6 +66,17 @@ function when(seconds: number) {
   return new Date(seconds * 1000).toLocaleString()
 }
 
+function AccountPerformance({ row }: { row: Account }) {
+  if (!row.performance || !Object.keys(row.performance).length) {return null}
+  return (
+  <p>Recent averages · {[
+    row.performance.ewma_ttft_ms != null && `First token ${Math.round(row.performance.ewma_ttft_ms)} ms`,
+    row.performance.ewma_latency_ms != null && `Response ${Math.round(row.performance.ewma_latency_ms)} ms`,
+    row.performance.ewma_tps != null && `${row.performance.ewma_tps.toFixed(1)} tokens/s`
+  ].filter(Boolean).join(' · ')}</p>
+  )
+}
+
 function AccountDetails({ row }: { row: Account }) {
   return (
     <div className="account-health-details">
@@ -171,7 +182,7 @@ export function AccountPanel({ request, providerId }: Props) {
     try {
       let result = await request(body)
       if (token !== sequence.current) {return}
-      if (body.action === 'switch' || body.action === 'undo' || body.action === 'clear') {
+      if (['switch', 'undo', 'clear'].includes(body.action)) {
         if (!result.verified) {throw new Error('Unconfirmed preference')}
         setNotice(result.message ?? 'Preference saved locally.')
         result = await request({ action: 'list' })
@@ -270,13 +281,7 @@ export function AccountPanel({ request, providerId }: Props) {
                 action: 'remove_key', provider: row.provider, account_id: row.id
               })} type="button">Confirm removal</button>
             </details>}
-            {row.performance && Object.keys(row.performance).length > 0 && (
-              <p>Recent averages · {[
-                row.performance.ewma_ttft_ms != null && `First token ${Math.round(row.performance.ewma_ttft_ms)} ms`,
-                row.performance.ewma_latency_ms != null && `Response ${Math.round(row.performance.ewma_latency_ms)} ms`,
-                row.performance.ewma_tps != null && `${row.performance.ewma_tps.toFixed(1)} tokens/s`
-              ].filter(Boolean).join(' · ')}</p>
-            )}
+            <AccountPerformance row={row} />
             {routing?.strategies && row.weight !== undefined && (
               <details>
                 <summary>Weight and limits</summary>

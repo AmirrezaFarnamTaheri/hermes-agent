@@ -29,5 +29,5 @@ if __name__ == "__main__":
     os.environ.update(account_env(sys.argv[1]))
     command = [sys.argv[2], "acp"]
     if os.name == "nt":
-        raise SystemExit(subprocess.call(command))
+        raise SystemExit(subprocess.Popen(command).wait())  # ACP lifetime follows the client stream.
     os.execv(command[0], command)

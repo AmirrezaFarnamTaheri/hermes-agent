@@ -82,10 +82,16 @@ export function RoutineRuns({ job, live, onOpenSession, source }: RoutineRunsPro
   const rowPrefix = useId()
   const list = runs.data ?? []
   const recent = list.slice(0, 10)
-  const success = recent.find(run => runChip(run, job) === 'succeeded')
-  const settled = recent.filter(run => runChip(run, job) !== 'running')
-  const firstOther = settled.findIndex(run => runChip(run, job) !== 'failed')
-  const failures = firstOther < 0 ? settled.length : firstOther
+  function recentSummary() {
+    const success = recent.find(run => runChip(run, job) === 'succeeded')
+    const settled = recent.filter(run => runChip(run, job) !== 'running')
+    const firstOther = settled.findIndex(run => runChip(run, job) !== 'failed')
+    const failures = firstOther < 0 ? settled.length : firstOther
+    return (<>
+      {failures > 0 && ` · ${failures} consecutive failures`}
+      {success && ` · Last success ${formatMoment((success.started_at || success.last_active) * 1000, locale)}`}
+    </>)
+  }
   const starting = live && !list.some(run => runChip(run, job) === 'running')
   // A full batch may have more behind it; a short one is the whole history.
   const more = list.length >= limit && limit < RUNS_CAP
@@ -130,8 +136,7 @@ export function RoutineRuns({ job, live, onOpenSession, source }: RoutineRunsPro
                   </button>
                 )
               })}
-              {failures > 0 && ` · ${failures} consecutive failures`}
-              {success && ` · Last success ${formatMoment((success.started_at || success.last_active) * 1000, locale)}`}
+              {recentSummary()}
             </p>
           )}
           <table className="routines-runs-table">

@@ -1099,9 +1099,7 @@ class GatewayInboundMixin(
         """Rewrite ``/<bundle>`` to the bundle invocation message; True when handled.
         Skill bundles take precedence over individual skill commands (mirrors CLI dispatch)."""
         try:
-            from agent.skill_bundles import (
-                build_bundle_invocation_message, resolve_bundle_command_key
-            )
+            from agent.skill_bundles import (build_bundle_invocation_message, resolve_bundle_command_key)
             bundle_key = resolve_bundle_command_key(command)
             if bundle_key is None:
                 return False

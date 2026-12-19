@@ -1394,9 +1394,7 @@ def _warn_invalid_config_int(
     """Log + stderr-print an invalid integer config value (``print_fallback``: user-facing
     wording where it differs from the log line). The print is an automatic diagnostic and
     honors the warning-notification policy; the log line never does."""
-    _ra().logger.warning(
-        "Invalid %s: %r — %s. Falling back to %s.", what, value, requirement, fallback,
-    )
+    _ra().logger.warning("Invalid %s: %r — %s. Falling back to %s.", what, value, requirement, fallback)
     from gateway.warning_notifications import warning_notifications_enabled
     try:
         if not warning_notifications_enabled(

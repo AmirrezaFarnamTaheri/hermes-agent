@@ -3512,11 +3512,7 @@ class TestChannelCursorPersistence:
                 "identity": SELF_PUBKEY,
                 "relay": "https://test.relay",
                 "channels": {
-                    CHANNEL: {
-                        "chat_type": "group",
-                        "last_ts": 100,
-                        "seen": [f"e{i}" for i in range(cap * 2)],
-                    }
+                    CHANNEL: {"chat_type": "group", "last_ts": 100, "seen": [f"e{i}" for i in range(cap * 2)]}
                 },
             }),
             encoding="utf-8",

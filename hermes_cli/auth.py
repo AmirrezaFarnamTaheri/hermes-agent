@@ -1,9 +1,7 @@
-"""Multi-provider authentication system for Hermes Agent.
+"""Provider registry, credential pools and authentication flows.
 
-- ``ProviderConfig`` / ``PROVIDER_REGISTRY`` describe every known inference provider.
-- The auth store (``~/.hermes/auth.json``) holds per-provider state, the credential pool and
-  suppression markers; ``_auth_store_lock`` / ``_load_auth_store`` / ``_save_auth_store`` are the
-  only I/O primitives (cross-process flock, atomic 0o600 writes).
+Only _auth_store_lock, _load_auth_store and _save_auth_store access the store.
+They enforce cross-process locking and atomic mode 0600 writes.
 - ``resolve_provider()`` picks the active provider via the documented priority chain.
 - ``OAUTH_PROVIDER_FLOWS`` maps each OAuth provider to its resolver/status builder; the flows live in
   ``auth_nous``/``auth_codex``/``auth_xai``/``auth_qwen``/``auth_minimax``/``auth_openrouter`` and are
@@ -37,12 +35,10 @@ from agent.credential_persistence import sanitize_borrowed_credential_payload
 from hermes_cli.auth_store_paths import _resolved_key, open_lock_file, store_lock_path
 from hermes_cli.auth_store_read import read_store_text
 from utils import atomic_json_write, env_float, file_cache_version, is_truthy_value
-from hermes_cli.auth_zai_kimi import (
-    ZAI_ENDPOINTS, detect_zai_endpoint)
+from hermes_cli.auth_zai_kimi import (ZAI_ENDPOINTS, detect_zai_endpoint)
 from hermes_cli.auth_declared_providers import (
     provider_env_base_url, resolve_declared_api_key_provider, resolve_provider_base_url)
-from hermes_cli.auth_model_picker import (
-    _prompt_model_selection, _save_model_choice)
+from hermes_cli.auth_model_picker import (_prompt_model_selection, _save_model_choice)
 from hermes_cli.auth_device_flow import (
     _can_open_graphical_browser, _default_verify, _is_remote_session,
     _nous_device_auth_timeout_message, _offer_existing_oauth_credentials,
@@ -164,8 +160,7 @@ class ProviderConfig:
     base_url_env_var: str = ""  # optional env var overriding the base URL
 
 
-def _api_key_provider(
-    id: str, name: str, inference_base_url: str, api_key_env_vars: tuple,
+def _api_key_provider(id: str, name: str, inference_base_url: str, api_key_env_vars: tuple,
     base_url_env_var: str = "", auth_type: str = "api_key") -> ProviderConfig:
     """Compact constructor for the common env-var-keyed provider shape."""
     return ProviderConfig(
@@ -634,8 +629,7 @@ def _clear_stamped_lock_holder_pid(lock_file: Any) -> None:
 
 
 @contextmanager
-def _file_lock(
-    lock_path: Path, holder: threading.local, timeout_seconds: float, timeout_message: str):
+def _file_lock(lock_path: Path, holder: threading.local, timeout_seconds: float, timeout_message: str):
     """Yield the locked file (or None), reentrant per-thread via ``holder.depth``.
 
     Falls back to a depth-only guard when neither ``fcntl`` nor ``msvcrt`` is available. Callers
@@ -740,8 +734,7 @@ def _load_auth_store(auth_file: Optional[Path] = None) -> dict[str, Any]:
             logger.debug("auth: could not preserve a copy of the corrupt store at %s", corrupt_path,
                          exc_info=True)
         logger.warning(
-            "auth: failed to parse %s (%s), starting with empty store. %s %s",
-            auth_file, exc,
+            "auth: failed to parse %s (%s), starting with empty store. %s %s", auth_file, exc,
             "Corrupt file preserved at" if preserved else "A copy could NOT be preserved at",
             corrupt_path)
         return _empty_auth_store()
@@ -800,8 +793,7 @@ def _provider_state_in(store: dict[str, Any], provider_id: str) -> Optional[dict
     return dict(state) if isinstance(state, dict) else None
 
 
-def _load_provider_state_with_source(
-    auth_store: dict[str, Any], provider_id: str,
+def _load_provider_state_with_source(auth_store: dict[str, Any], provider_id: str,
 ) -> tuple[Optional[dict[str, Any]], Optional[Path]]:
     """Provider state plus the auth.json path it came from (profile first, then the global root).
 
@@ -821,8 +813,7 @@ def _load_provider_state(auth_store: dict[str, Any], provider_id: str) -> Option
 
 
 @contextmanager
-def _provider_state_transaction(
-        provider_id: str, timeout_seconds: float = AUTH_LOCK_TIMEOUT_SECONDS):
+def _provider_state_transaction(provider_id: str, timeout_seconds: float = AUTH_LOCK_TIMEOUT_SECONDS):
     """Lock the active auth store and any global fallback source, in that order.
 
     Re-reading the source after its lock is acquired prevents stale refreshes and whole-file lost
@@ -978,11 +969,8 @@ def _token_pairs_by_id(rows: Iterable[Any]) -> dict[str, tuple[Any, Any]]:
 
 
 def _merge_pool_row_generation(
-    entry: dict[str, Any],
-    disk_entry: Optional[dict[str, Any]],
-    provider_id: str,
-    *,
-    base_pair: Optional[tuple[Any, Any]] = None, base_fingerprint: Optional[str] = None,
+    entry: dict[str, Any], disk_entry: Optional[dict[str, Any]], provider_id: str,
+    *, base_pair: Optional[tuple[Any, Any]] = None, base_fingerprint: Optional[str] = None,
     status_cleared: bool = False,
 ) -> dict[str, Any]:
     """Keep a newer on-disk token generation authoritative during stale writes.
@@ -1066,10 +1054,8 @@ def _entry_ids(entries: Iterable[Any]) -> dict[str, dict[str, Any]]:
     return {e.get("id"): e for e in entries if isinstance(e, dict) and e.get("id")}
 
 
-def write_credential_pool(
-    provider_id: str, entries: list[dict[str, Any]], *,
-    removed_ids: Optional[Iterable[str]] = None,
-    status_cleared_ids: Optional[Iterable[str]] = None,
+def write_credential_pool(provider_id: str, entries: list[dict[str, Any]], *,
+    removed_ids: Optional[Iterable[str]] = None, status_cleared_ids: Optional[Iterable[str]] = None,
     token_bases: Optional[dict[str, tuple[Any, Any]]] = None,
 ) -> list[dict[str, Any]]:
     """Persist one provider's credential pool under auth.json.
@@ -1406,20 +1392,17 @@ def _refuse_env_adoption_if_config_corrupt() -> None:
 _PROVIDER_ALIASES: dict[str, str] = {
     "glm": "zai", "z-ai": "zai", "z.ai": "zai", "zhipu": "zai",
     "google": "gemini", "google-gemini": "gemini", "google-ai-studio": "gemini",
-    "x-ai": "xai", "x.ai": "xai", "grok": "xai",
-    "xai-oauth": "xai-oauth", "x-ai-oauth": "xai-oauth",
+    "x-ai": "xai", "x.ai": "xai", "grok": "xai", "xai-oauth": "xai-oauth", "x-ai-oauth": "xai-oauth",
     "grok-oauth": "xai-oauth", "xai-grok-oauth": "xai-oauth",
     "kimi": "kimi-coding", "kimi-for-coding": "kimi-coding", "moonshot": "kimi-coding",
     "kimi-cn": "kimi-coding-cn", "moonshot-cn": "kimi-coding-cn",
     "step": "stepfun", "stepfun-coding-plan": "stepfun",
-    "arcee-ai": "arcee", "arceeai": "arcee",
-    "gmi-cloud": "gmi", "gmicloud": "gmi",
+    "arcee-ai": "arcee", "arceeai": "arcee", "gmi-cloud": "gmi", "gmicloud": "gmi",
     "actual-computer": "actual", "actualcomputer": "actual", "aci": "actual",
     "minimax-china": "minimax-cn", "minimax_cn": "minimax-cn",
     "minimax-portal": "minimax-oauth", "minimax-global": "minimax-oauth", "minimax_oauth": "minimax-oauth",
     "alibaba_coding": "alibaba-coding-plan", "alibaba-coding": "alibaba-coding-plan",
-    "alibaba_coding_plan": "alibaba-coding-plan",
-    "claude": "anthropic", "claude-code": "anthropic",
+    "alibaba_coding_plan": "alibaba-coding-plan", "claude": "anthropic", "claude-code": "anthropic",
     "aigateway": "ai-gateway", "vercel": "ai-gateway", "vercel-ai-gateway": "ai-gateway",
     "opencode": "opencode-zen", "zen": "opencode-zen",
     "qwen-portal": "qwen-oauth", "qwen-cli": "qwen-oauth", "qwen-oauth": "qwen-oauth",
@@ -1435,8 +1418,7 @@ _PROVIDER_ALIASES: dict[str, str] = {
     "chatgpt": "openai-codex", "chatgpt-codex": "openai-codex",
     # Local server aliases — route through the generic custom provider
     "local": "custom",
-    "ollama": "custom", "ollama_cloud": "ollama-cloud",
-    "vllm": "custom", "llamacpp": "custom",
+    "ollama": "custom", "ollama_cloud": "ollama-cloud", "vllm": "custom", "llamacpp": "custom",
     "llama.cpp": "custom", "llama-cpp": "custom"}
 
 
@@ -1594,11 +1576,8 @@ def _env_key_auto_detected(
     return None
 
 
-def resolve_provider(
-    requested: Optional[str] = None,
-    *,
-    explicit_api_key: Optional[str] = None,
-    explicit_base_url: Optional[str] = None,
+def resolve_provider(requested: Optional[str] = None,
+    *, explicit_api_key: Optional[str] = None, explicit_base_url: Optional[str] = None,
     skip_free_tier: bool = False) -> str:
     """Determine which inference provider to use.
 
@@ -2114,8 +2093,7 @@ _BESPOKE_STATUS_FUNCTIONS: dict[str, str] = {
     "azure-foundry": "_get_azure_foundry_auth_status", "openrouter": "get_openrouter_auth_status"}
 _STATUS_BY_AUTH_TYPE: dict[str, str] = {
     "external_process": "get_external_process_provider_status",
-    "api_key": "get_api_key_provider_status",
-    "aws_sdk": "_get_aws_sdk_auth_status",
+    "api_key": "get_api_key_provider_status", "aws_sdk": "_get_aws_sdk_auth_status",
     # OAuth-shaped plugin providers (their login lives in the plugin's auth_handler, tokens in the pool).
     "oauth_device_code": "get_plugin_oauth_auth_status",
     "oauth_external": "get_plugin_oauth_auth_status"}

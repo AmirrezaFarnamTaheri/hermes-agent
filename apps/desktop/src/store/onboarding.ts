@@ -1107,7 +1107,7 @@ export async function startProviderOAuth(provider: OAuthProvider, ctx: Onboardin
       return
     }
 
-    if (provider.cli_login && (account || provider.id === 'antigravity-acp' || provider.id === 'antigravity-acp-replay')) {
+    if (provider.cli_login && (account || ['antigravity-acp', 'antigravity-acp-replay'].includes(provider.id))) {
       await startCliSignIn(provider, ctx, account ?? 'primary')
 
       return

@@ -2686,8 +2686,7 @@ def _runtime_main_value(field: str) -> Any:
     return (runtime.get(field) or "") if isinstance(runtime, dict) else ""
 
 
-def set_runtime_main(
-    provider: str, model: str, *, requested_provider: str = "", base_url: str = "",
+def set_runtime_main(provider: str, model: str, *, requested_provider: str = "", base_url: str = "",
     api_key: Any = "", api_mode: str = "", auth_mode: str = "", session_id: str = "",
     cache_scope: str = "",
 ) -> contextvars.Token:
@@ -2701,14 +2700,10 @@ def set_runtime_main(
     """
     runtime = {
         "provider": (provider or "").strip().lower(),
-        "requested_provider": (requested_provider or "").strip().lower(),
-        "model": (model or "").strip(),
-        "base_url": (base_url or "").strip(),
-        "api_key": _normalize_api_key(api_key),
-        "api_mode": (api_mode or "").strip(),
-        "auth_mode": (auth_mode or "").strip().lower(),
-        "session_id": (session_id or "").strip(),
-        "cache_scope": (cache_scope or "").strip(),
+        "requested_provider": (requested_provider or "").strip().lower(), "model": (model or "").strip(),
+        "base_url": (base_url or "").strip(), "api_key": _normalize_api_key(api_key),
+        "api_mode": (api_mode or "").strip(), "auth_mode": (auth_mode or "").strip().lower(),
+        "session_id": (session_id or "").strip(), "cache_scope": (cache_scope or "").strip(),
     }
     return _RUNTIME_MAIN_CONTEXT.set(runtime)
 
@@ -2930,8 +2925,7 @@ def _try_azure_foundry(
     try:
         runtime = _resolve_azure_foundry_runtime(
             requested_provider="azure-foundry", model_cfg=model_cfg,
-            explicit_api_key=explicit_api_key, explicit_base_url=explicit_base_url,
-            target_model=model,
+            explicit_api_key=explicit_api_key, explicit_base_url=explicit_base_url, target_model=model,
         )
     except AuthError as exc:
         logger.debug("Auxiliary azure-foundry: %s", exc)
@@ -3740,8 +3734,7 @@ def _complete_fallback_destination(
     return _FallbackDestination(provider, base_url, api_mode, model)
 
 
-def _fallback_destination_from_entry(
-    entry: dict[str, Any], fb_client: Any, fb_model: Optional[str]
+def _fallback_destination_from_entry(entry: dict[str, Any], fb_client: Any, fb_model: Optional[str]
 ) -> _FallbackDestination:
     provider = str(entry.get("provider") or "").strip()
     base_url = str(entry.get("base_url") or getattr(fb_client, "base_url", "") or "").strip()
@@ -3750,8 +3743,7 @@ def _fallback_destination_from_entry(
     return _complete_fallback_destination(provider, base_url, api_mode, model)
 
 
-def _fallback_destination(
-    task: Optional[str], fb_client: Any, fb_model: Optional[str], fb_label: str
+def _fallback_destination(task: Optional[str], fb_client: Any, fb_model: Optional[str], fb_label: str
 ) -> _FallbackDestination:
     """Route identity of a fallback request: attached destination, else configured entry, else label."""
     attached = getattr(fb_client, "_hermes_fallback_destination", None)
@@ -3778,8 +3770,7 @@ def _replan_synchronous_cache_sections(
     )
 
 
-def _fallback_request_kwargs(
-    destination: _FallbackDestination, *, task: Optional[str], messages: list,
+def _fallback_request_kwargs(destination: _FallbackDestination, *, task: Optional[str], messages: list,
     tools: Optional[list], temperature: Optional[float], max_tokens: Optional[int],
     effective_timeout: float, effective_extra_body: dict, reasoning_config: Optional[dict],
     fallback_entry: dict, task_config: dict, apply_fast_lane: bool,
@@ -3815,8 +3806,7 @@ def _plan_fallback_candidate(
     if fb_timeout is not None and fb_timeout != effective_timeout:
         logger.info(
             "Auxiliary %s: %s using its configured timeout %.0fs "
-            "(task-level was %.0fs)",
-            task or "call", fb_label, fb_timeout, effective_timeout,
+            "(task-level was %.0fs)", task or "call", fb_label, fb_timeout, effective_timeout,
         )
         effective_timeout = fb_timeout
     destination = _fallback_destination(task, fb_client, fb_model, fb_label)
@@ -3854,11 +3844,9 @@ def _quarantine_fallback_candidate(
                    task or "call", tag, fb_label, why, fb_err)
 
 
-def _plan_fallback_auth_retry(
-    destination: _FallbackDestination,
+def _plan_fallback_auth_retry(destination: _FallbackDestination,
     rebuild: Callable[[str, Any, Optional[str]], tuple[_FallbackDestination, dict[str, Any]]], *,
-    async_mode: bool,
-    failed_api_key: str = "",
+    async_mode: bool, failed_api_key: str = "",
 ) -> tuple[str, Optional[tuple[Any, dict[str, Any], _FallbackDestination]]]:
     """After an auth error on a fallback candidate: refresh credentials and rebuild the request.
     Returns ``(refresh_provider, retry)``; ``retry`` = ``(client, kwargs, destination)`` or None."""
@@ -3936,8 +3924,7 @@ def _call_fallback_candidate_sync(
                     client, request, task, provider=provider,
                     force_stream=_provider_requires_stream(dest.provider, dest.base_url),
                 ),
-            ),
-            task,
+            ), task,
         )
     from agent.auxiliary_fallback_recovery import send_with_parameter_rungs
 
@@ -4028,8 +4015,7 @@ def _fallback_lane(client: Any, model: Optional[str], label: str) -> tuple[str, 
     return label, model, str(getattr(client, "base_url", "") or "")  # one candidate's identity within a walk
 
 
-def _failed_backend_skip(
-    failed_provider: str, failed_model: Optional[str], *, failed_base_url: str = "",
+def _failed_backend_skip(failed_provider: str, failed_model: Optional[str], *, failed_base_url: str = "",
     failure_scope: Any = None,
 ) -> Callable[..., bool]:
     """Predicate ``skip(provider, model, base_url="")`` → True when a candidate must be skipped for the failed
@@ -4048,8 +4034,7 @@ def _failed_backend_skip(
     return _skip
 
 
-def _try_main_agent_model_fallback(
-    failed_provider: str, task: str | None = None, reason: str = "error",
+def _try_main_agent_model_fallback(failed_provider: str, task: str | None = None, reason: str = "error",
     failed_model: Optional[str] = None, failed_base_url: str = "", failure_scope: Any = None,
 ) -> tuple[Optional[Any], Optional[str], str]:
     """Last-resort fallback to the main agent provider + model after the configured chain is exhausted.
@@ -4124,8 +4109,7 @@ def _candidate_context_window(provider: str, model: str, base_url: str = "", api
     return ctx if isinstance(ctx, int) and ctx > 0 else None
 
 
-def _context_too_small(
-    entry: dict[str, Any], provider: str, model: str, min_ctx: Optional[int], *,
+def _context_too_small(entry: dict[str, Any], provider: str, model: str, min_ctx: Optional[int], *,
     task: Optional[str], label: str, name_model: bool = False,
 ) -> Optional[str]:
     """Screen one fallback candidate by context window; returns the ``tried`` note when it is too small."""
@@ -4196,8 +4180,7 @@ def _try_configured_fallback_chain(
     return None, None, ""
 
 
-def _try_configured_fallback_for_unavailable_client(
-    task: Optional[str], failed_provider: str
+def _try_configured_fallback_for_unavailable_client(task: Optional[str], failed_provider: str
 ) -> tuple[Optional[Any], Optional[str], str]:
     """Task fallback_chain when an explicit aux provider cannot build a client (no key/OAuth/pool creds);
     stops at the per-task chain — the main-agent model stays the runtime last resort."""
@@ -4230,8 +4213,7 @@ def _resolve_fallback_entry(entry: dict[str, Any]) -> tuple[Optional[Any], Optio
     return client, resolved_model
 
 
-def _try_main_fallback_chain(
-    task: Optional[str], failed_provider: str = "", reason: str = "error", *,
+def _try_main_fallback_chain(task: Optional[str], failed_provider: str = "", reason: str = "error", *,
     failed_model: Optional[str] = None, failed_base_url: str = "", failure_scope: Any = None, skip_lanes=(),
 ) -> tuple[Optional[Any], Optional[str], str]:
     """Top-level main-agent fallback chain for a ``provider: auto`` auxiliary call: auto tasks honour the
@@ -4301,8 +4283,7 @@ def _warn_stale_openai_base_url(runtime_provider: str) -> None:
             "OPENAI_BASE_URL is set (%s) but model.provider is '%s'. "
             "Auxiliary clients may route to the wrong endpoint. "
             "Run: hermes model to reconfigure, or remove "
-            "OPENAI_BASE_URL from ~/.hermes/.env",
-            _env_base, _cfg_provider,
+            "OPENAI_BASE_URL from ~/.hermes/.env", _env_base, _cfg_provider,
         )
         _stale_base_url_warned = True
 
@@ -4424,8 +4405,7 @@ def _try_discovery_chain() -> tuple[Optional[OpenAI], Optional[str], str]:
     return None, None, ""
 
 
-def _resolve_auto_route(
-    main_runtime: Optional[dict[str, Any]] = None, task: Optional[str] = None
+def _resolve_auto_route(main_runtime: Optional[dict[str, Any]] = None, task: Optional[str] = None
 ) -> tuple[Optional[OpenAI], Optional[str], str]:
     """Full auto-detection chain, including the selected provider identity. Priority: (1) main provider +
     main model, regardless of provider type ("auto" means "my main model for side tasks too"; explicit
@@ -4951,8 +4931,7 @@ def _resolve_named_custom_branch(req: _ResolveRequest) -> Optional[_ResolveResul
         or custom_entry.get("model")
         or (req.main_runtime.get("model") if req.main_runtime else None)
         or _read_main_model_for_aux()
-        or "gpt-4o-mini",
-        provider,
+        or "gpt-4o-mini", provider,
     )
     # An OpenCode-family entry (``opencode-go-bridge``, #85589) persisted the api_mode of whichever
     # model was selected at save time; the relay picks the wire per model (#98799).
@@ -5161,12 +5140,9 @@ def _resolve_registry_branch(req: _ResolveRequest) -> _ResolveResult:
 # Explicit providers with a dedicated branch; anything else falls through to named custom
 # providers → azure-foundry → PROVIDER_REGISTRY (order preserved from the original if-chain).
 _EXPLICIT_PROVIDER_BRANCHES: dict[str, Callable[[_ResolveRequest], _ResolveResult]] = {
-    "auto": _resolve_auto_branch,
-    "openrouter": _resolve_openrouter_branch,
-    "nous": _resolve_nous_branch,
-    "openai-codex": _resolve_openai_codex_branch,
-    "xai-oauth": _resolve_xai_oauth_branch,
-    "custom": _resolve_custom_branch,
+    "auto": _resolve_auto_branch, "openrouter": _resolve_openrouter_branch,
+    "nous": _resolve_nous_branch, "openai-codex": _resolve_openai_codex_branch,
+    "xai-oauth": _resolve_xai_oauth_branch, "custom": _resolve_custom_branch,
 }
 
 
@@ -5310,8 +5286,7 @@ _STRICT_VISION_BACKENDS: dict[str, Callable[[Optional[str]], tuple[Optional[Any]
     "nous": lambda model: resolve_provider_client("nous", model, is_vision=True),
     "openai-codex": lambda model: resolve_provider_client("openai-codex", model, is_vision=True),
     "anthropic": lambda model: _try_anthropic(requested_model=model),
-    "deepinfra": _deepinfra_strict_vision_backend,
-    "custom": lambda model: _try_custom_endpoint(),
+    "deepinfra": _deepinfra_strict_vision_backend, "custom": lambda model: _try_custom_endpoint(),
 }
 
 
@@ -5340,8 +5315,7 @@ def get_available_vision_backends() -> list[str]:
     return available
 
 
-def _finalize_vision_client(
-    resolved_provider: str, sync_client: Any, default_model: Optional[str],
+def _finalize_vision_client(resolved_provider: str, sync_client: Any, default_model: Optional[str],
     resolved_model: Optional[str], async_mode: bool,
 ) -> tuple[Optional[str], Optional[Any], Optional[str]]:
     """Apply the explicit model override (and async wrapping) to a resolved vision client."""
@@ -5533,8 +5507,7 @@ def _runtime_cache_discriminator(field: str, value: Any) -> Any:
     return value
 
 
-def _client_cache_key(
-    provider: str, *, async_mode: bool, base_url: Optional[str] = None,
+def _client_cache_key(provider: str, *, async_mode: bool, base_url: Optional[str] = None,
     api_key: Optional[str] = None, api_mode: Optional[str] = None,
     main_runtime: Optional[dict[str, Any]] = None, is_vision: bool = False,
     task: Optional[str] = None, model: Optional[str] = None,
@@ -6079,8 +6052,7 @@ def _compression_config_claims_fast_lane(config: dict[str, Any]) -> bool:
     return provider not in {"", "auto"} and model.lower() not in {"", "auto"} and non_reasoning
 
 
-def _compression_fast_lane_controls(
-    task: str | None, *, actual_provider: str, actual_model: str | None,
+def _compression_fast_lane_controls(task: str | None, *, actual_provider: str, actual_model: str | None,
     requested_provider: str | None, requested_model: str | None, route_config: dict[str, Any],
     leak_guard_config: dict[str, Any], max_tokens: int | None, extra_body: dict[str, Any],
 ) -> tuple[int | None, dict[str, Any]]:
@@ -6474,8 +6446,7 @@ def _merge_aux_extra_body(
     return merged_extra
 
 
-def _build_call_kwargs(
-    provider: str, model: str, messages: list, temperature: Optional[float] = None,
+def _build_call_kwargs(provider: str, model: str, messages: list, temperature: Optional[float] = None,
     max_tokens: Optional[int] = None, tools: Optional[list] = None, timeout: float = 30.0,
     extra_body: Optional[dict] = None, reasoning_config: Optional[dict] = None,
     base_url: Optional[str] = None, task: Optional[str] = None,
@@ -6697,17 +6668,13 @@ def _unwrap_data_envelope(response: Any, task: str | None = None) -> Any:
         msg = ch.get("message") if isinstance(ch, dict) else None
         if isinstance(msg, dict):
             choices.append(SimpleNamespace(
-                message=SimpleNamespace(**msg),
-                finish_reason=ch.get("finish_reason") or "stop",
+                message=SimpleNamespace(**msg), finish_reason=ch.get("finish_reason") or "stop",
             ))
     if not choices:
         return response
     return SimpleNamespace(
-        id=data.get("id", ""),
-        model=data.get("model", ""),
-        object=data.get("object", "chat.completion"),
-        choices=choices,
-        usage=data.get("usage"),
+        id=data.get("id", ""), model=data.get("model", ""),
+        object=data.get("object", "chat.completion"), choices=choices, usage=data.get("usage"),
     )
 
 
@@ -6914,8 +6881,7 @@ def _dispatch_chat(client, kwargs, task, force_stream, provider, clock):
         chunks, model=model, total_ceiling=total_ceiling, clock=clock, no_progress=chat_stream_windows(client, kwargs, task))
 
 
-def _aggregate_chat_stream(
-    chunks: Any, *, model: str = "", total_ceiling: Optional[float] = None,
+def _aggregate_chat_stream(chunks: Any, *, model: str = "", total_ceiling: Optional[float] = None,
     no_progress: Optional[tuple[float, Optional[float]]] = None, clock=None,
 ) -> Any:
     """Consume a chunk stream into a complete response; TimeoutError (phrased "timed out" so the
@@ -7260,8 +7226,7 @@ def _prepare_aux_request(
         _, effective_extra_body = _compression_fast_lane_controls(
             task, actual_provider=request_provider, actual_model=final_model,
             requested_provider=provider, requested_model=model, route_config=compression_config,
-            leak_guard_config=compression_config, max_tokens=max_tokens,
-            extra_body=effective_extra_body,
+            leak_guard_config=compression_config, max_tokens=max_tokens, extra_body=effective_extra_body,
         )
     _set_relay_auxiliary_route(request_provider, final_model, resolved_api_mode)
     _record_route_info(route_info, _fallback_provider_from_label(request_provider), final_model)
