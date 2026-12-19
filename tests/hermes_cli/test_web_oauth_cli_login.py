@@ -344,3 +344,21 @@ def test_a_removed_seeded_account_stays_removed(cli_app):
     assert client.delete(f"/api/providers/oauth/{name}/accounts/{seeded[0]}").json()["ok"] is True
     assert load_pool(name).entries() == []
     assert client.get(f"/api/providers/oauth/{name}/accounts").json()["accounts"] == []
+
+
+def test_unified_agy_login_cannot_be_routed_as_an_independent_account(tmp_path, monkeypatch):
+    from hermes_cli.local_runtime import agy
+    from hermes_cli.web_routers import oauth_cli_login as login
+
+    home = tmp_path / "account-test"
+    gemini = home / ".gemini"
+    gemini.mkdir(parents=True)
+    (gemini / "antigravity-unified-session").touch()
+    monkeypatch.setenv("GEMINI_HOME", str(gemini))
+    assert login._target(None, "antigravity-acp", login.PRIMARY) == (None, False)
+    with pytest.raises(login.HTTPException, match="shares one Google sign-in"):
+        login._target(None, "antigravity-acp", login.NEW)
+    result = login._add_account_locked("antigravity-acp", str(home))
+    assert result["status"] == "error"
+    with pytest.raises(ValueError, match="shares this sign-in"):
+        agy.launch(str(home), tmp_path, "agy")

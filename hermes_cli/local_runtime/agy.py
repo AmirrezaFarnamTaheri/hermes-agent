@@ -9,6 +9,11 @@ from pathlib import Path
 PROVIDERS = {"antigravity-acp", "antigravity-acp-replay"}
 
 
+def unified_session(home: Path | None = None) -> bool:
+    root = home / ".gemini" if home else Path(os.environ.get("GEMINI_HOME") or Path.home() / ".gemini")
+    return (root / "antigravity-unified-session").is_file()
+
+
 def account_env(directory: str) -> dict[str, str]:
     home = Path(directory).resolve(strict=True)
     if not home.is_dir():
@@ -20,6 +25,8 @@ def launch(directory: str, root: Path, binary: str) -> tuple[str, list[str]]:
     home = Path(directory).resolve(strict=True)
     if not home.is_dir() or home.parent != root.resolve() or not home.name.startswith("account-"):
         raise ValueError("Invalid Antigravity account directory")
+    if unified_session(home):
+        raise ValueError("Antigravity shares this sign-in across apps. Use the primary account.")
     # The plugin keys its ACP session and resume cache by command and arguments.
     # Include the directory there, keeping the parent process environment intact.
     return sys.executable, ["-I", str(Path(__file__).resolve()), str(home), binary]

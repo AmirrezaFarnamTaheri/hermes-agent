@@ -391,7 +391,7 @@ export function startOAuthLogin(
 }
 
 export function addProviderKey(provider: string, key: string, scope: ProfileScope) {
-  return window.hermesDesktop.api({
+  return window.hermesDesktop.api<{ ok: boolean, duplicate?: boolean }>({
     ...capabilityScoped(scope),
     path: '/api/credentials/pool',
     method: 'POST',

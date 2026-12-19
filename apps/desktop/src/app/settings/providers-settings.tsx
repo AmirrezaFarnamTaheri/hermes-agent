@@ -703,6 +703,9 @@ function ConnectedProviderRow({
               Sign in with Google
             </Button>
           )}
+          {provider.id.startsWith('antigravity-acp') && provider.cli_login?.accounts === false && (
+            <small>Signing in changes the Google account across Antigravity apps on this device.</small>
+          )}
           {provider.id === 'openai-codex' && (
             <Button onClick={open} size="sm" type="button" variant="outline">
               Add account or workspace
@@ -1319,15 +1322,16 @@ interface ProviderPoolProps {
 }
 
 function ProviderPool({ connectionId, profile, provider, group }: ProviderPoolProps) {
-  const [state, setState] = useState<'closed' | 'open' | 'saving' | 'saved' | 'error'>('closed')
+  const [state, setState] = useState<'closed' | 'open' | 'saving' | 'saved' | 'duplicate' | 'error'>('closed')
   const [expanded, setExpanded] = useState(false)
   const [revision, setRevision] = useState(0)
   const request = useCallback((body: AccountRequest) => manageAccounts(body, { connectionId, profile }), [connectionId, profile])
   return (
     <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
-      {state === 'closed' || state === 'saved' ? (
+      {state === 'closed' || state === 'saved' || state === 'duplicate' ? (
         <>
           <Button onClick={() => setState('open')} size="sm" type="button" variant="outline">Add another key</Button>
+          {state === 'duplicate' && <span role="status">This key is already in {group.name}. No changes made.</span>}
           {state === 'saved' && <span role="status">Added to the {group.name} key pool.</span>}
         </>
       ) : (
@@ -1340,22 +1344,23 @@ function ProviderPool({ connectionId, profile, provider, group }: ProviderPoolPr
           }
           setState('saving')
           try {
-            await addProviderKey(provider, key, { connectionId, profile })
+            const result = await addProviderKey(provider, key, { connectionId, profile })
+            if (!result.ok) {throw new Error('Key not saved')}
             setRevision(value => value + 1)
             setExpanded(true)
-            setState('saved')
+            setState(result.duplicate ? 'duplicate' : 'saved')
           } catch {
             setState('error')
           }
         }}>
-          <input aria-label={`Additional ${group.name} API key`} autoComplete="off" disabled={state === 'saving'} name="secret" placeholder="Additional API key" required type="password" />
+          <label className="grid gap-1 text-sm">Additional API key<input aria-label={`Additional ${group.name} API key`} autoComplete="off" className="rounded-md border bg-background px-3 py-2" disabled={state === 'saving'} name="secret" pattern=".*\S.*" required type="password" /></label>
           <Button disabled={state === 'saving'} size="sm" type="submit">Add key</Button>
           <Button disabled={state === 'saving'} onClick={() => setState('closed')} size="sm" type="button" variant="outline">Cancel</Button>
-          {state === 'error' && <span role="alert">Could not add key. Check your connection and try again.</span>}
+          {state === 'error' && <span role="alert">Key not saved. Check your connection and try again.</span>}
         </form>
       )}
       <Button aria-expanded={expanded} onClick={() => setExpanded(value => !value)} size="sm" type="button" variant="outline">
-        Manage keys and rotation
+        {expanded ? 'Hide key settings' : 'Manage keys and rotation'}
       </Button>
       {expanded && <div className="w-full"><AccountPanel key={revision} providerId={provider} request={request} /></div>}
     </div>

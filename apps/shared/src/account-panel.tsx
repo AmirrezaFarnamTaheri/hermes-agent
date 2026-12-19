@@ -77,16 +77,27 @@ function AccountPerformance({ row }: { row: Account }) {
   )
 }
 
+const providerNames: Record<string, string> = {
+  'openai-codex': 'ChatGPT and Codex', openrouter: 'OpenRouter', 'antigravity-acp': 'Antigravity',
+  'antigravity-acp-replay': 'Antigravity Replay', anthropic: 'Anthropic', 'xai-oauth': 'Grok'
+}
+
+function accountName(row: Account) {
+  if (row.label === 'device_code') {return 'Device sign-in'}
+  if (row.label.endsWith('_API_KEY')) {return 'Environment key'}
+  return row.label
+}
+
 function AccountDetails({ row }: { row: Account }) {
   return (
     <div className="account-health-details">
       {row.windows.map((item, index) => (
         <div key={item.label + index}>
           <div className="account-health-line">
-            <span>{item.label} · {item.scope}</span>
+            <span>{item.label}{item.scope !== 'account' && ' · ' + item.scope}</span>
             <strong>{Math.round(item.used_percent)}% used</strong>
           </div>
-          <progress aria-label={item.label + ' used'} max={100} value={item.used_percent} />
+          <progress aria-label={item.label + ' used'} data-exhausted={item.used_percent >= 100} max={100} value={item.used_percent} />
           {item.reset_at && <small>Resets {when(item.reset_at)}</small>}
         </div>
       ))}
@@ -123,9 +134,11 @@ function Routing({ provider, rows, routes, strategies, busy, save }: RoutingProp
   }
   return (
     <details>
-      <summary>{provider} · Rotation and load balancing</summary>
-      <p>Planner · {summary('planner')}</p>
-      <p>Executor · {summary('executor')}</p>
+      <summary>Rotation and load balancing</summary>
+      <div aria-label="Saved routing" className="account-routes" role="group">
+        <p><strong>Planner</strong> {summary('planner')}</p>
+        <p><strong>Executor</strong> {summary('executor')}</p>
+      </div>
       <fieldset disabled={busy}>
         <label>Apply to{' '}
           <select onChange={event => {
@@ -146,17 +159,17 @@ function Routing({ provider, rows, routes, strategies, busy, save }: RoutingProp
         <p>{strategies[strategy || routes.provider?.strategy || '']}</p>
         {role === 'provider' && rows.some(row => row.preferred) && <p>A preferred account takes priority over rotation.</p>}
         {role !== 'provider' && <>
-          <p>Leave all unchecked to use the whole pool. Role choices override account preference.</p>
+          <p>Select accounts for this role, or leave all unchecked to use any account. This overrides the preferred account.</p>
           {rows.map(row => <label key={row.id} style={{ display: 'block' }}>
             <input checked={ids.includes(row.id)} onChange={event => setDraft({
               strategy, ids: event.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id)
-            })} type="checkbox" /> {row.label} · {row.state}
+            })} type="checkbox" /> {accountName(row)} · {row.state}
           </label>)}
           {missing && <p role="alert">A selected account changed. Reset and select again.</p>}
           <button onClick={() => setDraft({ strategy: '', ids: [] })} type="button">Reset to provider</button>
         </>}
-        <button disabled={!draft || missing} onClick={() => save({ action: 'routing', provider, role, strategy, ids })}
-          type="button">Save routing</button>
+        {draft && <button disabled={missing} onClick={() => save({ action: 'routing', provider, role, strategy, ids })}
+          type="button">Save routing</button>}
       </fieldset>
     </details>
   )
@@ -205,8 +218,10 @@ export function AccountPanel({ request, providerId }: Props) {
       }
     } catch {
       if (token === sequence.current) {
-        setHistory(undefined)
-        setAccounts(undefined)
+        if (body.action === 'list') {
+          setHistory(undefined)
+          setAccounts(undefined)
+        }
         setNotice('Account status could not be confirmed. Reload before making changes.')
       }
     } finally {
@@ -220,6 +235,10 @@ export function AccountPanel({ request, providerId }: Props) {
   }, [])
 
   useEffect(() => {
+    setAccounts(undefined)
+    setHistory(undefined)
+    setRouting(undefined)
+    setNotice('')
     void perform({ action: 'list' })
     return cancel
   }, [perform, cancel])
@@ -235,9 +254,12 @@ export function AccountPanel({ request, providerId }: Props) {
 
   function preferenceButton(row: Account, action: 'switch' | 'undo' | 'clear') {
     const label = { switch: 'Prefer account', undo: 'Undo preference', clear: 'Clear preference' }[action]
+    if (action === 'switch' && !['ready', 'unknown'].includes(row.state)) {
+      return <small>Preference is available when this account is ready.</small>
+    }
     return (
       <button aria-label={(action === 'switch' ? 'Prefer ' : label + ' for ') + row.label}
-        disabled={busy || (action === 'switch' && !['ready', 'unknown'].includes(row.state))}
+        disabled={busy}
         onClick={event => {
           clearTimeout(timer.current)
           trigger.current = event.currentTarget
@@ -255,22 +277,24 @@ export function AccountPanel({ request, providerId }: Props) {
           {busy ? 'Checking…' : accounts ? 'Refresh usage' : 'Reload'}
         </button>
       </div>
-      <p role="status">{notice}</p>
-      {accounts?.length === 0 && <p>No pooled accounts in this profile.</p>}
-      {!!accounts?.length && <p>Preferences apply to future selections. Current sessions keep their credentials.</p>}
-      {routing?.strategies && accounts && Object.keys(routing.routing ?? {}).filter(provider => !providerId || providerId === provider).map(provider => {
-        const routes = routing.routing?.[provider]
-        return routes && <Routing busy={busy} key={provider + JSON.stringify(routes)} provider={provider}
-          routes={routes} rows={accounts.filter(row => row.provider === provider)}
-          save={perform} strategies={routing.strategies ?? {}} />
-      })}
-      <div className="account-health-grid">
-        {accounts?.map(row => (
+      <p role="status">{busy && !accounts ? 'Loading accounts…' : notice}</p>
+      {accounts?.length === 0 && <p>Sign in or add an API key to manage accounts in this profile.</p>}
+      {!!accounts?.length && <p>Changes apply to new sessions. Current chats keep their account.</p>}
+      {accounts && [...new Set([...accounts.map(row => row.provider), ...Object.keys(routing?.routing ?? {})])]
+        .filter(provider => !providerId || providerId === provider).map(provider => {
+        const rows = accounts.filter(row => row.provider === provider)
+        const routes = routing?.routing?.[provider]
+        return <section className="account-provider" key={provider}>
+          <div className="account-provider-heading">
+            <strong>{providerNames[provider] ?? provider}</strong>
+            <small>{rows.length === 1 ? '1 account' : rows.length + ' accounts'}</small>
+          </div>
+          <div className="account-health-grid">
+          {rows.map(row => (
           <article key={row.provider + ':' + row.id}>
-            <small>{row.provider}{row.plan && ' · ' + row.plan}</small>
             <div className="account-health-line">
-              <strong>{row.label}</strong>
-              <span>{row.state === 'unknown' ? 'Usage unknown' : row.state}</span>
+              <strong>{accountName(row)}{row.plan && ' · ' + row.plan}</strong>
+              <span className="account-state" data-state={row.state}>{row.state === 'unknown' ? 'Usage unknown' : row.state}</span>
             </div>
             {row.preferred && <strong>{row.active ? 'Preferred' : 'Preference unavailable'}</strong>}
             <AccountDetails row={row} />
@@ -297,7 +321,7 @@ export function AccountPanel({ request, providerId }: Props) {
                   }}>
                   <fieldset disabled={busy}>
                     <label>Weight <input defaultValue={row.weight} max="100" min="1" name="weight" required type="number" /></label>
-                    <p>Blank limits remove the cap. Accounts in the same quota group share limits.</p>
+                    <p>Leave limits blank for no cap. Use the same group name to share limits across accounts.</p>
                     <label>Requests/min <input defaultValue={row.rpm_limit ?? ''} min="1" name="rpm" type="number" /></label>
                     <label>Tokens/min <input defaultValue={row.tpm_limit ?? ''} min="1" name="tpm" type="number" /></label>
                     <label>USD/day <input defaultValue={row.daily_budget_usd ?? ''} min="0.000001" name="budget" step="any" type="number" /></label>
@@ -332,7 +356,11 @@ export function AccountPanel({ request, providerId }: Props) {
             )}
           </article>
         ))}
-      </div>
+          </div>
+          {routes && routing?.strategies && <Routing busy={busy} key={JSON.stringify(routes)} provider={provider}
+            routes={routes} rows={rows} save={perform} strategies={routing.strategies} />}
+        </section>
+      })}
       {!!history?.length && (
         <details>
           <summary>Recent preference changes</summary>

@@ -9,6 +9,7 @@ import { $confirmRequest } from '@/store/confirm'
 import { $shellChoice } from '@/store/shell-variant'
 import type { EnvVarInfo, OAuthProvider, ProfileInfo } from '@/types/hermes'
 
+const addProviderKey = vi.fn()
 const manageAccounts = vi.fn()
 const listOAuthProviders = vi.fn()
 const listCliLoginAccounts = vi.fn()
@@ -31,6 +32,7 @@ vi.mock(import('@/store/profile'), async importOriginal => ({
 vi.mock(import('@/hermes'), async importOriginal => ({
   ...(await importOriginal()),
   setApiRequestProfile: vi.fn(),
+  addProviderKey: (...args: unknown[]) => addProviderKey(...args),
   manageAccounts: (...args: unknown[]) => manageAccounts(...args),
   getProfiles: async () => ({ profiles: (await import('@/store/profile')).$profiles.get() }),
   deleteEnvVar: (...args: unknown[]) => deleteEnvVar(...args),
@@ -136,6 +138,19 @@ async function renderProvidersSettings() {
 }
 
 describe('ProvidersSettings', () => {
+  it('distinguishes a duplicate key from a newly added credential', async () => {
+    getEnvVars.mockResolvedValue({ WIDGET_API_KEY: keyVar({ provider: 'widget', provider_label: 'Widget', is_set: true }) })
+    addProviderKey.mockResolvedValue({ ok: true, duplicate: true })
+    render(<ProvidersSettings onClose={vi.fn()} onViewChange={vi.fn()} view="keys" />)
+    fireEvent.click(await screen.findByText('Widget'))
+    fireEvent.click(await screen.findByText('Add another key'))
+    const secret = screen.getByLabelText('Additional Widget API key')
+    fireEvent.change(secret, { target: { value: 'fixture-key' } })
+    fireEvent.submit(secret.closest('form')!)
+    await screen.findByText(/already in Widget/)
+    expect(screen.queryByText(/Added to the/)).toBeNull()
+  })
+
   it('reads and saves API keys for the shared Settings target and reloads when it changes', async () => {
     $activeGatewayProfile.set('profile-a')
     $settingsScopeOverride.set('profile-b')

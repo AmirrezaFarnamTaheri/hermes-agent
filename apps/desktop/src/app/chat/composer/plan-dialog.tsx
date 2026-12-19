@@ -187,11 +187,11 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
             Save as profile default (unchecked applies to this plan only)
           </label>
         )}
-        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 text-sm">
-          <span>Planner</span>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-sm">
+          <span className="col-span-full font-medium">Planner</span>
           <select
             aria-label="Planner model"
-            className="min-w-0 bg-transparent"
+            className="min-w-0 cursor-pointer rounded-md border bg-background px-2 py-1.5 focus-visible:outline-2 disabled:cursor-not-allowed"
             disabled={plannerLocked}
             onChange={event => {
               setChoice(event.target.value)
@@ -209,7 +209,7 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
           </select>
           <select
             aria-label="Planner effort"
-            className="bg-transparent"
+            className="min-w-0 cursor-pointer rounded-md border bg-background px-2 py-1.5 focus-visible:outline-2 disabled:cursor-not-allowed"
             disabled={plannerLocked || !canOverrideEffort || !efforts.length}
             onChange={event => setEffort(event.target.value)}
             value={effort ?? planner?.reasoning_effort ?? ''}
@@ -221,14 +221,14 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
               </option>
             ))}
           </select>
-          <span>Executor</span>
+          <span className="col-span-full mt-1 font-medium">Executor</span>
           <ModelPill disabled={busy} model={model} />
           <ReasoningPill disabled={busy} model={model} />
         </div>
-        <button aria-expanded={showRouting} onClick={() => setShowRouting(value => !value)} type="button">
+        <button aria-expanded={showRouting} className="rounded-md border px-3 py-2 text-start text-sm hover:bg-muted focus-visible:outline-2" onClick={() => setShowRouting(value => !value)} type="button">
           Accounts and rotation · Profile
         </button>
-        {showRouting && <div className="max-h-64 overflow-auto"><AccountPanel request={request} /></div>}
+        {showRouting && <div className="max-h-80 overflow-auto px-1"><AccountPanel request={request} /></div>}
         {!routes.isPending && !planner && (
           <p role="alert">Planner unavailable. Check your backend version and profile connection.</p>
         )}

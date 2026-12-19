@@ -96,7 +96,8 @@ def card_extras(provider_id: str) -> dict[str, Any]:
     if not get_external_process_provider_status(provider_id).get("configured"):
         extras["cli_missing"] = missing_command_message(prof, provider_id)
     if cli_login_profile(provider_id) is not None:
-        extras["cli_login"] = {"accounts": bool(getattr(prof, "login_dir_env_var", ""))}
+        shared = provider_id in agy.PROVIDERS and agy.unified_session()
+        extras["cli_login"] = {"accounts": bool(getattr(prof, "login_dir_env_var", "")) and not shared}
     return extras
 
 
@@ -137,6 +138,8 @@ def _target(prof, provider_id: str, account: str) -> tuple[Optional[str], bool]:
     """``(login_dir, created)`` for the account being signed in, under the caller's profile scope."""
     if account == PRIMARY:
         return None, False
+    if provider_id in agy.PROVIDERS and agy.unified_session():
+        raise HTTPException(400, "Antigravity shares one Google sign-in across apps on this device.")
     if not prof.login_dir_env_var:
         raise HTTPException(400, f"{provider_id} keeps one login per profile; it cannot add accounts")
     if account == NEW:
@@ -349,6 +352,8 @@ def _add_account_locked(provider: str, login_dir: str) -> dict[str, Any]:
     from hermes_cli.auth_plugin_providers import dispatch_plugin_auth
 
     if provider in agy.PROVIDERS:
+        if agy.unified_session(Path(login_dir)):
+            return {"status": "error", "error_message": "Google sign-in is shared. Use the primary Antigravity account."}
         import uuid
         from agent.credential_pool import AUTH_TYPE_API_KEY, SOURCE_MANUAL, PooledCredential
 

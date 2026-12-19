@@ -98,3 +98,20 @@ it('uses advertised strategies and scopes a saved selection to the planner', asy
     ids: ['target'], role: 'planner', strategy: 'least_inflight' })
   await screen.findByText(/Routing saved/)
 })
+
+it('keeps unsaved limits after an error and groups the controls with their provider', async () => {
+  const request = async (body: AccountRequest) => {
+    if (body.action === 'limits') {throw new Error('offline')}
+    const result = inventory(false)
+    return { ...result, strategies: { fill_first: "First available" }, accounts: result.accounts?.map(row => ({ ...row, weight: 1 })) }
+  }
+  render(<AccountPanel request={request} />)
+  await screen.findByText('ChatGPT and Codex')
+  fireEvent.click(screen.getByText('Weight and limits'))
+  const weight = screen.getByLabelText('Weight') as HTMLInputElement
+  fireEvent.change(weight, { target: { value: '4' } })
+  fireEvent.click(screen.getByText('Save limits'))
+  await screen.findByText(/could not be confirmed/)
+  expect(screen.getByLabelText('Weight')).toBe(weight)
+  expect(weight.value).toBe('4')
+})
