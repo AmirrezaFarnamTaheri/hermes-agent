@@ -1536,14 +1536,7 @@ def _catalog_fetcher(normalized: str):
 
 
 def _profile_live_catalog(normalized: str) -> Optional[list[str]]:
-    """Generic live fetch for any provider registered in providers/ with ``auth_type="api_key"``.
-
-    Live results are merged with the curated list so models the live endpoint omits still appear:
-    curated-first by default so the newest curated models lead when the live API lags;
-    ``_LIVE_FIRST_PICKER_PROVIDERS`` (OpenCode Zen/Go, authoritative live API) live-first so stale
-    curated entries stop polluting the top. Plugin providers without a static entry use the
-    profile's ``fallback_models`` as the curated list (Fireworks lists an image model first).
-    """
+    """Fetch process or API catalogs. merge_profile_catalog handles ordering and fallback."""
     from providers import get_provider_profile
 
     profile = get_provider_profile(normalized)
