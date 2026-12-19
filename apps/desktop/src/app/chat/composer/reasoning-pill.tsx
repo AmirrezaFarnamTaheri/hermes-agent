@@ -13,6 +13,7 @@ import { useI18n } from '@/i18n'
 import { ChevronDown } from '@/lib/icons'
 import { reasoningEffortClamp, reasoningEffortLabel } from '@/lib/reasoning-effort'
 import { cn } from '@/lib/utils'
+import { acpVariant } from '@/store/model-visibility'
 import { $defaultReasoningEffort } from '@/store/session'
 
 import type { ChatBarState } from './types'
@@ -35,7 +36,9 @@ export function ReasoningPill({ disabled, model }: { disabled: boolean; model: C
   const copy = useI18n().t.shell.modelOptions
   const view = useSessionView()
   const reasoningEffort = useStore(view.$reasoningEffort)
-  const reasoningEffortWire = useStore(view.$reasoningEffortWire)
+  const wire = useStore(view.$reasoningEffortWire)
+  const variant = acpVariant(model.provider, model.model || '')
+  const reasoningEffortWire = variant ? undefined : wire
   const pending = useStore(view.$reasoningEffortPending)
   const defaultEffort = useStore($defaultReasoningEffort)
   const [open, setOpen] = useState(false)
@@ -50,7 +53,7 @@ export function ReasoningPill({ disabled, model }: { disabled: boolean; model: C
     return null
   }
 
-  const effort = reasoningEffort || defaultEffort || DEFAULT_REASONING_EFFORT
+  const effort = variant?.effort || reasoningEffort || defaultEffort || DEFAULT_REASONING_EFFORT
   // A clamped pick (`ultra` → `max`) keeps the pill compact ("Ultra→Max") and
   // spells out the CLI's wording in the tooltip, so Ultra is never shown as a
   // distinct wire level the route does not have (#61634).

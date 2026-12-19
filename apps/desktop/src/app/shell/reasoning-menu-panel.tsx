@@ -72,6 +72,7 @@ export function ReasoningMenuPanel(props: ModelMenuHostProps) {
         defaultEffort={defaultEffort}
         effort={controller.current.effort}
         effortLevels={caps?.reasoning_efforts}
+        effortModels={family?.effortModels}
         effortWire={controller.current.effortWire}
         fastControl={resolveFastControl(
           liveModel,
@@ -80,7 +81,7 @@ export function ReasoningMenuPanel(props: ModelMenuHostProps) {
           controller.current.fast
         )}
         isActive
-        model={model}
+        model={liveModel}
         onSelectModel={nextModel => controller.select(nextModel, provider)}
         onSetOptions={patch => controller.setOptions(patch, row)}
         persistentSupported={persistentReasoningOffered(providerRow?.capabilities, liveModel)}

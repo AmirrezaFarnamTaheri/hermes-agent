@@ -226,6 +226,12 @@ export function useSelectModelFamily({
         return false
       }
 
+      if (family.effortModels) {
+        if (recordRecent) {recordRecentModel(provider.slug, targetId)}
+        trackSelection('accepted')
+        return true
+      }
+
       const rememberedTier = preset.serviceTier ?? (preset.fast ? 'priority' : 'normal')
 
       const tier =

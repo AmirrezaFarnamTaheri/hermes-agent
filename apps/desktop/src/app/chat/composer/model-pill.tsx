@@ -17,6 +17,7 @@ import { contextBudgetLabel, contextPickBase } from '@/lib/context-variant'
 import { ChevronDown } from '@/lib/icons'
 import { formatModelPillLabel, providerDisplayName } from '@/lib/model-status-label'
 import { cn } from '@/lib/utils'
+import { acpVariant } from '@/store/model-visibility'
 import { $currentModelSource, setModelPickerOpen } from '@/store/session'
 import { usePortalShell } from '@/store/shell-variant'
 
@@ -156,7 +157,7 @@ export function ModelPill({
   const label = (
     <ModelPillLabel
       compact={compact}
-      currentModel={currentModel}
+      currentModel={acpVariant(currentProvider, currentModel || '')?.base ?? currentModel}
       fastMode={fastMode}
       model={model}
       pillLabel={pillLabel}

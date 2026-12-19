@@ -1007,6 +1007,11 @@ function resolveFavoriteRows(
   return [...byProvider.values()].flat()
 }
 
+function familyEffort(family: ModelFamily, active: string | null, effort: string) {
+  if (!family.effortModels) {return effort}
+  return Object.keys(family.effortModels).find(key => family.effortModels?.[key] === (active ?? family.id)) ?? ''
+}
+
 interface ModelFamilyRowProps {
   controller: ModelMenuController
   current: ModelChoice
@@ -1085,7 +1090,7 @@ function ModelFamilyRow({
       : null
 
   const isCurrent = activeId !== null
-  const { name, tag } = modelDisplayParts(family.id)
+  const { name, tag } = modelDisplayParts(family.displayId ?? family.id)
   const decoration = useModelMenuRowDecoration({ label: name, model: family.id, provider: provider.slug })
   const caps = provider.capabilities?.[family.id]
   const limit = familyLimit(provider, family, isCurrent)
@@ -1107,7 +1112,7 @@ function ModelFamilyRow({
   // model, otherwise its remembered preset. Row label AND submenu read from
   // these so they never disagree.
   const preset = controller.presetFor(provider.slug, family.id)
-  const effEffort = isCurrent ? current.effort : (preset.effort ?? '')
+  const effEffort = familyEffort(family, activeId, isCurrent ? current.effort : (preset.effort ?? ''))
   const effFast = isCurrent ? current.fast : (preset.fast ?? false)
   const effTier = isCurrent ? current.serviceTier : preset.serviceTier
 
@@ -1271,10 +1276,11 @@ function ModelFamilyRow({
         defaultEffort={defaultEffort}
         effort={effEffort}
         effortLevels={((activeId && provider.capabilities?.[activeId]) || caps)?.reasoning_efforts}
+        effortModels={family.effortModels}
         effortWire={isCurrent ? current.effortWire : undefined}
         fastControl={fastControl}
         isActive={isCurrent}
-        model={family.id}
+        model={activeId ?? family.id}
         onSelectModel={nextModel => controller.select(nextModel, provider.slug)}
         onSetOptions={patch =>
           controller.setOptions(patch, { isActive: isCurrent, model: family.id, provider: provider.slug })

@@ -14,6 +14,14 @@ import {
   toggleModelVisibility
 } from './model-visibility'
 
+it('groups only ACP effort variants, retaining real selectable IDs and provider order', () => {
+  const models = ['gemini-4-neon-high', 'claude-low', 'gemini-4-neon-medium', 'plain']
+  const rows = collapseModelFamilies({ models, slug: 'antigravity-acp' })
+  expect(rows.map(row => row.id)).toEqual(['gemini-4-neon-medium', 'claude-low', 'plain'])
+  expect(rows[0]?.effortModels).toEqual({ high: models[0], medium: models[2] })
+  expect(collapseModelFamilies({ models, slug: 'other' })).toHaveLength(4)
+})
+
 const provider = (slug: string, models: string[]): ModelOptionProvider => ({
   models,
   name: slug,

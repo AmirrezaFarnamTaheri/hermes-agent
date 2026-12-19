@@ -116,6 +116,7 @@ export function resolveFastControl(
 }
 
 interface ModelEditSubmenuProps {
+  effortModels?: Record<string, string>
   /** Whether this model can turn thinking off. False on reasoning-mandatory
    *  routes, whose upstream rejects a disable — the toggle is hidden rather
    *  than offered as a control that silently does nothing. */
@@ -174,7 +175,24 @@ export function ModelEditSubmenu(props: ModelEditSubmenuProps) {
 
 /** The options rows themselves, container-free: the catalog mounts them in a
  *  per-row submenu, the composer's reasoning pill in its own top-level menu. */
-export function ModelOptionsContent({
+export function ModelOptionsContent(props: ModelEditSubmenuProps) {
+  const variants = props.effortModels
+  if (!variants) {return <ModelOptionRows {...props} />}
+  const effort = Object.keys(variants).find(level => variants[level] === props.model)
+  return <ModelOptionRows {...props}
+    canDisableReasoning={false}
+    effort={effort ?? props.defaultEffort}
+    effortLevels={Object.keys(variants)}
+    effortWire={undefined}
+    onSetOptions={patch => {
+      if (!patch.effort) {props.onSetOptions(patch)}
+      else if (variants[patch.effort]) {void props.onSelectModel(variants[patch.effort]!)}
+    }}
+    reasoning
+  />
+}
+
+function ModelOptionRows({
   canDisableReasoning,
   contextControl,
   daybreak,

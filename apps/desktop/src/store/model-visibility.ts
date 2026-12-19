@@ -36,6 +36,8 @@ export const isProviderSentinel = (key: string): boolean => key.endsWith('::')
  *  `id` is the canonical (base) model; `fastId` is the fast variant, `contextId` the
  *  large-context variant, when present. */
 export interface ModelFamily {
+  effortModels?: Record<string, string>
+  displayId?: string
   contextId?: string | null
   fastId: string | null
   id: string
@@ -43,7 +45,31 @@ export interface ModelFamily {
 
 /** Every model id the family row stands for (base first). */
 export function familyModelIds(family: ModelFamily): string[] {
+  if (family.effortModels) {return Object.values(family.effortModels)}
   return [family.id, family.fastId, family.contextId].filter((id): id is string => Boolean(id))
+}
+
+export function acpVariant(provider: string | null | undefined, id: string) {
+  const match = provider === 'antigravity-acp' && /^(.+)-(minimal|low|medium|high|xhigh|max|ultra)$/.exec(id)
+  return match ? { base: match[1]!, effort: match[2]! } : undefined
+}
+
+function acpFamilies(models: readonly string[]): ModelFamily[] {
+  const rows = new Map<string, ModelFamily>()
+  for (const id of models) {
+    const variant = acpVariant('antigravity-acp', id)
+    if (!variant) {
+      rows.set(id, { id, fastId: null })
+      continue
+    }
+    const key = 'effort:' + variant.base
+    const row = rows.get(key) ?? { id, fastId: null, displayId: variant.base, effortModels: {} }
+    const variants: Record<string, string> = row.effortModels!
+    variants[variant.effort] = id
+    row.id = variants.medium ?? row.id
+    rows.set(key, row)
+  }
+  return [...rows.values()]
 }
 
 /** Collapse a provider's model list so a base model and its `…-fast` / `…-900k`
@@ -58,6 +84,10 @@ export function collapseModelFamilies(
 
   if (provider?.slug.toLowerCase() === 'moa') {
     return models.map(id => ({ fastId: null, id }))
+  }
+
+  if (provider?.slug === 'antigravity-acp') {
+    return acpFamilies(models)
   }
 
   const present = new Set(models)
