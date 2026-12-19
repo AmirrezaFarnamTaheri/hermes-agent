@@ -703,7 +703,8 @@ def _model_catalog_sig() -> tuple:
     filtered from it. The manifest moves only when a fetch replaces it (a 304 renews a sidecar and
     leaves the file alone); the OpenRouter list is rebuilt in the background after that, so an open
     picker re-reads twice."""
-    return tuple(sorted((profile, *(_watcher_mtime_ns(root / "cache" / name)
+    return tuple(sorted((profile, _watcher_mtime_ns(root / "provider_models_cache.json"),
+                          *(_watcher_mtime_ns(root / "cache" / name)
                                     for name in ("model_catalog.json", "openrouter_curated_catalog.json")))
                         for profile, root in _watched_profile_homes().items()))
 

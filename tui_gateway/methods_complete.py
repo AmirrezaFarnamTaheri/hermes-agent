@@ -4,6 +4,7 @@ Rebound onto server.py's globals at install time (``method_ctx.bind_module``), s
 bodies reference server globals bare (``_ok``, ``_err``, ``_sessions``, ...).
 """
 
+import threading
 from typing import TYPE_CHECKING
 
 from .method_ctx import HandlerRegistry, bind_module
@@ -330,6 +331,51 @@ def _model_skew_err(rid) -> dict | None:
         "gateway.model.err_skew", boot_rev=boot_rev, disk_rev=disk_rev)))
 
 
+_refresh_lock = threading.Lock()
+_refreshing: set[str] = set()
+
+
+def _picker_refresh(build, ctx, options, *, wait_seconds=4):
+    """Bound live discovery. A late cache write wakes open pickers via model_catalog.changed."""
+    import contextvars
+    import threading
+    from concurrent.futures import Future
+
+    from hermes_constants import hermes_home_key
+
+    home = hermes_home_key()
+    with _refresh_lock:
+        start = home not in _refreshing
+        if start:
+            _refreshing.add(home)
+    if not start:
+        return build(ctx, refresh=False, **options)
+
+    result = Future()
+
+    def refresh():
+        try:
+            result.set_result(build(ctx, refresh=True, **options))
+        except Exception as exc:
+            result.set_exception(exc)
+        finally:
+            with _refresh_lock:
+                _refreshing.discard(home)
+
+    worker = threading.Thread(target=contextvars.copy_context().run, args=(refresh,),
+                              name="model-options-refresh", daemon=True)
+    try:
+        worker.start()
+    except RuntimeError:
+        with _refresh_lock:
+            _refreshing.discard(home)
+        raise
+    try:
+        return result.result(timeout=wait_seconds)
+    except TimeoutError:
+        return build(ctx, refresh=False, **options)
+
+
 @method("model.options")
 @_profile_scoped
 @_catch(5033)
@@ -352,11 +398,14 @@ def _(rid, params: dict) -> dict:
         ctx = session_picker_context(None, session_requested=True, fallback_model=_resolve_model())
     else:
         ctx = _model_picker_context(agent)
-    return _ok(rid, build_model_options_payload(
-        ctx,
+    options = dict(
         explicit_only=bool(params.get("explicit_only")),
         picker_usage=params.get("picker_usage") is True,
-        include_unconfigured=bool(params.get("include_unconfigured")), refresh=bool(params.get("refresh"))))
+        include_unconfigured=bool(params.get("include_unconfigured")),
+    )
+    if params.get("refresh") and not options["picker_usage"]:
+        return _ok(rid, _picker_refresh(build_model_options_payload, ctx, options))
+    return _ok(rid, build_model_options_payload(ctx, refresh=False, **options))
 
 
 @method("model.save_key")

@@ -73,6 +73,7 @@ def test_process_provider_reaches_every_shared_picker(picker_env, monkeypatch):
     assert set(profile.fallback_models) <= set(row["models"])
     assert row["authenticated"]
     response = server._methods["model.options"](1, {"refresh": True})
+    assert "error" not in response, response
     row = next(r for r in response["result"]["providers"] if r["slug"] == profile.name)
     assert set(LIVE) <= set(row["models"])
 
@@ -140,3 +141,37 @@ def test_native_picker_selection_preserves_process_runtime(picker_env, monkeypat
         assert runtime["api_mode"] == profile.api_mode
         assert runtime["base_url"] == profile.base_url
     assert (home / "config.yaml").read_bytes() == config_before
+
+
+def test_slow_refresh_returns_cached_rows_and_coalesces_retries():
+    import threading
+
+    from tui_gateway.methods_complete import _picker_refresh
+
+    release = threading.Event()
+    started = threading.Event()
+    calls = []
+
+    def build(ctx, *, refresh):
+        if refresh:
+            calls.append(ctx)
+            started.set()
+            release.wait(10)
+        return "live" if refresh else "cached"
+
+    try:
+        assert _picker_refresh(build, "owner", {}, wait_seconds=0) == "cached"
+        assert started.wait(5)
+        assert _picker_refresh(build, "owner", {}, wait_seconds=0) == "cached"
+        assert calls == ["owner"]
+    finally:
+        release.set()
+
+
+def test_picker_watcher_detects_late_provider_cache_write(tmp_path, monkeypatch):
+    from tui_gateway import change_watcher
+
+    monkeypatch.setattr(change_watcher, "_watched_profile_homes", lambda: {"owner": tmp_path})
+    before = change_watcher._model_catalog_sig()
+    (tmp_path / "provider_models_cache.json").write_text("{}", encoding="utf-8")
+    assert change_watcher._model_catalog_sig() != before

@@ -799,7 +799,7 @@ export function ModelCatalogMenu({
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>
-      ) : error ? (
+      ) : error && !hasList && !customSlug ? (
         <DropdownMenuItem className={dropdownMenuRow} disabled>
           {error}
         </DropdownMenuItem>
