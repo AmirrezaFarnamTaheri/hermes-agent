@@ -338,6 +338,7 @@ _refreshing: set[str] = set()
 def _picker_refresh(build, ctx, options, *, wait_seconds=4):
     """Bound live discovery. A late cache write wakes open pickers via model_catalog.changed."""
     import contextvars
+    import logging
     import threading
     from concurrent.futures import Future
 
@@ -357,6 +358,7 @@ def _picker_refresh(build, ctx, options, *, wait_seconds=4):
         try:
             result.set_result(build(ctx, refresh=True, **options))
         except Exception as exc:
+            logging.getLogger(__name__).debug("Live model refresh failed", exc_info=True)
             result.set_exception(exc)
         finally:
             with _refresh_lock:
