@@ -138,6 +138,22 @@ async function renderProvidersSettings() {
 }
 
 describe('ProvidersSettings', () => {
+  it('imports distinct keys and retries only the unfinished part without displaying secrets', async () => {
+    getEnvVars.mockResolvedValue({ WIDGET_API_KEY: keyVar({ provider: 'widget', provider_label: 'Widget', is_set: true }) })
+    addProviderKey.mockResolvedValueOnce({ ok: true }).mockRejectedValueOnce(new Error('fixture-two')).mockResolvedValue({ ok: true })
+    render(<ProvidersSettings onClose={vi.fn()} onViewChange={vi.fn()} view="keys" />)
+    fireEvent.click(await screen.findByText('Widget'))
+    fireEvent.click(await screen.findByText('Add another key'))
+    const secret = screen.getByLabelText('Additional Widget API key')
+    fireEvent.change(secret, { target: { value: ' fixture-one, fixture-two,,fixture-one, fixture-three ' } })
+    fireEvent.submit(secret.closest('form')!)
+    await screen.findByText(/2 keys left/)
+    expect(secret.closest('form')?.textContent).not.toContain('fixture-two')
+    fireEvent.submit(secret.closest('form')!)
+    await screen.findByText(/3 keys added/)
+    expect(addProviderKey.mock.calls.map(call => call[1])).toEqual(['fixture-one', 'fixture-two', 'fixture-two', 'fixture-three'])
+  })
+
   it('distinguishes a duplicate key from a newly added credential', async () => {
     getEnvVars.mockResolvedValue({ WIDGET_API_KEY: keyVar({ provider: 'widget', provider_label: 'Widget', is_set: true }) })
     addProviderKey.mockResolvedValue({ ok: true, duplicate: true })

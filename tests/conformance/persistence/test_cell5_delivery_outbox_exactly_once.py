@@ -294,7 +294,9 @@ class Cell:
         if os.name == "nt":
             # Kill the worker directly, not the Windows venv launcher that waits for it.
             python = sys._base_executable
-            env["PYTHONPATH"] += os.pathsep + str(Path(sys.prefix) / "Lib" / "site-packages")
+            # Test environments can include a second managed site via a .pth file.
+            sites = [path for path in sys.path if Path(path).name == "site-packages"]
+            env["PYTHONPATH"] = os.pathsep.join([env["PYTHONPATH"], *sites])
             env["USERPROFILE"] = str(self.home)
         return subprocess.Popen(
             [python, "-c", script], cwd=str(REPO_ROOT), env=env,

@@ -704,8 +704,8 @@ function ConnectedProviderRow({
           <p className="mt-1 text-xs leading-5 text-muted-foreground">{subtitle}</p>
           {showHint && <p className="mt-0.5 text-[0.68rem] leading-5 text-muted-foreground/70">{hint}</p>}
         </RowButton>
-        <div className="flex items-center gap-1 pr-2">
-          {!keyConfigured && (
+        <div className="flex flex-wrap items-center gap-2 pr-2">
+          {!keyConfigured && !provider.cli_login && (
             <Button aria-expanded={accountsOpen} onClick={() => setAccountsOpen(value => !value)} size="sm" type="button" variant="outline">
               Switch account
             </Button>
@@ -1327,43 +1327,71 @@ interface ProviderPoolProps {
 }
 
 function ProviderPool({ connectionId, profile, provider, group }: ProviderPoolProps) {
-  const [state, setState] = useState<'closed' | 'open' | 'saving' | 'saved' | 'duplicate' | 'error'>('closed')
+  const [open, setOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [revision, setRevision] = useState(0)
+  const added = useRef(0)
   const request = useCallback((body: AccountRequest) => manageAccounts(body, { connectionId, profile }), [connectionId, profile])
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const input = event.currentTarget.elements.namedItem('secret') as HTMLInputElement
+    const keys = [...new Set(input.value.split(',').map(key => key.trim()).filter(Boolean))]
+    if (saving) {return}
+    if (!keys.length) {
+      setError('Enter at least one API key.')
+      return
+    }
+    setSaving(true)
+    setError('')
+    let completed = 0
+    try {
+      for (const key of keys) {
+        if (!input.isConnected) {return}
+        const result = await addProviderKey(provider, key, { connectionId, profile })
+        if (!result.ok) {throw new Error('Key not saved')}
+        if (!result.duplicate) {added.current++}
+        completed++
+      }
+      setMessage(added.current ? added.current + (added.current === 1 ? ' key added' : ' keys added') + ' to ' + group.name + '.' : 'Keys already in ' + group.name + '. No changes made.')
+      setOpen(false)
+    } catch {
+      const remaining = keys.slice(completed)
+      input.value = remaining.join(', ')
+      setError(added.current + ' added. ' + remaining.length + (remaining.length === 1 ? ' key left' : ' keys left') + ' to save. Retry to continue.')
+    } finally {
+      if (completed) {
+        setRevision(value => value + 1)
+        setExpanded(true)
+      }
+      setSaving(false)
+    }
+  }
+
   return (
-    <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
-      {state === 'closed' || state === 'saved' || state === 'duplicate' ? (
-        <>
-          <Button onClick={() => setState('open')} size="sm" type="button" variant="outline">Add another key</Button>
-          {state === 'duplicate' && <span role="status">This key is already in {group.name}. No changes made.</span>}
-          {state === 'saved' && <span role="status">Added to the {group.name} key pool.</span>}
-        </>
-      ) : (
-        <form className="flex flex-wrap items-center gap-2" key={JSON.stringify([connectionId, profile, provider])} onSubmit={async event => {
-          event.preventDefault()
-          const input = event.currentTarget.elements.namedItem('secret') as HTMLInputElement
-          const key = input.value.trim()
-          if (!key || state === 'saving') {
-            return
-          }
-          setState('saving')
-          try {
-            const result = await addProviderKey(provider, key, { connectionId, profile })
-            if (!result.ok) {throw new Error('Key not saved')}
-            setRevision(value => value + 1)
-            setExpanded(true)
-            setState(result.duplicate ? 'duplicate' : 'saved')
-          } catch {
-            setState('error')
-          }
-        }}>
-          <label className="grid gap-1 text-sm">Additional API key<input aria-label={`Additional ${group.name} API key`} autoComplete="off" className="rounded-md border bg-background px-3 py-2" disabled={state === 'saving'} name="secret" pattern=".*\S.*" required type="password" /></label>
-          <Button disabled={state === 'saving'} size="sm" type="submit">Add key</Button>
-          <Button disabled={state === 'saving'} onClick={() => setState('closed')} size="sm" type="button" variant="outline">Cancel</Button>
-          {state === 'error' && <span role="alert">Key not saved. Check your connection and try again.</span>}
+    <div className="flex flex-wrap items-center gap-2 px-3 py-3">
+      {open ? (
+        <form className="flex w-full flex-wrap items-end gap-2" onSubmit={submit}>
+          <label className="grid min-w-0 flex-auto gap-1 text-sm">
+            API keys (separate with commas)
+            <input aria-label={`Additional ${group.name} API key`} autoComplete="off" className="min-w-0 rounded-md border bg-background px-3 py-2" disabled={saving} name="secret" required type="password" />
+          </label>
+          <Button disabled={saving} size="sm" type="submit">{saving ? 'Saving…' : 'Save keys'}</Button>
+          <Button disabled={saving} onClick={() => setOpen(false)} size="sm" type="button" variant="outline">Cancel</Button>
+          {error && <span className="w-full" role="alert">{error}</span>}
         </form>
+      ) : (
+        <Button onClick={() => {
+          added.current = 0
+          setMessage('')
+          setError('')
+          setOpen(true)
+        }} size="sm" type="button" variant="outline">Add another key</Button>
       )}
+      {message && <span role="status">{message}</span>}
       <Button aria-expanded={expanded} onClick={() => setExpanded(value => !value)} size="sm" type="button" variant="outline">
         {expanded ? 'Hide key settings' : 'Manage keys and rotation'}
       </Button>

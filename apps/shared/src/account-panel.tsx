@@ -85,14 +85,14 @@ const providerNames: Record<string, string> = {
 function accountName(row: Account) {
   if (row.label === 'device_code') {return 'Device sign-in'}
   if (row.label.endsWith('_API_KEY')) {return 'Environment key'}
-  return row.label
+  return row.label.replace(/^key #/, 'Key #')
 }
 
 function AccountDetails({ row }: { row: Account }) {
   return (
     <div className="account-health-details">
       {row.windows.map((item, index) => (
-        <div key={item.label + index}>
+        <div className="account-window" key={item.label + index}>
           <div className="account-health-line">
             <span>{item.label}{item.scope !== 'account' && ' · ' + item.scope}</span>
             <strong>{Math.round(item.used_percent)}% used</strong>
@@ -101,7 +101,7 @@ function AccountDetails({ row }: { row: Account }) {
           {item.reset_at && <small>Resets {when(item.reset_at)}</small>}
         </div>
       ))}
-      {!row.windows.length && <span>Quota unavailable</span>}
+      {!row.windows.length && row.state !== 'unknown' && row.state !== 'unavailable' && <span>No usage data</span>}
       {row.cooldown_until && <span>Limited until {when(row.cooldown_until)}</span>}
       {Object.entries(row.model_cooldowns).map(([name, until]) => (
         <span key={name}>{name} limited until {when(until)}</span>
@@ -128,12 +128,15 @@ function Routing({ provider, rows, routes, strategies, busy, save }: RoutingProp
   const missing = ids.some(id => !rows.some(row => row.id === id))
   const summary = (key: Role) => {
     const policy = routes[key]
-    const names = policy?.ids.map(id => rows.find(row => row.id === id)?.label ?? 'Unavailable account')
+    const names = policy?.ids.map(id => {
+      const row = rows.find(item => item.id === id)
+      return row ? accountName(row) : 'Unavailable account'
+    })
     const method = policy?.strategy || routes.provider?.strategy || 'fill_first'
     return [names?.length ? names.join(', ') : 'All accounts', method.replaceAll('_', ' ')].join(' · ')
   }
   return (
-    <details>
+    <details className="account-routing">
       <summary>Rotation and load balancing</summary>
       <div aria-label="Saved routing" className="account-routes" role="group">
         <p><strong>Planner</strong> {summary('planner')}</p>
@@ -255,7 +258,7 @@ export function AccountPanel({ request, providerId }: Props) {
   function preferenceButton(row: Account, action: 'switch' | 'undo' | 'clear') {
     const label = { switch: 'Prefer account', undo: 'Undo preference', clear: 'Clear preference' }[action]
     if (action === 'switch' && !['ready', 'unknown'].includes(row.state)) {
-      return <small>Preference is available when this account is ready.</small>
+      return null
     }
     return (
       <button aria-label={(action === 'switch' ? 'Prefer ' : label + ' for ') + row.label}
@@ -272,23 +275,22 @@ export function AccountPanel({ request, providerId }: Props) {
   return (
     <section aria-label="Account health" className="account-health">
       <div className="account-health-line">
-        <strong>Account health</strong>
+        <span>Changes apply to new chats.</span>
         <button disabled={busy} onClick={() => void perform(accounts ? { action: 'refresh' } : { action: 'list' }, accounts ? 4 : 0)} type="button">
           {busy ? 'Checking…' : accounts ? 'Refresh usage' : 'Reload'}
         </button>
       </div>
       <p role="status">{busy && !accounts ? 'Loading accounts…' : notice}</p>
       {accounts?.length === 0 && <p>Sign in or add an API key to manage accounts in this profile.</p>}
-      {!!accounts?.length && <p>Changes apply to new sessions. Current chats keep their account.</p>}
       {accounts && [...new Set([...accounts.map(row => row.provider), ...Object.keys(routing?.routing ?? {})])]
         .filter(provider => !providerId || providerId === provider).map(provider => {
         const rows = accounts.filter(row => row.provider === provider)
         const routes = routing?.routing?.[provider]
         return <section className="account-provider" key={provider}>
-          <div className="account-provider-heading">
+          {!providerId && <div className="account-provider-heading">
             <strong>{providerNames[provider] ?? provider}</strong>
             <small>{rows.length === 1 ? '1 account' : rows.length + ' accounts'}</small>
-          </div>
+          </div>}
           <div className="account-health-grid">
           {rows.map(row => (
           <article key={row.provider + ':' + row.id}>
@@ -320,8 +322,8 @@ export function AccountPanel({ request, providerId }: Props) {
                       quota_group: String(data.get('group') || '').trim() || null })
                   }}>
                   <fieldset disabled={busy}>
+                    <p>Higher weights receive more traffic with weighted rotation. Leave limits blank for no cap. Matching quota groups share limits.</p>
                     <label>Weight <input defaultValue={row.weight} max="100" min="1" name="weight" required type="number" /></label>
-                    <p>Leave limits blank for no cap. Use the same group name to share limits across accounts.</p>
                     <label>Requests/min <input defaultValue={row.rpm_limit ?? ''} min="1" name="rpm" type="number" /></label>
                     <label>Tokens/min <input defaultValue={row.tpm_limit ?? ''} min="1" name="tpm" type="number" /></label>
                     <label>USD/day <input defaultValue={row.daily_budget_usd ?? ''} min="0.000001" name="budget" step="any" type="number" /></label>
