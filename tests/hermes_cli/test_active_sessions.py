@@ -479,13 +479,12 @@ def test_liveness_guard_rejects_unknown_pid_state(tmp_path, monkeypatch):
     assert "unknown-owner" in state_path.read_text(encoding="utf-8")
 
 
-def test_unknown_sibling_liveness_only_fences_its_own_session(tmp_path, monkeypatch):
-    """A desktop (liveness-tracked) claim, release and transfer survive an unrelated
-    sibling whose owner pid exists but whose start time cannot be read (LXC /proc after
-    a backend restart, #113683); the SAME session id still fails closed."""
-    home = tmp_path / ".hermes"
-    monkeypatch.setenv("HERMES_HOME", str(home))
-    state_path = home / "runtime" / "active_sessions.json"
+def _seed_unknown_sibling(state_path, monkeypatch):
+    from gateway import status
+
+    # PID 1 need not exist on Windows. Model a live owner with unreadable start time.
+    original_exists = status._pid_exists
+    monkeypatch.setattr(status, "_pid_exists", lambda pid: pid == 1 or original_exists(pid))
     active_sessions._write_entries(state_path, [{
         "lease_id": "stale-sibling", "session_id": "old-chat", "surface": "desktop",
         "pid": 1, "process_start_time": 1234.5, "track_liveness": True,
@@ -495,6 +494,16 @@ def test_unknown_sibling_liveness_only_fences_its_own_session(tmp_path, monkeypa
         active_sessions, "_process_start_time",
         lambda pid: None if int(pid) == 1 else original_start(pid),
     )
+
+
+def test_unknown_sibling_liveness_only_fences_its_own_session(tmp_path, monkeypatch):
+    """A desktop (liveness-tracked) claim, release and transfer survive an unrelated
+    sibling whose owner pid exists but whose start time cannot be read (LXC /proc after
+    a backend restart, #113683); the SAME session id still fails closed."""
+    home = tmp_path / ".hermes"
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    state_path = home / "runtime" / "active_sessions.json"
+    _seed_unknown_sibling(state_path, monkeypatch)
     assert active_sessions._pid_liveness(1, 1234.5) is None
 
     with pytest.raises(active_sessions.ActiveSessionRegistryError, match="liveness is unknown"):
@@ -520,15 +529,7 @@ def test_unknown_sibling_does_not_block_guarded_release_or_orphan_sweep(tmp_path
     home = tmp_path / ".hermes"
     monkeypatch.setenv("HERMES_HOME", str(home))
     state_path = home / "runtime" / "active_sessions.json"
-    active_sessions._write_entries(state_path, [{
-        "lease_id": "stale-sibling", "session_id": "old-chat", "surface": "desktop",
-        "pid": 1, "process_start_time": 1234.5, "track_liveness": True,
-    }])
-    original_start = active_sessions._process_start_time
-    monkeypatch.setattr(
-        active_sessions, "_process_start_time",
-        lambda pid: None if int(pid) == 1 else original_start(pid),
-    )
+    _seed_unknown_sibling(state_path, monkeypatch)
     lease, message = active_sessions.try_acquire_active_session(
         session_id="new-chat", surface="desktop", config={}, track_liveness=True,
     )

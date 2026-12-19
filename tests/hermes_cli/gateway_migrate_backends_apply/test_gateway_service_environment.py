@@ -7,6 +7,7 @@ as systemd does, on the gateway's side and the old backend's. Follow-up to #1574
 
 from __future__ import annotations
 
+import json
 import subprocess
 
 import pytest
@@ -193,7 +194,7 @@ def _show(env, unset=""):
 def test_unset_environment_is_applied_on_both_sides_before_comparing(home, capsys, monkeypatch, gateway_unit,
                                                                      old, gateway, refused):
     _dotenv(home, _TEMPLATE)
-    old = old.replace("HOME_PIN", f"HERMES_HOME={_installed(home)}")
+    old = old.replace("HOME_PIN", json.dumps(f"HERMES_HOME={_installed(home)}", ensure_ascii=False))
     monkeypatch.setattr(backends_host, "_systemctl",
                         FakeSystemctl("", {"hermes-dashboard.service": old, gateway_unit: gateway}))
 
@@ -202,9 +203,10 @@ def test_unset_environment_is_applied_on_both_sides_before_comparing(home, capsy
     assert (code, bool(_template_blockers(out))) == ((engine.EXIT_BLOCKED, True) if refused else (engine.EXIT_OK, False))
 
 
-def test_a_unit_that_unsets_its_hermes_home_is_not_this_homes(home, capsys, monkeypatch, gateway_unit, tmp_path):
+def test_a_unit_that_unsets_its_hermes_home_is_not_this_homes(home, capsys, monkeypatch, gateway_unit):
     """``Environment=HERMES_HOME=<this home>`` with ``UnsetEnvironment=HERMES_HOME`` runs the account's default home."""
-    old = _show(f"HERMES_HOME={_installed(home)} HOME={tmp_path / 'acct'}", "HERMES_HOME")
+    pin = json.dumps(f"HERMES_HOME={_installed(home)}", ensure_ascii=False)
+    old = _show(f"{pin} HOME=/home/another-account", "HERMES_HOME")
     monkeypatch.setattr(backends_host, "_systemctl",
                         FakeSystemctl("", {"hermes-dashboard.service": old, gateway_unit: _show("")}))
 

@@ -688,8 +688,13 @@ def _linger_note(linger: Optional[bool]) -> str:
         return "  Lingering is on: the gateway starts at boot without anyone logging in."
     if linger is False:
         import getpass
+        try:
+            username = getpass.getuser()
+        except (KeyError, OSError, ImportError):
+            # Missing account metadata must not abort an already completed migration.
+            username = '"$USER"'
         return ("  ⚠ Lingering is OFF: the gateway (like the old backend) starts only when you log in. To serve "
-                f"after a reboot without a login run: sudo loginctl enable-linger {getpass.getuser()}")
+                f"after a reboot without a login run: sudo loginctl enable-linger {username}")
     return "  Lingering state unknown on this host."
 
 

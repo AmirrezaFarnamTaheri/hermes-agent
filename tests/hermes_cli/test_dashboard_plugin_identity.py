@@ -14,6 +14,7 @@ touches an ``IMPORTED`` marker when Python runs it.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import sys
 
 import pytest
@@ -144,7 +145,7 @@ def test_unenabled_plugin_borrowing_a_user_plugins_name_stays_inert(dash):
     assert dash.ping("owner-tool").json() == {"pong": "owner-tool"}
     assert not imported.exists()
     entry = next(p for p in web_server._get_dashboard_plugins() if p["name"] == "owner-tool")
-    assert entry["_dir"].endswith("owner-tool/dashboard")
+    assert Path(entry["_dir"]).parts[-2:] == ("owner-tool", "dashboard")
     assert "owner-tool" in dash.listed()
     rows = dash.hub_rows()
     assert rows["harmless"]["runtime_status"] == "inactive"

@@ -37,7 +37,8 @@ def test_a_multiline_assignment_goes_whole_and_a_look_alike_line_stays(dotenv, m
     assert config.remove_env_value(_KEY) is True
 
     assert dotenv.read_bytes() == ("A=1\n" + _PEM + "B=2\n").encode()
-    assert stat.S_IMODE(dotenv.stat().st_mode) == 0o640
+    if os.name == "posix":
+        assert stat.S_IMODE(dotenv.stat().st_mode) == 0o640
     assert _KEY not in os.environ  # published as removed, as on the line-by-line path
 
 
@@ -97,7 +98,8 @@ def test_a_quoted_name_the_loader_reads_is_removed_whole(dotenv, data):
     assert dotenv.read_bytes() == data.replace(f"'{_KEY}'=old\r\n".encode(), b"").replace(
         f"'{_KEY}'=old\n".encode(), b"")
     assert _KEY not in dotenv_values(dotenv)
-    assert stat.S_IMODE(dotenv.stat().st_mode) == 0o640
+    if os.name == "posix":
+        assert stat.S_IMODE(dotenv.stat().st_mode) == 0o640
 
 
 def test_dashboard_password_removes_its_overrides_through_remove_env_value(dotenv, monkeypatch):

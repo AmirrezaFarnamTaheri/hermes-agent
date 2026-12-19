@@ -434,7 +434,7 @@ class TestClarifyBellOnPrompt:
         cli = _make_cli_stub()
         cli.bell_on_prompt = bell_on_prompt
         out = io.StringIO()
-        with patch("cli.sys.stdout", out), patch(
+        with patch("hermes_cli.terminal_notify.write_tty", out.write), patch(
             "approval.clarify_gateway.resolve_clarify_timeout", return_value=60
         ):
             thread = threading.Thread(

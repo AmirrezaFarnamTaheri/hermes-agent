@@ -93,7 +93,8 @@ def test_a_marked_profiles_container_mode_file_is_not_used(home, tmp_path, monke
     assert not ran.exists() and not handed_over
     _runs_here_again(home)
     _hermes(monkeypatch, "config", "path")
-    assert ran.exists() and Path(handed_over[0][0]).name == program.name and handed_over[0][-2:] == ["config", "path"]
+    assert ran.exists() and Path(Path(handed_over[0][0]).name) == Path(program.name)
+    assert handed_over[0][-2:] == ["config", "path"]
 
 
 @pytest.mark.parametrize("left", ["bytes that are not text", "a folder"])

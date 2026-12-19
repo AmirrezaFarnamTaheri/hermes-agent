@@ -70,8 +70,9 @@ def _live_profile(root: Path, name: str) -> None:
 
 
 def _launch_command(tmp_path, monkeypatch, argv: list[str], *, active_profile: str | None = None) -> list[str]:
-    hermes_root = tmp_path / ".hermes"
-    hermes_root.mkdir()
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    hermes_root = tmp_path / ("hermes" if sys.platform == "win32" else ".hermes")
+    hermes_root.mkdir(exist_ok=True)
     if active_profile and active_profile != "default":
         _live_profile(hermes_root, active_profile)
         (hermes_root / "active_profile").write_text(active_profile + "\n", encoding="utf-8")
@@ -111,6 +112,7 @@ def _launch_command(tmp_path, monkeypatch, argv: list[str], *, active_profile: s
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(subprocess, "run", _run)
+    monkeypatch.setattr("hermes_cli._subprocess_compat.popen_detached", _run)
     with pytest.raises(SystemExit) as exc:
         cli_main.cmd_gui(_ns())
     assert exc.value.code == 0

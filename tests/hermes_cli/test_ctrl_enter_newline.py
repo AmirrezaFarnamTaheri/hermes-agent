@@ -118,7 +118,7 @@ def test_ctrl_j_legacy_submit_when_multiline_shortcuts_disabled():
     )
 
     assert ("enter",) in kb.bound
-    assert ("c-j",) in kb.bound
+    assert (("c-j",) in kb.bound) == (os.name != "nt")
 
 
 def test_backslash_enter_continuation_replaces_marker_with_newline():

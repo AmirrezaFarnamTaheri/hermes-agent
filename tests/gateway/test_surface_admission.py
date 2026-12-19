@@ -151,16 +151,13 @@ def _wait_for(predicate):
     pytest.fail('Timed out waiting for the admitted turn')
 
 
-def test_real_daemon_accepts_hud_and_voice_live_submits_and_notes_the_model(tmp_path, monkeypatch):
+def test_real_daemon_accepts_hud_and_voice_live_submits_and_notes_the_model(tmp_path):
     from speech.voice.live_policy import VOICE_LIVE_TURN_NOTE
 
     root = Path(__file__).resolve().parents[2]
     home, user = tmp_path / 'state', tmp_path / 'user'
     home.mkdir(mode=0o700)
     user.mkdir()
-    monkeypatch.setenv('HERMES_HOME', str(home))
-    monkeypatch.setenv('HOME', str(user))
-    monkeypatch.setenv('USERPROFILE', str(user))
     model = ThreadingHTTPServer(('127.0.0.1', 0), Model)
     model.requests = []
     model.blocked, model.release = threading.Event(), threading.Event()
