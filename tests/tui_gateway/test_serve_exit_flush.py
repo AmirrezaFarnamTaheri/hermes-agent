@@ -124,7 +124,7 @@ def test_ignored_sigint_leaves_terminal_commands_runnable():
             signal.SIGINT: signal.signal(signal.SIGINT, signal.SIG_IGN)}
     try:
         assert server.install_exit_flush_signal_handlers() is True
-        os.kill(os.getpid(), signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)
         time.sleep(0.05)
     finally:
         _restore_signal_state(prev)

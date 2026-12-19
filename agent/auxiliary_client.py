@@ -126,6 +126,7 @@ def aux_probe_mode():
         _aux_probe_state.active = prev
 
 
+from agent.account_routing.roles import role_policy
 from agent.credential_pool import load_pool
 from agent.credential_pool_model_cooldowns import pool_failure_reason
 from agent.credential_pool_plugin import external_process_client_credentials, main_pool_row
@@ -1951,7 +1952,7 @@ def _resolve_nous_runtime_api(
     agent's 401 recovery. ``stale_access_token`` is the bearer that just 401'd; with ``force_refresh``
     it lets the auth store adopt a sibling process's rotation instead of re-POSTing the shared grant."""
     pooled = _resolve_nous_pool_runtime_api(force_refresh=force_refresh)
-    if pooled is not None:
+    if pooled is not None or role_policy("nous").get("ids"):
         return pooled
     try:
         from hermes_cli.auth import resolve_nous_runtime_credentials
@@ -2004,6 +2005,8 @@ def _resolve_xai_oauth_for_aux(model: Optional[str] = None) -> Optional[tuple[st
                     return api_key, base_url
     except Exception as exc:
         logger.debug("Auxiliary xAI OAuth pool credential resolution failed: %s", exc)
+    if role_policy("xai-oauth").get("ids"):
+        return None
     try:
         from hermes_cli.auth import resolve_xai_oauth_runtime_credentials
         creds = resolve_xai_oauth_runtime_credentials()
@@ -2029,6 +2032,8 @@ def _resolve_codex_credential_and_base(model: Optional[str] = None) -> tuple[Opt
             from hermes_cli.auth_codex import _codex_pool_route_base_url
             return token, _codex_pool_route_base_url(_pool_runtime_base_url(entry))
     # No usable pool token: auth.json only (re-selecting could pair another row's key with the default).
+    if role_policy("openai-codex").get("ids"):
+        return None, override or _CODEX_AUX_BASE_URL
     return _read_codex_singleton_token(), override or _CODEX_AUX_BASE_URL
 
 
@@ -2246,6 +2251,8 @@ def _try_openrouter(explicit_api_key: Optional[str | Callable[[], str]] = None, 
             ), or_model
         # Exhausted pool: fall through to OPENROUTER_API_KEY rather than fail.
         logger.debug("Auxiliary client: OpenRouter pool exhausted, trying OPENROUTER_API_KEY")
+    if role_policy("openrouter").get("ids"):
+        return None, None
     or_key = explicit_api_key or _scoped_key_env("OPENROUTER_API_KEY")
     if not or_key:
         _mark_provider_unhealthy(
@@ -2278,7 +2285,7 @@ def _describe_openrouter_unavailable(model: str | None = None) -> str:
 
 
 def _try_nous(vision: bool = False) -> tuple[Optional[OpenAI], Optional[str]]:
-    nous = _read_nous_auth()
+    nous = None if role_policy("nous") else _read_nous_auth()
     runtime = _resolve_nous_runtime_api(force_refresh=False)
     if runtime is None and not nous:
         logger.debug("Auxiliary Nous client unavailable: no Nous authentication found (run: hermes auth).")
@@ -2969,6 +2976,8 @@ def _try_anthropic(explicit_api_key: Optional[str | Callable[[], str]] = None,
     model = _get_aux_model_for_provider("anthropic") or "claude-haiku-4-5-20251001"
     # A model-scoped cooldown spares the key's other models.
     pool_present, entry = _select_pool_entry("anthropic", requested_model or model)  # (False, None) when absent
+    if entry is None and role_policy("anthropic").get("ids"):
+        return None, None
     # Honor config.yaml model.base_url only when provider is anthropic AND the URL is an aux Anthropic
     # target (compatible host or loopback proxy root); a foreign host (Codex, OpenRouter) would 401 every aux call.
     base_url = _pool_runtime_base_url(entry, _ANTHROPIC_DEFAULT_BASE_URL) if pool_present else _ANTHROPIC_DEFAULT_BASE_URL
@@ -3485,7 +3494,13 @@ def _recover_provider_pool(provider: str, exc: Exception, *, failed_api_key: str
         return True
 
     if aux_errors.auth_refresh(verdict):
-        if pool.try_refresh_current() is not None:
+        if role_policy(normalized).get("ids"):
+            if not failed_api_key:
+                return False
+            refreshed = pool.try_refresh_matching(api_key_hint=failed_api_key)
+        else:
+            refreshed = pool.try_refresh_current()
+        if refreshed is not None:
             _evict_cached_clients(normalized)
             return True
         return _rotate(401)
@@ -3624,6 +3639,9 @@ _CREDENTIAL_REFRESHERS: dict[str, Callable[..., bool]] = {
 def _refresh_provider_credentials(provider: str, *, failed_api_key: str = "") -> bool:
     """Refresh short-lived credentials for OAuth-backed auxiliary providers."""
     normalized = _normalize_aux_provider(provider)
+    if role_policy(normalized).get("ids"):
+        # The next recovery rung refreshes the issuing pool row, never the default login.
+        return False
     refresher = _CREDENTIAL_REFRESHERS.get(normalized)
     if refresher is None:
         from providers import get_provider_profile
@@ -4353,10 +4371,14 @@ def _try_main_provider_route(
     if main_chain_label and _is_provider_unhealthy(main_chain_label, health_base_url):
         _log_skip_unhealthy(main_chain_label, base_url=health_base_url)
         return None
-    client, resolved = resolve_provider_client(
-        resolved_provider, main_model, explicit_base_url=explicit_base_url,
-        explicit_api_key=explicit_api_key, api_mode=runtime_api_mode or None,
-    )
+    if role_policy(_normalize_aux_provider(resolved_provider)):
+        client, resolved = _get_cached_client(resolved_provider, main_model, base_url=explicit_base_url,
+                                              api_mode=runtime_api_mode or None)
+    else:
+        client, resolved = resolve_provider_client(
+            resolved_provider, main_model, explicit_base_url=explicit_base_url,
+            explicit_api_key=explicit_api_key, api_mode=runtime_api_mode or None,
+        )
     if client is None:
         return None
     logger.info("Auxiliary auto-detect: using main provider %s (%s)", main_provider, resolved or main_model)
@@ -5762,12 +5784,33 @@ def _get_cached_client(
         base_url, api_key = local
     current_loop = _current_event_loop() if async_mode else None
     runtime = _normalize_main_runtime(main_runtime)
+    # A cached client would skip the planner's next pick and freeze rotation on one account.
+    normalized = _normalize_aux_provider(provider)
+    routed = role_policy(normalized)
+    if routed and not _aux_probe_active():
+        # Subscription builders do their own pick, including endpoint and refresh handling.
+        from hermes_cli.runtime_provider import _is_external_process_provider, choose_pool_key
+
+        selected_key = None
+        native = normalized in {"anthropic", "openai-codex", "openrouter", "nous", "xai-oauth"}
+        if not native and not _is_external_process_provider(normalized):
+            pool = pool_for_aux_provider(provider, normalized, _load_pool_with_credentials, base_url)
+            choice = choose_pool_key(pool, normalized, model=_normalize_resolved_model(model, normalized) if model else None,
+                                     endpoint_url=base_url)
+            if choice is None and routed.get("ids"):
+                return None, None
+            if choice is not None:
+                selected_key = choice.api_key
+        return resolve_provider_client(
+            provider, model, async_mode, explicit_base_url=base_url, explicit_api_key=selected_key,
+            api_mode=api_mode, main_runtime=runtime, is_vision=is_vision, task=task,
+        )
     cache_key = _client_cache_key(
         provider, async_mode=async_mode, base_url=base_url, api_key=api_key, api_mode=api_mode,
         main_runtime=main_runtime, is_vision=is_vision, task=task, model=model,
     )
     with _client_cache_lock:
-        if cache_key in _client_cache:
+        if not routed and cache_key in _client_cache:
             cached_client, cached_default, cached_loop = _client_cache[cache_key]
             loop_ok = not async_mode or (
                 cached_loop is not None and cached_loop is current_loop and not cached_loop.is_closed()

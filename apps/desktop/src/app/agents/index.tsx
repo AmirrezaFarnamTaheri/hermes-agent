@@ -272,6 +272,35 @@ function SubagentTree({ tree }: { tree: SubagentNode[] }) {
   )
 }
 
+function ParallelDurations({ nodes }: { nodes: SubagentNode[] }) {
+  const spans = nodes.flatMap(node => {
+    const start = node.reportedStartMs
+    const duration = node.durationSeconds
+    if (!start || !duration || duration <= 0 || node.status === 'running' || node.status === 'queued') {return []}
+    return [{ id: node.id, goal: node.goal, start, duration }]
+  })
+  if (spans.length < 2) {return null}
+  const first = Math.min(...spans.map(span => span.start))
+  const elapsed = Math.max(...spans.map(span => (span.start - first) / 1000 + span.duration))
+  return (
+    <details>
+      <summary className="cursor-pointer text-xs">Worker timing · {elapsed.toFixed(1)}s observed span</summary>
+      {spans.map(span => (
+        <div className="grid grid-cols-[1fr_2fr_auto] items-center gap-2 text-xs" key={span.id}>
+          <span className="truncate" title={span.goal}>{span.goal}</span>
+          <div className="bg-muted h-1.5">
+            <div className="bg-primary h-full" style={{
+              marginLeft: ((span.start - first) / (10 * elapsed)) + '%',
+              width: (100 * span.duration / elapsed) + '%'
+            }} />
+          </div>
+          <span>{span.duration.toFixed(1)}s</span>
+        </div>
+      ))}
+    </details>
+  )
+}
+
 function DelegationGroup({ group, nowMs }: { group: RootGroup; nowMs: number }) {
   const { t } = useI18n()
 
@@ -289,6 +318,7 @@ function DelegationGroup({ group, nowMs }: { group: RootGroup; nowMs: number }) 
         {activeWorkers > 0 ? <span className="text-primary/85"> · {t.agents.workersActive(activeWorkers)}</span> : null}
       </p>
       <div className="grid min-w-0 gap-4">
+        <ParallelDurations nodes={group.nodes} />
         {group.nodes.map(node => (
           <SubagentRow key={node.id} node={node} nowMs={nowMs} />
         ))}
@@ -353,6 +383,7 @@ export function SubagentRow({ node, depth = 0, nowMs }: { node: SubagentNode; de
 
   const subtitle = [
     node.model,
+    typeof node.costUsd === 'number' ? formatCost(node.costUsd) : '',
     fmtDuration(durationSeconds, t.agents),
     node.toolCount ? t.agents.toolsCount(node.toolCount) : '',
     fmtTokens((node.inputTokens ?? 0) + (node.outputTokens ?? 0), t.agents),
@@ -413,8 +444,9 @@ export function SubagentRow({ node, depth = 0, nowMs }: { node: SubagentNode; de
         </div>
       ) : null}
 
-      {node.children.length > 0 ? (
+      {open && node.children.length > 0 ? (
         <div className="grid min-w-0 gap-3 pl-6">
+          <ParallelDurations nodes={node.children} />
           {node.children.map(child => (
             <SubagentRow depth={depth + 1} key={child.id} node={child} nowMs={nowMs} />
           ))}

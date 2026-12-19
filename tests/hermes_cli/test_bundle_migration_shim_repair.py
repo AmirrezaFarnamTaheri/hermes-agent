@@ -72,6 +72,7 @@ def test_locked_windows_cmd_stays_failed_then_unlocked_retry_cleans(env, monkeyp
     assert third.ok is True and third.status == "nothing_to_migrate"
 
 
+@pytest.mark.require_symlinks
 def test_healthy_launchers_and_bundle_links_are_never_removed(env):
     tmp_path, fake_home, home = env
     kept_checkout = tmp_path / "kept-checkout"
@@ -92,6 +93,7 @@ def test_healthy_launchers_and_bundle_links_are_never_removed(env):
     assert (local_bin / "hermes").is_symlink() and (local_bin / "hermes-acp").is_symlink()
 
 
+@pytest.mark.require_symlinks
 def test_dangling_posix_source_link_is_removed_but_healthy_one_kept(env):
     tmp_path, fake_home, home = env
     local_bin = fake_home / ".local" / "bin"
@@ -130,6 +132,7 @@ def _inspect(tmp_path: Path, home: Path, monkeypatch, platform="linux"):
     return inspect_source_install(home, running_bundle_root=bundle, platform=platform).to_dict()
 
 
+@pytest.mark.require_symlinks
 @pytest.mark.parametrize("case", ["active_unrelated_root_missing_venv", "missing_unrelated_root", "retained_checkout"])
 def test_unmanaged_or_retained_targets_are_never_repaired(case, env, monkeypatch):
     tmp_path, fake_home, home = env
@@ -150,6 +153,7 @@ def test_unmanaged_or_retained_targets_are_never_repaired(case, env, monkeypatch
     assert shim.is_symlink() and os.readlink(shim) == str(root / "venv" / "bin" / "hermes")
 
 
+@pytest.mark.require_symlinks
 @pytest.mark.parametrize("venv", ["venv", ".venv"])
 def test_managed_missing_target_is_reported_repairable_and_removed(env, monkeypatch, venv):
     tmp_path, fake_home, home = env
@@ -162,6 +166,7 @@ def test_managed_missing_target_is_reported_repairable_and_removed(env, monkeypa
     assert _inspect(tmp_path, home, monkeypatch)["repairable_shims"] == []
 
 
+@pytest.mark.require_symlinks
 def test_ownership_requires_own_user_folder(env, tmp_path):
     from hermes_cli.bundle_migration.launchers import is_repairable_managed_shim
 
@@ -179,6 +184,7 @@ def test_ownership_requires_own_user_folder(env, tmp_path):
     assert (other_bin / "hermes").is_symlink()
 
 
+@pytest.mark.require_symlinks
 def test_unlink_revalidates_ownership(env):
     from hermes_cli.bundle_migration.shim_repair import _unlink_stale_shim
 
@@ -189,6 +195,7 @@ def test_unlink_revalidates_ownership(env):
     assert shim.is_symlink()
 
 
+@pytest.mark.require_symlinks
 def test_unavailable_secondary_cli_does_not_block_main_cli(env):
     _, fake_home, home = env
     local_bin = fake_home / ".local" / "bin"
@@ -261,6 +268,7 @@ def test_windows_availability_requires_own_package_alias(monkeypatch, tmp_path):
     assert seen[-1].endswith(r"WindowsApps\Nous.Hermes_abc123\hermes-canary.exe")
 
 
+@pytest.mark.platforms("linux", "macos")
 def test_posix_availability_requires_running_payload_launcher(monkeypatch, tmp_path):
     import pm.environments as pm_env
     from hermes_cli.bundle_migration.shim_repair import bundled_cli_unavailable_reason
@@ -421,7 +429,7 @@ def test_commented_managed_path_in_working_custom_wrapper_is_never_repaired(env,
     shim = fake_home / ".local" / "bin" / "hermes"
     shim.parent.mkdir(parents=True)
     body = f'#!/bin/sh\n# exec {home}/hermes-agent/.hermes/bin/hermes "$@"\nexec {working} --profile work "$@"\n'
-    shim.write_text(body, encoding="utf-8")
+    shim.write_bytes(body.encode())
     shim.chmod(0o755)
     payload_bin = _payload_command(tmp_path).parent
 
@@ -433,6 +441,7 @@ def test_commented_managed_path_in_working_custom_wrapper_is_never_repaired(env,
 
 
 @pytest.mark.parametrize("entry", [".hermes/bin/hermes", "venv/bin/hermes", "venv/bin/python"])
+@pytest.mark.require_symlinks
 def test_real_managed_wrapper_is_replaced_by_bundled_command(env, monkeypatch, entry):
     tmp_path, fake_home, home = env
     shim = fake_home / ".local" / "bin" / "hermes"
@@ -452,6 +461,7 @@ def test_real_managed_wrapper_is_replaced_by_bundled_command(env, monkeypatch, e
     assert shim.is_symlink() and os.readlink(shim) == str(command) and os.access(shim, os.X_OK)
 
 
+@pytest.mark.require_symlinks
 def test_failed_staging_keeps_stale_launcher_then_retry_replaces_it(env, monkeypatch):
     import hermes_cli.bundle_migration.shim_repair as repair_mod
 
@@ -480,6 +490,7 @@ def test_failed_staging_keeps_stale_launcher_then_retry_replaces_it(env, monkeyp
     assert _repair_posix(home, command.parent).status == "nothing_to_migrate"
 
 
+@pytest.mark.require_symlinks
 def test_non_executable_bundled_command_fails_closed(env, tmp_path):
     _, fake_home, home = env
     shim = _link(fake_home / ".local" / "bin", "hermes", home / "hermes-agent" / "venv" / "bin" / "hermes")

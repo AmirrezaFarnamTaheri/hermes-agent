@@ -2,7 +2,17 @@ import './account-panel.css'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-interface Account {
+interface Limits {
+  performance?: { ewma_ttft_ms?: number, ewma_latency_ms?: number, ewma_tps?: number }
+  weight?: number
+  rpm_limit?: number | null
+  tpm_limit?: number | null
+  daily_budget_usd?: number | null
+  quota_group?: string | null
+}
+
+interface Account extends Limits {
+  removable_key?: boolean
   active: boolean
   can_undo: boolean
   preferred_id: string | null
@@ -20,14 +30,26 @@ interface Account {
   windows: { label: string; reset_at: number | null; scope: string; used_percent: number }[]
 }
 
-export interface AccountRequest {
-  action: 'list' | 'refresh' | 'switch' | 'undo' | 'clear'
+type Role = 'provider' | 'planner' | 'executor'
+interface Policy {
+  strategy: string
+  ids: string[]
+}
+type Routes = Partial<Record<Role, Policy>>
+
+export interface AccountRequest extends Limits {
+  role?: Role
+  strategy?: string
+  ids?: string[]
+  action: 'list' | 'refresh' | 'switch' | 'undo' | 'clear' | 'routing' | 'limits' | 'remove_key'
   provider?: string
   account_id?: string
   expected_id?: string | null
 }
 
 export interface AccountResponse {
+  strategies?: Record<string, string>
+  routing?: Record<string, Routes>
   accounts?: Account[]
   history?: { provider: string; action: string; at: number }[]
   message?: string
@@ -36,6 +58,7 @@ export interface AccountResponse {
 }
 
 interface Props {
+  providerId?: string
   request: (body: AccountRequest) => Promise<AccountResponse>
 }
 
@@ -67,8 +90,70 @@ function AccountDetails({ row }: { row: Account }) {
   )
 }
 
-export function AccountPanel({ request }: Props) {
+interface RoutingProps {
+  provider: string
+  rows: Account[]
+  routes: Routes
+  strategies: Record<string, string>
+  busy: boolean
+  save: (request: AccountRequest) => void
+}
+
+function Routing({ provider, rows, routes, strategies, busy, save }: RoutingProps) {
+  const [role, setRole] = useState<Role>('provider')
+  const [draft, setDraft] = useState<Policy>()
+  const { strategy, ids } = draft ?? routes[role] ?? { strategy: '', ids: [] }
+  const missing = ids.some(id => !rows.some(row => row.id === id))
+  const summary = (key: Role) => {
+    const policy = routes[key]
+    const names = policy?.ids.map(id => rows.find(row => row.id === id)?.label ?? 'Unavailable account')
+    const method = policy?.strategy || routes.provider?.strategy || 'fill_first'
+    return [names?.length ? names.join(', ') : 'All accounts', method.replaceAll('_', ' ')].join(' · ')
+  }
+  return (
+    <details>
+      <summary>{provider} · Rotation and load balancing</summary>
+      <p>Planner · {summary('planner')}</p>
+      <p>Executor · {summary('executor')}</p>
+      <fieldset disabled={busy}>
+        <label>Apply to{' '}
+          <select onChange={event => {
+            setRole(event.target.value as Role)
+            setDraft(undefined)
+          }} value={role}>
+            <option value="provider">Provider default</option>
+            <option value="planner">Planner</option>
+            <option value="executor">Executor</option>
+          </select>
+        </label>{' '}
+        <label>Strategy{' '}
+          <select onChange={event => setDraft({ ids, strategy: event.target.value })} value={strategy}>
+            {role !== 'provider' && <option value="">Provider default</option>}
+            {Object.keys(strategies).map(key => <option key={key} value={key}>{key.replaceAll('_', ' ')}</option>)}
+          </select>
+        </label>
+        <p>{strategies[strategy || routes.provider?.strategy || '']}</p>
+        {role === 'provider' && rows.some(row => row.preferred) && <p>A preferred account takes priority over rotation.</p>}
+        {role !== 'provider' && <>
+          <p>Leave all unchecked to use the whole pool. Role choices override account preference.</p>
+          {rows.map(row => <label key={row.id} style={{ display: 'block' }}>
+            <input checked={ids.includes(row.id)} onChange={event => setDraft({
+              strategy, ids: event.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id)
+            })} type="checkbox" /> {row.label} · {row.state}
+          </label>)}
+          {missing && <p role="alert">A selected account changed. Reset and select again.</p>}
+          <button onClick={() => setDraft({ strategy: '', ids: [] })} type="button">Reset to provider</button>
+        </>}
+        <button disabled={!draft || missing} onClick={() => save({ action: 'routing', provider, role, strategy, ids })}
+          type="button">Save routing</button>
+      </fieldset>
+    </details>
+  )
+}
+
+export function AccountPanel({ request, providerId }: Props) {
   const [history, setHistory] = useState<AccountResponse['history']>()
+  const [routing, setRouting] = useState<AccountResponse>()
   const [accounts, setAccounts] = useState<Account[]>()
   const [busy, setBusy] = useState(true)
   const [notice, setNotice] = useState('')
@@ -91,14 +176,19 @@ export function AccountPanel({ request }: Props) {
         setNotice(result.message ?? 'Preference saved locally.')
         result = await request({ action: 'list' })
         if (token !== sequence.current) {return}
+      } else if (body.action === 'remove_key') {
+        setNotice('Key removed. Review role selections that used it.')
+      } else if (body.action === 'routing' || body.action === 'limits') {
+        setNotice('Routing saved for future selections in this profile.')
       } else if (body.action === 'refresh') {
         setNotice(result.refresh_started ? 'Checking supported accounts…' : 'Showing available readings.')
       } else if (!polls) {
         setNotice('')
       }
       if (!Array.isArray(result.accounts)) {throw new Error('Missing inventory')}
-      setHistory(result.history)
-      setAccounts(result.accounts)
+      setRouting(result)
+      setHistory(result.history?.filter(event => !providerId || event.provider === providerId))
+      setAccounts(result.accounts.filter(row => !providerId || row.provider === providerId))
       if (polls > 0 && (body.action === 'list' || result.refresh_started)) {
         timer.current = setTimeout(() => void execute({ action: 'list' }, polls - 1), 3000)
       }
@@ -111,7 +201,7 @@ export function AccountPanel({ request }: Props) {
     } finally {
       if (token === sequence.current) {setBusy(false)}
     }
-  }, [request])
+  }, [request, providerId])
 
   const cancel = useCallback(() => {
     sequence.current++
@@ -157,6 +247,12 @@ export function AccountPanel({ request }: Props) {
       <p role="status">{notice}</p>
       {accounts?.length === 0 && <p>No pooled accounts in this profile.</p>}
       {!!accounts?.length && <p>Preferences apply to future selections. Current sessions keep their credentials.</p>}
+      {routing?.strategies && accounts && Object.keys(routing.routing ?? {}).filter(provider => !providerId || providerId === provider).map(provider => {
+        const routes = routing.routing?.[provider]
+        return routes && <Routing busy={busy} key={provider + JSON.stringify(routes)} provider={provider}
+          routes={routes} rows={accounts.filter(row => row.provider === provider)}
+          save={perform} strategies={routing.strategies ?? {}} />
+      })}
       <div className="account-health-grid">
         {accounts?.map(row => (
           <article key={row.provider + ':' + row.id}>
@@ -167,6 +263,45 @@ export function AccountPanel({ request }: Props) {
             </div>
             {row.preferred && <strong>{row.active ? 'Preferred' : 'Preference unavailable'}</strong>}
             <AccountDetails row={row} />
+            {row.removable_key && <details>
+              <summary>Remove key</summary>
+              <p>Remove {row.label} from this profile? Roles using only this key will need another selection.</p>
+              <button disabled={busy} onClick={() => void perform({
+                action: 'remove_key', provider: row.provider, account_id: row.id
+              })} type="button">Confirm removal</button>
+            </details>}
+            {row.performance && Object.keys(row.performance).length > 0 && (
+              <p>Recent averages · {[
+                row.performance.ewma_ttft_ms != null && `First token ${Math.round(row.performance.ewma_ttft_ms)} ms`,
+                row.performance.ewma_latency_ms != null && `Response ${Math.round(row.performance.ewma_latency_ms)} ms`,
+                row.performance.ewma_tps != null && `${row.performance.ewma_tps.toFixed(1)} tokens/s`
+              ].filter(Boolean).join(' · ')}</p>
+            )}
+            {routing?.strategies && row.weight !== undefined && (
+              <details>
+                <summary>Weight and limits</summary>
+                <form key={JSON.stringify([row.weight, row.rpm_limit, row.tpm_limit, row.daily_budget_usd, row.quota_group])}
+                  onSubmit={event => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    const data = new FormData(event.currentTarget)
+                    void perform({ action: 'limits', provider: row.provider, account_id: row.id,
+                      weight: Number(data.get('weight')), rpm_limit: Number(data.get('rpm')) || null,
+                      tpm_limit: Number(data.get('tpm')) || null, daily_budget_usd: Number(data.get('budget')) || null,
+                      quota_group: String(data.get('group') || '').trim() || null })
+                  }}>
+                  <fieldset disabled={busy}>
+                    <label>Weight <input defaultValue={row.weight} max="100" min="1" name="weight" required type="number" /></label>
+                    <p>Blank limits remove the cap. Accounts in the same quota group share limits.</p>
+                    <label>Requests/min <input defaultValue={row.rpm_limit ?? ''} min="1" name="rpm" type="number" /></label>
+                    <label>Tokens/min <input defaultValue={row.tpm_limit ?? ''} min="1" name="tpm" type="number" /></label>
+                    <label>USD/day <input defaultValue={row.daily_budget_usd ?? ''} min="0.000001" name="budget" step="any" type="number" /></label>
+                    <label>Quota group <input defaultValue={row.quota_group ?? ''} maxLength={64} name="group" pattern={String.raw`[A-Za-z0-9._:@\/\-]+`} title="Letters, digits, dot, underscore, colon, @, slash or hyphen" /></label>
+                    <button type="submit">Save limits</button>
+                  </fieldset>
+                </form>
+              </details>
+            )}
             <div className={confirm?.row === row ? undefined : 'account-health-line'} hidden={confirm?.row === row}>
               {row.can_undo && (row.preferred || !row.preferred_id) && preferenceButton(row, 'undo')}
               {preferenceButton(row, row.preferred ? 'clear' : 'switch')}

@@ -53,7 +53,11 @@ def host_dir(tmp_path):
     return path
 
 
-@pytest.mark.parametrize("name", [name for name, _ in conformance.checks()])
+@pytest.mark.parametrize("name", [
+    pytest.param(name, marks=pytest.mark.require_symlinks)
+    if name == "file_tools_never_touch_host" else name
+    for name, _ in conformance.checks()
+])
 def test_conformance(name, provider, host_dir):
     check = dict(conformance.checks())[name]
     if name in ("file_tools_never_touch_host", "media_never_read_on_host"):
@@ -74,6 +78,7 @@ def test_same_agent_in_another_tenant_gets_its_own_sandbox(provider):
     conformance.check_tools_address_own_sandbox(provider, A, OTHER_TENANT_A)
 
 
+@pytest.mark.require_symlinks
 def test_a_hosted_scope_with_a_host_backend_runs_nothing_here(provider, monkeypatch, host_dir):
     monkeypatch.setenv("TERMINAL_ENV", "local")
     conformance.check_host_backend_refused(A, host_dir)

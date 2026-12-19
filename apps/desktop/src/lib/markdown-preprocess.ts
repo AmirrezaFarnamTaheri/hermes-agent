@@ -814,6 +814,29 @@ function collectSourceListIds(text: string, onSource?: (ids: string, line: strin
   return ids
 }
 
+/** Excerpts are from the answer, never fetched or presented as source verification. */
+export function citationContexts(text: string, ids: ReadonlySet<string>) {
+  const contexts: { line: number; excerpt: string }[] = []
+  let fenced = false
+  let lineNumber = 0
+  for (const line of text.split('\n')) {
+    lineNumber++
+    if (FENCE_TOGGLE_RE.test(line)) {
+      fenced = !fenced
+      continue
+    }
+    if (fenced) {continue}
+    if (SOURCES_HEADER_RE.test(line)) {break}
+    for (const match of line.matchAll(CITATION_MARKER_RE)) {
+      if (!match[0].slice(1, -1).split(',').some(id => ids.has(id.trim()))) {continue}
+      const start = Math.max(0, match.index - 120)
+      const end = match.index + match[0].length + 60
+      contexts.push({ line: lineNumber, excerpt: line.slice(start, end).trim() })
+    }
+  }
+  return contexts
+}
+
 export function listedSources(text: string) {
   const sources = new Map<string, Set<string>>()
   if (/sources/i.test(text)) {

@@ -245,6 +245,7 @@ def test_custom_platform_plugin_names_are_counted_not_printed(pii_home):
         platform_registry.unregister(private)
 
 
+@pytest.mark.require_symlinks
 def test_symlinked_source_outside_the_package_does_not_vouch_for_a_class(
         tmp_path, monkeypatch):
     """A module file symlinked out of a known package (or a star-import sibling that is) can hold

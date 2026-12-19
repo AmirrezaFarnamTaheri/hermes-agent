@@ -6,6 +6,7 @@ import fnmatch
 import json
 import os
 import shlex
+from pathlib import Path
 import socket
 import subprocess
 import sys
@@ -64,7 +65,7 @@ class _FakeFileRpcEnvironment:
             pattern = os.path.normpath(parts[2])
             directory, filename = os.path.split(pattern)
             paths = sorted(
-                os.path.join(directory, name)
+                (Path(directory) / name).as_posix()
                 for name in os.listdir(directory)
                 if fnmatch.fnmatch(name, filename)
             )
@@ -185,7 +186,7 @@ class TestSandboxRpcAuthorization(unittest.TestCase):
         stop_event = threading.Event()
 
         with tempfile.TemporaryDirectory(prefix="hermes-rpc-") as temp_dir:
-            rpc_dir = os.path.join(temp_dir, "rpc")
+            rpc_dir = (Path(temp_dir) / "rpc").as_posix()
             os.mkdir(rpc_dir)
             env = _FakeFileRpcEnvironment(rpc_dir)
 

@@ -108,6 +108,8 @@ class FakeHost:
 @pytest.fixture
 def host(monkeypatch, tmp_path):
     fake = FakeHost()
+    monkeypatch.setattr("hermes_cli.dashboard_procs._iter_process_table",
+                        lambda: [(pid, shlex.join(argv)) for pid, (_, argv) in fake.procs.items()])
     monkeypatch.setattr(subprocess, "run", fake.run)
     monkeypatch.setattr(main_dashboard, "_pid_unified_cgroup_entries",
                         lambda pid: iter([fake.cgroups[pid]] if pid in fake.cgroups else []))
@@ -180,6 +182,7 @@ def test_systemd_units_by_mainpid_with_scope_path_and_nix_detection(host, no_wri
     assert any("hermes-web.service" in n for n in web.notes)
 
 
+@pytest.mark.platforms("linux")
 def test_cgroup_without_mainpid_is_not_claimed_by_the_unit(host, no_writes):
     """A dashboard started from a shell inside some unit's cgroup is not that unit's backend."""
     host.proc(4201, _argv("dashboard", "--port", "9119"), ppid=4200,

@@ -89,6 +89,8 @@ def test_exec_schtasks_round_trips_non_ascii_task_argument_live(monkeypatch):
         capture_output=True, timeout=30,
         check=False,
     )
+    if created.returncode and b"access is denied" in created.stderr.lower():
+        pytest.skip("ONLOGON registration requires an elevated Windows test runner")
     assert created.returncode == 0, created.stderr
     try:
         code, out, _err = gateway_windows._exec_schtasks(["/Query", "/TN", task, "/XML"])

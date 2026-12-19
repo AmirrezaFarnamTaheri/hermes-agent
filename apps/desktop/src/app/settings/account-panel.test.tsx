@@ -10,7 +10,7 @@ function inventory(preferred: boolean): AccountResponse {
       active: preferred, can_undo: preferred, checked_at: 1700000000, cooldown_until: null,
       expires_at: null, id: 'target', label: 'Research', model_cooldowns: {}, plan: 'Pro',
       preferred, preferred_id: preferred ? 'target' : null, provider: 'openai-codex',
-      stale: true, state: 'ready',
+      stale: true, state: 'ready', performance: { ewma_ttft_ms: 324.6, ewma_tps: 23.41 },
       windows: [{ label: 'Weekly', reset_at: null, scope: 'account', used_percent: 36 }]
     }]
   }
@@ -27,6 +27,7 @@ it('confirms preferences against the last observed value and reads back after un
   })
   render(<AccountPanel request={request} />)
   expect(await screen.findByText('36% used')).toBeTruthy()
+  expect(screen.getByText(/First token 325 ms · 23.4 tokens/)).toBeTruthy()
   expect(screen.getByText(/Stale reading/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Prefer Research' }))
   expect(request).toHaveBeenCalledTimes(1)
@@ -81,4 +82,19 @@ it('drops pending confirmation on profile change and hides stale data on failed 
   expect(screen.queryByText('Research')).toBeNull()
   expect(screen.queryByText('private data')).toBeNull()
   expect(request).toHaveBeenCalledTimes(1)
+})
+
+it('uses advertised strategies and scopes a saved selection to the planner', async () => {
+  const result = { ...inventory(false), strategies: { least_inflight: 'Lowest load' },
+    routing: { 'openai-codex': { provider: { ids: [], strategy: 'least_inflight' } } } }
+  const request = vi.fn(async (_body: AccountRequest) => result)
+  render(<AccountPanel request={request} />)
+  fireEvent.click(await screen.findByText(/Rotation and load balancing/))
+  fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'planner' } })
+  fireEvent.change(screen.getByLabelText('Strategy'), { target: { value: 'least_inflight' } })
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(screen.getByText('Save routing'))
+  expect(request).toHaveBeenLastCalledWith({ action: 'routing', provider: 'openai-codex',
+    ids: ['target'], role: 'planner', strategy: 'least_inflight' })
+  await screen.findByText(/Routing saved/)
 })

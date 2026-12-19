@@ -83,7 +83,7 @@ def normalize_hermes_home_env() -> None:
         return
     expanded = os.path.expanduser(os.path.expandvars(raw.strip()))
     if expanded != raw:
-        os.environ["HERMES_HOME"] = expanded
+        os.environ["HERMES_HOME"] = os.path.normpath(expanded) if os.name == "nt" else expanded
 
 
 def _realpath_or_self(path: str) -> str:

@@ -75,7 +75,7 @@ def test_the_pre_wscript_task_of_this_home_is_logon_only(case, tmp_path):
     ("with_arguments", "service_identity_unverified", "not wscript.exe"),
     ("relative", "service_identity_unverified", "not wscript.exe"),
     ("no_task_name", "service_identity_unverified", "not wscript.exe"),
-    ("renamed_link", "service_identity_unverified", "not wscript.exe"),
+    pytest.param("renamed_link", "service_identity_unverified", "not wscript.exe", marks=pytest.mark.require_symlinks),
     ("unmatched_quote", "service_identity_unverified", "not wscript.exe"),
     # A task Task Scheduler can start or restart on its own is not login persistence.
     ("time_trigger", "service_identity_unverified", "not wscript.exe"),

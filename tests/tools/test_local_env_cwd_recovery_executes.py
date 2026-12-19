@@ -9,11 +9,14 @@ drive a real bash so the wrapper's own ``cd`` is the thing under test.
 
 import json
 import os
+from pathlib import Path
 import shutil
 
 import pytest
 
 from terminal_backends.local import LocalEnvironment
+
+_PWD = "pwd -W" if os.name == "nt" else "pwd"
 
 
 def test_dead_cwd_runs_in_fallback_and_reports_it_once(tmp_path):
@@ -26,17 +29,17 @@ def test_dead_cwd_runs_in_fallback_and_reports_it_once(tmp_path):
     try:
         shutil.rmtree(doomed)
 
-        first = env.execute("pwd", timeout=30, allow_cwd_fallback=True)
+        first = env.execute(_PWD, timeout=30, allow_cwd_fallback=True)
         assert first["returncode"] == 0, first["output"]
-        assert first["output"].strip() == str(tmp_path)
+        assert Path(first["output"].strip()) == tmp_path
         assert first["cwd_fallback"] == {"requested": str(doomed), "used": str(tmp_path)}
 
-        explicit = env.execute("pwd", cwd=str(doomed), timeout=30, allow_cwd_fallback=True)
+        explicit = env.execute(_PWD, cwd=str(doomed), timeout=30, allow_cwd_fallback=True)
         assert explicit["returncode"] == 0, explicit["output"]
         assert explicit["cwd_fallback"]["requested"] == str(doomed)
 
         env.cwd = str(doomed)  # a stale env cwd must not taint a command given a live one
-        healthy = env.execute("pwd", cwd=str(tmp_path), timeout=30, allow_cwd_fallback=True)
+        healthy = env.execute(_PWD, cwd=str(tmp_path), timeout=30, allow_cwd_fallback=True)
         assert healthy["returncode"] == 0 and "cwd_fallback" not in healthy
     finally:
         env.cleanup()
@@ -54,19 +57,19 @@ def test_terminal_tool_recovers_a_dead_session_cwd_with_a_model_notice(tmp_path,
     monkeypatch.setenv("TERMINAL_CWD", str(sub))
     task = "dead-cwd-notice"
     try:
-        assert json.loads(terminal_tool(command="pwd", task_id=task))["output"].strip() == str(sub)
+        assert Path(json.loads(terminal_tool(command=_PWD, task_id=task))["output"].strip()) == sub
         # A relative workdir resolves against the session cwd, as bash's ``cd`` does — not this
         # process's cwd: a real one runs there unflagged, a typo is refused.
         (sub / "inner").mkdir()
-        relative = json.loads(terminal_tool(command="pwd", workdir="inner", task_id=task))
-        assert relative["output"].strip() == str(sub / "inner") and "cwd_fallback" not in relative
+        relative = json.loads(terminal_tool(command=_PWD, workdir="inner", task_id=task))
+        assert Path(relative["output"].strip()) == sub / "inner" and "cwd_fallback" not in relative
         typo = json.loads(terminal_tool(command="touch marker", workdir="typo", task_id=task))
         assert typo["exit_code"] == 126 and "did not run" in typo["error"], typo
         shutil.rmtree(sub)
 
-        recovered = json.loads(terminal_tool(command="pwd", task_id=task))
+        recovered = json.loads(terminal_tool(command=_PWD, task_id=task))
         assert recovered["exit_code"] == 0, recovered
-        assert recovered["output"].strip() == str(sub.parent)
+        assert Path(recovered["output"].strip()) == sub.parent
         assert str(sub) in recovered["cwd_fallback"] and str(sub.parent) in recovered["cwd_fallback"]
 
         # A workdir the model names itself never falls back: a typo must not run one level up.
@@ -74,7 +77,7 @@ def test_terminal_tool_recovers_a_dead_session_cwd_with_a_model_notice(tmp_path,
         assert refused["exit_code"] == 126 and "did not run" in refused["error"], refused
         assert not (sub.parent / "marker").exists()
 
-        healed = json.loads(terminal_tool(command="pwd", task_id=task))
+        healed = json.loads(terminal_tool(command=_PWD, task_id=task))
         assert healed["exit_code"] == 0 and "cwd_fallback" not in healed
         assert os.path.isdir(healed["output"].strip())
     finally:

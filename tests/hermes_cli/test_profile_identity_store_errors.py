@@ -1,6 +1,7 @@
 """The rename and delete warnings name the error the store raised underneath: the SQLite error for a store failure,
 ``ValueError`` for an identity collision, the classes ``hermes profile rename`` and ``delete`` print."""
 import json
+import os
 import sqlite3
 from pathlib import Path
 
@@ -32,7 +33,7 @@ def test_rename_warning_names_the_sqlite_error(root, monkeypatch, capsys):
     monkeypatch.setattr(SQLiteProfileIdentityRepository, "rekey_profile", _disk_io_error)
 
     assert _migrate_profile_identity("old", "new", False) is False
-    assert (f"identity migration failed for {root / 'state.db'}: OperationalError: disk I/O error"
+    assert (f"identity migration failed for {os.path.normcase(root / 'state.db')}: OperationalError: disk I/O error"
             in capsys.readouterr().err)
 
 
@@ -40,7 +41,7 @@ def test_delete_warning_names_the_sqlite_error(root, monkeypatch, capsys):
     monkeypatch.setattr(SQLiteProfileIdentityRepository, "purge_profile", _disk_io_error)
 
     assert _purge_profile_identity("gone", False) is False
-    assert (f"identity purge failed for {root / 'state.db'}: OperationalError: disk I/O error"
+    assert (f"identity purge failed for {os.path.normcase(root / 'state.db')}: OperationalError: disk I/O error"
             in capsys.readouterr().err)
 
 
@@ -51,5 +52,5 @@ def test_rename_collision_warning_names_value_error(root, capsys):
             store.routing.upsert_routing_entry(key, json.dumps({"session_key": key}), routing_scope=scope)
 
     assert _migrate_profile_identity("old", "new", False) is False
-    assert (f"identity migration failed for {root / 'state.db'}: ValueError: profile routing collision in scope"
+    assert (f"identity migration failed for {os.path.normcase(root / 'state.db')}: ValueError: profile routing collision in scope"
             in capsys.readouterr().err)

@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 
@@ -39,7 +40,8 @@ def test_root_switch_uses_merged_env(homes, monkeypatch, capsys, env_first, ref,
     cfg = json.dumps({"platforms": {"telegram": {"enabled": ref, "token": "${BOT_TOKEN}"}}})
     archive = _ordered_config_backup(monkeypatch, src, tmp, ".env", env.encode(), cfg, env_first)
     _import(monkeypatch, dst, archive, keep_host=True, messaging_off=True)
-    assert (dst / ".env").read_bytes() == env.replace(incoming, str(host_on).lower()).encode()
+    expected = env.replace(incoming, str(host_on).lower()).replace("\n", os.linesep)
+    assert (dst / ".env").read_bytes() == expected.encode()
     assert _fresh_telegram(dst, tmp) == (False, "kept")
     assert ("Messaging switched off: Telegram" in capsys.readouterr().out) == host_on
     assert _yaml(dst / "config.yaml")["platforms"]["telegram"]["token"] == "${BOT_TOKEN}"

@@ -207,6 +207,7 @@ def test_a_detached_run_starts_the_real_located_systemd_run_with_a_string_argv(t
     assert argv[-5:] == ["/opt/h/hermes", "gateway", "migrate", "--backends", "--apply"]
 
 
+@pytest.mark.platforms("not windows")
 def test_existing_env_is_private_before_the_first_secret_is_written(tmp_path, monkeypatch):
     from hermes_cli import config
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))

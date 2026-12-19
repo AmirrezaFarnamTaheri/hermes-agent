@@ -62,6 +62,7 @@ import {
   enumOptionsFor,
   getNested,
   isExternalMemoryProvider,
+  isRuntimeTuningField,
   sectionFieldEntries,
   setConfigField,
   voiceFieldVisible
@@ -980,7 +981,16 @@ function ConfigSettingsInner({
   const mainModelFields =
     activeSectionId === 'model' ? visibleFields.filter(([key]) => !key.startsWith('delegation.')) : []
 
-  const trailingFields = visibleFields.filter(field => !mainModelFields.includes(field))
+  const tuning = new Map<string, [string, ConfigFieldSchema][]>()
+  const trailingFields = visibleFields.filter(field => {
+    if (mainModelFields.includes(field)) {return false}
+    if (activeSectionId !== 'advanced' || !isRuntimeTuningField(field[0])) {return true}
+    const group = field[0].split('.')[0]
+    const rows = tuning.get(group) ?? []
+    rows.push(field)
+    tuning.set(group, rows)
+    return false
+  })
 
   const renderFields = (list: [string, ConfigFieldSchema][]) =>
     list.length === 0 ? null : compactAgent ? (
@@ -1031,6 +1041,12 @@ function ConfigSettingsInner({
       />
       {activeSectionId === 'voice' && !compactAgent ? <VoiceDesktopRows subpage={subpage} /> : null}
       {showEmptyState ? <EmptyState description={c.emptyDesc} title={c.emptyTitle} /> : renderFields(trailingFields)}
+      {[...tuning].map(([group, rows]) => (
+        <details key={group}>
+          <summary className="cursor-pointer py-2 font-medium capitalize">{group.replaceAll('_', ' ')} ({rows.length})</summary>
+          {renderFields(rows)}
+        </details>
+      ))}
     </>
   )
 

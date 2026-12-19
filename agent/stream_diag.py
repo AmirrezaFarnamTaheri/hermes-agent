@@ -135,6 +135,18 @@ def api_timing_mark(owner: Any, hop: str) -> None:
 
 
 @_best_effort("")
+def first_delta_ms(agent: Any) -> float | None:
+    """Same attempt and clock as the diagnostic line. Missing streams have no TTFT."""
+    timing = getattr(agent, "_api_timing", None)
+    if not isinstance(timing, dict) or "send" not in timing or "first_delta" not in timing:
+        return None
+    start, first = timing["send"], timing["first_delta"]
+    if not isinstance(start, (int, float)) or not isinstance(first, (int, float)):
+        return None
+    elapsed = first - start
+    return elapsed * 1000 if elapsed >= 0 else None
+
+
 def api_timing_field(agent: Any) -> str:
     """`` hdr=<s> ttfb=<s> ttft=<s> first=<kind>`` (seconds since the send) for the hops this attempt
     reached; ``first`` names what the first output was (text / reasoning / tool / delta)."""
@@ -142,7 +154,12 @@ def api_timing_field(agent: Any) -> str:
     if not isinstance(timing, dict) or "send" not in timing:
         return ""
     send = timing["send"]
-    field = "".join(f" {name}={max(0.0, timing[hop] - send):.2f}s" for name, hop in _API_HOPS if hop in timing)
+    if not isinstance(send, (float, int)):
+        return ""
+    field = "".join(
+        f" {name}={max(0.0, timing[hop] - send):.2f}s"
+        for name, hop in _API_HOPS if isinstance(timing.get(hop), (float, int))
+    )
     return field + (f" first={timing['first_kind']}" if "first_kind" in timing else "")
 
 

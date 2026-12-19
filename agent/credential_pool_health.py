@@ -108,6 +108,11 @@ _SHARED_SWRR_LOCK = threading.Lock()
 _SHARED_SWRR: dict[tuple[str, str], SmoothWeightedRR] = {}
 
 
+def bound_credential(agent: Any) -> tuple[Optional[CredentialPool], Optional[str]]:
+    """Use only the issuing row, never the pool's changing current selection."""
+    return getattr(agent, "_credential_pool", None), getattr(agent, "_credential_pool_entry_id", None)
+
+
 class CredentialPoolAdmissionError(RuntimeError):
     """Raised before dispatch when no pooled credential passes circuit/quota admission."""
 

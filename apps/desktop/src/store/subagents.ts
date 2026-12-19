@@ -27,6 +27,7 @@ export interface SubagentProgress {
   taskIndex: number
   startedAt: number
   updatedAt: number
+  reportedStartMs?: number
   durationSeconds?: number
   costUsd?: number
   inputTokens?: number
@@ -228,6 +229,7 @@ function toProgress(payload: SubagentPayload, prev: SubagentProgress | undefined
     taskIndex: num(payload.task_index) ?? prev?.taskIndex ?? 0,
     startedAt: prev?.startedAt ?? at,
     updatedAt: at,
+    reportedStartMs: (num(payload.started_at) ?? 0) * 1000 || prev?.reportedStartMs,
     durationSeconds: num(payload.duration_seconds) ?? prev?.durationSeconds,
     costUsd: num(payload.cost_usd) ?? prev?.costUsd,
     inputTokens: num(payload.input_tokens) ?? prev?.inputTokens,
@@ -306,7 +308,8 @@ export function reconcileSubagentSnapshot(
 
     next.push({
       ...toProgress({ ...payload, subagent_id: id, summary: str(payload.error) }, undefined, 'subagent.complete'),
-      durationSeconds: Math.max(0, Math.round((at - startedAt) / 1000)),
+      reportedStartMs: num(payload.completed_at) && num(payload.dispatched_at) ? startedAt : undefined,
+      durationSeconds: Math.max(0, (at - startedAt) / 1000),
       id,
       startedAt,
       updatedAt: at

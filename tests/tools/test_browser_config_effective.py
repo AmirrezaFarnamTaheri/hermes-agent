@@ -4,6 +4,7 @@ loaders). A raw read would launch Chromium on a literal ``${HOME}/...`` dir unde
 an administrator's pinned profile and flags."""
 
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -52,7 +53,7 @@ def test_user_data_dir_and_chromium_args_expand_env_references(homes, tmp_path, 
           user_data_dir: ${FIXTURE_PROFILE_ROOT}/chrome-profile
           chromium_args: ["--lang=${FIXTURE_LANG}"]
         """)
-    assert user_data_dir() == str(tmp_path / "profiles" / "chrome-profile")
+    assert Path(user_data_dir()) == (tmp_path / "profiles" / "chrome-profile")
     assert chromium_args() == ["--lang=de"]
 
 
@@ -70,7 +71,7 @@ def test_managed_profile_pin_and_flags_win_over_the_user_file(homes, tmp_path):
           user_data_dir: {tmp_path / "pinned"}
           chromium_args: ["--proxy-server=http://proxy.corp:3128"]
         """)
-    assert user_data_dir() == str(tmp_path / "pinned")
+    assert Path(user_data_dir()) == (tmp_path / "pinned")
     assert chromium_args() == ["--proxy-server=http://proxy.corp:3128"]
 
 

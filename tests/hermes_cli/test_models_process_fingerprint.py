@@ -16,6 +16,7 @@ from providers.base import ProviderProfile
 @pytest.fixture
 def process_provider(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     _providers._discover_providers()
     monkeypatch.setattr(_providers, "_REGISTRY", dict(_providers._REGISTRY))
     monkeypatch.setattr(_providers, "_ALIASES", dict(_providers._ALIASES))

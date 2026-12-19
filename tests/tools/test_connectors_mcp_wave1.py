@@ -75,7 +75,8 @@ def test_plain_mcp_install_retry_update_disable_remove_over_real_http_wire():
         assert row["tool_count"] >= 1
         assert "tools_listing" in row
         assert env_path.exists() and "DEMO_TOKEN=good-secret-token" in env_path.read_text(encoding="utf-8")
-        assert (env_path.stat().st_mode & 0o777) == 0o600
+        if not env_path.drive:
+            assert (env_path.stat().st_mode & 0o777) == 0o600
         assert load_config()["mcp_servers"]["demo"]["url"] == url
 
         from hermes_cli.config import save_config

@@ -72,6 +72,7 @@ def test_system_unit_reads_watchdog_from_target_home(tmp_path, monkeypatch, uid_
     assert "WatchdogSec=75s" in unit
 
 
+@pytest.mark.require_symlinks
 def test_system_unit_writes_nothing_into_the_service_users_home(tmp_path, monkeypatch):
     """A system unit reads the service user's config without backing it up through their
     ``backups/config`` (here a symlink to another directory) or creating their home skeleton."""

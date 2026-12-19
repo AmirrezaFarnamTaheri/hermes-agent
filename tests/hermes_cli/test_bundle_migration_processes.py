@@ -68,7 +68,7 @@ def test_already_exited_pid_counts_as_stopped_after_service_stop(
     unit_dir.mkdir(parents=True)
     unit_file = unit_dir / "hermes-gateway.service"
     unit_file.write_text(
-        f"[Service]\nEnvironment=HERMES_HOME={hermes_home}\nExecStart={source_root}/venv/bin/hermes gateway run\n",
+        f"[Service]\nEnvironment=HERMES_HOME={hermes_home.as_posix()}\nExecStart={source_root.as_posix()}/venv/bin/hermes gateway run\n",
         encoding="utf-8",
     )
 
@@ -109,7 +109,7 @@ def test_sibling_checkout_prefix_does_not_match_source_root(
     unit_dir.mkdir(parents=True)
     sibling_unit = unit_dir / "hermes-gateway.service"
     sibling_unit.write_text(
-        f"[Service]\nEnvironment=HERMES_HOME={hermes_home}\nExecStart={sibling_root}/venv/bin/hermes gateway run\n",
+        f"[Service]\nEnvironment=HERMES_HOME={hermes_home.as_posix()}\nExecStart={sibling_root.as_posix()}/venv/bin/hermes gateway run\n",
         encoding="utf-8",
     )
 
@@ -160,15 +160,15 @@ def test_quoted_space_sibling_and_absolute_pm_install_key_matching(
     sha16 = install_key(source_root)
 
     # Quoted path with a space after "hermes-agent" MUST NOT match source_root (A8).
-    quoted_sibling = f'ExecStart="{source_root} dev/venv/bin/hermes" gateway run\n'
+    quoted_sibling = f'ExecStart="{source_root.as_posix()} dev/venv/bin/hermes" gateway run\n'
     assert _text_references_source(quoted_sibling, source_root, hermes_home, platform="linux") is False
 
     # Absolute PM interpreter path referencing only installs/<sha16> (no literal checkout path) MUST match (A15).
-    pm_unit = f"ExecStart={hermes_home}/installs/{sha16}/env/bin/python -m gateway.run\n"
+    pm_unit = f"ExecStart={hermes_home.as_posix()}/installs/{sha16}/env/bin/python -m gateway.run\n"
     assert _text_references_source(pm_unit, source_root, hermes_home, platform="linux") is True
 
     # Prefix collision on install key MUST NOT match.
-    wrong_key_unit = f"ExecStart={hermes_home}/installs/{sha16}x/env/bin/python -m gateway.run\n"
+    wrong_key_unit = f"ExecStart={hermes_home.as_posix()}/installs/{sha16}x/env/bin/python -m gateway.run\n"
     assert _text_references_source(wrong_key_unit, source_root, hermes_home, platform="linux") is False
 
 

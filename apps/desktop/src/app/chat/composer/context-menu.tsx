@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useStore } from '@nanostores/react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { composerPanelCard } from '@/components/chat/composer-dock'
 import { Button } from '@/components/ui/button'
@@ -17,13 +18,28 @@ import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { Clipboard, FileText, FolderOpen, type IconComponent, ImageIcon, Link, MessageSquareText } from '@/lib/icons'
 import { cn } from '@/lib/utils'
+import { $activeConnectionId } from '@/store/connections'
+import { isSessionOwnerRoute } from '@/store/session-request-router'
+import { knownOwnerForSession } from '@/store/session-states'
 
 import { useComposerAttachmentProviders } from './contrib'
 import { GHOST_ICON_BTN } from './controls'
 import { PlanDialog } from './plan-dialog'
+import { useComposerScope } from './scope'
 import type { ChatBarState } from './types'
 
 const SNIPPET_KEYS = ['codeReview', 'implementationPlan', 'explainThis']
+
+function OwnedPlanDialog(props: React.ComponentProps<typeof PlanDialog> & { profile?: string | null }) {
+  const active = useStore($activeConnectionId)
+  const scope = useComposerScope()
+  const owner = knownOwnerForSession(props.sessionId)
+  const route = isSessionOwnerRoute(owner) ? owner : null
+  const connectionId = route ? route.connectionId : owner ? null : scope.connectionId ?? active
+  const profile = route?.targetProfile ?? route?.profile ?? (typeof owner === 'string' ? owner : props.profile)
+  const target = useMemo(() => ({ connectionId, profile }), [connectionId, profile])
+  return <PlanDialog {...props} profile={target} />
+}
 
 export function ContextMenu({
   profile,
@@ -133,7 +149,7 @@ export function ContextMenu({
       </DropdownMenu>
 
       {planning && readDraft && (
-        <PlanDialog
+        <OwnedPlanDialog
           draft={readDraft()}
           key={sessionKey}
           model={state.model}

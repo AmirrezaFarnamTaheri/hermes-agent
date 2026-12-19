@@ -1723,6 +1723,7 @@ def test_fs_read_text_full_flag_bypasses_default_preview_truncation(client, tmp_
     assert full_res.json()["text"] == payload
 
 
+@pytest.mark.require_symlinks
 def test_fs_read_data_url_allows_larger_html_artifacts_than_generic_attachments(client, tmp_path, monkeypatch):
     """HADESK-884: HTML files use _FS_HTML_DATA_URL_MAX_BYTES; symlinks cannot spoof HTML for non-HTML targets."""
     monkeypatch.setattr(web_server, "_FS_DATA_URL_MAX_BYTES", 32)

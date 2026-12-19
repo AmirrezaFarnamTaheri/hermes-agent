@@ -19,6 +19,47 @@ from providers import register_provider
 from providers.base import ProviderProfile
 from tests.waiting import wait_until
 
+
+def test_legacy_agy_accounts_select_distinct_acp_homes(tmp_path, monkeypatch):
+    from agent.account_health.identity import account_id
+    from agent.account_routing import switch
+    from agent.credential_pool import load_pool
+    from agent.credential_pool_plugin import external_process_client_credentials
+    from hermes_cli import auth, auth_external_process
+    from hermes_cli.web_routers import oauth_cli_login as login
+
+    name = "antigravity-acp"
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setattr(providers, "_REGISTRY", dict(providers._REGISTRY))
+    monkeypatch.setattr(auth, "PROVIDER_REGISTRY", dict(auth.PROVIDER_REGISTRY))
+    monkeypatch.setattr(hermes_cli.auth_plugin_providers, "PLUGIN_MIRRORED_PROVIDERS",
+                        set(hermes_cli.auth_plugin_providers.PLUGIN_MIRRORED_PROVIDERS))
+    register_provider(ProviderProfile(name=name, auth_type="external_process", base_url="acp://antigravity",
+                                      process_command=sys.executable))
+    monkeypatch.setattr(auth_external_process, "resolve_external_process_command", lambda _: sys.executable)
+    prof = login.cli_login_profile(name)
+    assert prof.login_args == ("login",)
+    previous = None
+    for suffix in ("one", "two"):
+        home = tmp_path / "cli-logins" / name / f"account-{suffix}"
+        home.mkdir(parents=True)
+        assert login._login_env(prof, str(home))["USERPROFILE"] == str(home.resolve())
+        added = login._add_account(name, str(home))
+        entry = next(row for row in load_pool(name).entries() if row.id == added["entry_id"])
+        target = account_id(entry)
+        switch(name, target, expected_id=previous)
+        previous = target
+        runtime = auth.resolve_external_process_provider_credentials(name, login="select")
+        assert runtime["args"][-2] == str(home.resolve())
+        if suffix == "one":
+            first = runtime
+    auxiliary = external_process_client_credentials(name, first)
+    assert auxiliary["args"] == first["args"]
+    assert auxiliary["api_key"] == first["api_key"]
+    home.rmdir()
+    with pytest.raises(auth.AuthError, match="folder unavailable"):
+        auth.resolve_external_process_provider_credentials(name, login="select")
+
 # A stand-in for an agent CLI's `auth login`, shaped like Claude Code's: it hands $BROWSER a loopback URL,
 # prints a manual one, then reads codes from a prompt with no newline. "bad" is refused and it keeps waiting;
 # "good#code" signs the directory in and exits 0; "fail" exits 3 after a line of its own.

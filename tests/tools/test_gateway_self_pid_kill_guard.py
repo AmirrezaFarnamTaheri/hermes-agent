@@ -58,7 +58,7 @@ def test_literal_gateway_pid_kill_is_blocked(run, command):
 def test_referenced_script_killing_gateway_pid_is_blocked(run, tmp_path):
     script = tmp_path / "restart.sh"
     script.write_text(f"#!/bin/sh\nkill -9 {PID}\n")
-    assert run(f"bash {script}") is not None
+    assert run(f"bash {script.as_posix()}") is not None
 
 
 @pytest.mark.parametrize("command", [
@@ -96,7 +96,7 @@ def test_documented_sigusr2_stack_dump_stays_allowed(run, command):
 def test_string_runner_payloads_open_shell_payloads_and_scripts(run, tmp_path, command):
     script = tmp_path / "k.sh"
     script.write_text(f"#!/bin/sh\nkill -9 {PID}\n")
-    assert run(command.format(pid=PID, script=script)) is not None
+    assert run(command.format(pid=PID, script=script.as_posix())) is not None
 
 
 @pytest.mark.parametrize("runner", ["eval 'bash k.sh'", "cmd /c 'bash k.sh'", "x=$(eval 'bash k.sh')"])
@@ -108,7 +108,7 @@ def test_string_runner_payloads_see_heredoc_written_scripts(run, runner):
 def test_oversized_numeric_operand_keeps_the_script_walk(run, tmp_path):
     script = tmp_path / "restart.sh"
     script.write_text("#!/bin/sh\nhermes gateway restart\n")
-    assert run(f"kill {'1' * 5000} 2>/dev/null; bash {script}") is not None
+    assert run(f"kill {'1' * 5000} 2>/dev/null; bash {script.as_posix()}") is not None
 
 
 def test_pid_check_is_scoped_to_local_supervised_gateway(run, monkeypatch):

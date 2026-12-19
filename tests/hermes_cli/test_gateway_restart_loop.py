@@ -571,7 +571,7 @@ class TestTerminalToolGatewayLifecycleGuard:
         script.write_text("#!/usr/bin/env bash\nsleep 45\nhermes gateway restart\n", encoding="utf-8")
         self._patch_env(monkeypatch, self._make_fake_env(), inside_gateway=True)
 
-        result = json.loads(tt.terminal_tool(command=f"/bin/bash {script}"))
+        result = json.loads(tt.terminal_tool(command=f"/bin/bash {script.as_posix()}"))
 
         assert result["exit_code"] == 1
         assert "referenced script" in result["error"]
@@ -693,7 +693,7 @@ class TestTerminalToolGatewayLifecycleGuard:
         )
         self._patch_env(monkeypatch, self._make_fake_env(), inside_gateway=True)
 
-        result = json.loads(tt.terminal_tool(command=f"/bin/bash {script}"))
+        result = json.loads(tt.terminal_tool(command=f"/bin/bash {script.as_posix()}"))
 
         assert result["exit_code"] == 1
         assert "referenced script" in result["error"]
@@ -748,7 +748,7 @@ class TestTerminalToolGatewayLifecycleGuard:
         self._patch_env(monkeypatch, self._make_fake_env(), inside_gateway=True)
 
         result = json.loads(tt.terminal_tool(
-            command=f"/bin/bash -O extglob {script}"
+            command=f"/bin/bash -O extglob {script.as_posix()}"
         ))
 
         assert result["exit_code"] == 1
@@ -843,7 +843,7 @@ class TestTerminalToolGatewayLifecycleGuard:
         monkeypatch.setattr(
             tt, "_check_all_guards", lambda cmd, env, **kwargs: {"approved": True}
         )
-        command = f"/bin/bash {script}"
+        command = f"/bin/bash {script.as_posix()}"
 
         result = json.loads(tt.terminal_tool(command=command))
 
@@ -893,7 +893,7 @@ class TestLifecycleGuardModule:
         script = tmp_path / "padded.sh"
         script.write_bytes(b"#!/usr/bin/env bash\n# pad\x00\nhermes gateway restart\n")
         assert (
-            contains_gateway_lifecycle_command_or_referenced_script(f"bash {script}")
+            contains_gateway_lifecycle_command_or_referenced_script(f"bash {script.as_posix()}")
             is True
         )
 
@@ -911,7 +911,7 @@ class TestLifecycleGuardModule:
         script = tmp_path / "padded_noshebang.sh"
         script.write_bytes(b"# ok\n# pad\x00\nhermes gateway restart\n")
         assert (
-            contains_gateway_lifecycle_command_or_referenced_script(f"bash {script}")
+            contains_gateway_lifecycle_command_or_referenced_script(f"bash {script.as_posix()}")
             is True
         )
 
@@ -946,7 +946,7 @@ class TestLifecycleGuardModule:
         script = tmp_path / "huge.sh"
         script.write_bytes(b"#!/usr/bin/env bash\n# \x00" + b"x" * (1024 * 1024 + 64) + b"\n")
         assert (
-            contains_gateway_lifecycle_command_or_referenced_script(f"bash {script}")
+            contains_gateway_lifecycle_command_or_referenced_script(f"bash {script.as_posix()}")
             is True
         )
 
@@ -1078,6 +1078,7 @@ class TestLifecycleGuardModule:
         with pytest.raises(GatewayLifecycleBlocked):
             check_gateway_lifecycle("daily ops", str(script))
 
+    @pytest.mark.require_symlinks
     def test_cloud_backed_symlink_fails_closed_without_opening_target(
         self, tmp_path, monkeypatch
     ):
@@ -1344,17 +1345,17 @@ class TestDotSourceIsScannedLikeSource:
 
     @pytest.mark.parametrize("form", [". {path}", "source {path}"])
     def test_both_spellings_block_a_referenced_script(self, tmp_path, helper, form):
-        assert self._scan(form.format(path=helper), cwd=str(tmp_path)) is True
+        assert self._scan(form.format(path=helper.as_posix()), cwd=str(tmp_path)) is True
 
     @pytest.mark.parametrize("form", [". ./helper.sh", "source ./helper.sh"])
     def test_both_spellings_block_a_relative_reference(self, tmp_path, helper, form):
         assert self._scan(form, cwd=str(tmp_path)) is True
 
     def test_env_assignment_prefix_does_not_hide_dot_source(self, tmp_path, helper):
-        assert self._scan(f"FOO=1 . {helper}", cwd=str(tmp_path)) is True
+        assert self._scan(f"FOO=1 . {helper.as_posix()}", cwd=str(tmp_path)) is True
 
     def test_dot_source_nested_in_shell_c_is_blocked(self, tmp_path, helper):
-        assert self._scan(f"sh -c '. {helper}'", cwd=str(tmp_path)) is True
+        assert self._scan(f"sh -c '. {helper.as_posix()}'", cwd=str(tmp_path)) is True
 
     @pytest.mark.parametrize("command", [
         # `.` as a plain path argument is not a source and must stay allowed —
@@ -1404,16 +1405,16 @@ class TestTransparentWrapperPrefixes:
         "env FOO=bar", "timeout 60", "timeout -k 5 60", "sudo --",
     ])
     def test_wrapped_script_reference_is_scanned(self, tmp_path, helper, prefix):
-        assert self._scan(f"{prefix} bash {helper}", cwd=str(tmp_path)) is True
+        assert self._scan(f"{prefix} bash {helper.as_posix()}", cwd=str(tmp_path)) is True
 
     @pytest.mark.parametrize("prefix", ["sudo", "env", "nohup", "timeout 60"])
     def test_wrapped_dot_source_is_scanned(self, tmp_path, helper, prefix):
-        assert self._scan(f"{prefix} . {helper}", cwd=str(tmp_path)) is True
+        assert self._scan(f"{prefix} . {helper.as_posix()}", cwd=str(tmp_path)) is True
 
     @pytest.mark.parametrize("prefix", ["sudo", "env", "nohup"])
     def test_wrapped_shell_c_payload_is_scanned(self, tmp_path, helper, prefix):
         assert self._scan(
-            f"{prefix} sh -c 'bash {helper}'", cwd=str(tmp_path)
+            f"{prefix} sh -c 'bash {helper.as_posix()}'", cwd=str(tmp_path)
         ) is True
 
     @pytest.mark.parametrize("prefix", ["sudo", "env", "nohup", "setsid"])
@@ -1436,7 +1437,7 @@ class TestTransparentWrapperPrefixes:
     def test_privilege_and_namespace_wrappers_are_scanned(
         self, tmp_path, helper, prefix
     ):
-        assert self._scan(f"{prefix} bash {helper}", cwd=str(tmp_path)) is True
+        assert self._scan(f"{prefix} bash {helper.as_posix()}", cwd=str(tmp_path)) is True
 
     @pytest.mark.parametrize("command", [
         # An option carrying a COMMAND STRING is shell source, not an opaque
@@ -1448,7 +1449,7 @@ class TestTransparentWrapperPrefixes:
         "runuser -u root -c 'bash {path}'",
     ])
     def test_command_string_options_are_rescanned(self, tmp_path, helper, command):
-        assert self._scan(command.format(path=helper), cwd=str(tmp_path)) is True
+        assert self._scan(command.format(path=helper.as_posix()), cwd=str(tmp_path)) is True
 
     @pytest.mark.parametrize("command", [
         # The same wrappers around ordinary work must not start blocking.

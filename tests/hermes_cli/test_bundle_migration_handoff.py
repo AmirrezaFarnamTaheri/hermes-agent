@@ -27,7 +27,7 @@ def test_failed_service_removal_or_reregister_preserves_checkout_fallback(
     unit_dir.mkdir(parents=True)
     unit_file = unit_dir / "hermes-gateway.service"
     unit_file.write_text(
-        f"[Service]\nEnvironment=HERMES_HOME={hermes_home}\nExecStart={source_root}/venv/bin/hermes gateway run\n",
+        f"[Service]\nEnvironment=HERMES_HOME={hermes_home.as_posix()}\nExecStart={source_root.as_posix()}/venv/bin/hermes gateway run\n",
         encoding="utf-8",
     )
 
@@ -74,12 +74,12 @@ def test_foreign_hermes_home_service_is_not_stopped_and_blocks_checkout_deletion
     unit_dir.mkdir(parents=True)
     foreign_unit = unit_dir / "hermes-gateway-other.service"
     foreign_unit.write_text(
-        f"[Service]\nEnvironment=HERMES_HOME={other_home}\nExecStart={source_root}/venv/bin/hermes gateway run\n",
+        f"[Service]\nEnvironment=HERMES_HOME={other_home.as_posix()}\nExecStart={source_root.as_posix()}/venv/bin/hermes gateway run\n",
         encoding="utf-8",
     )
     own_unit = unit_dir / "hermes-gateway.service"
     own_unit.write_text(
-        f"[Service]\nEnvironment=HERMES_HOME={hermes_home}\nExecStart={source_root}/venv/bin/hermes gateway run\n",
+        f"[Service]\nEnvironment=HERMES_HOME={hermes_home.as_posix()}\nExecStart={source_root.as_posix()}/venv/bin/hermes gateway run\n",
         encoding="utf-8",
     )
 
@@ -102,7 +102,7 @@ def test_dangling_source_service_detected_and_cleaned_after_checkout_removed(
     unit_dir.mkdir(parents=True)
     stale_unit = unit_dir / "hermes-gateway.service"
     stale_unit.write_text(
-        f"[Service]\nEnvironment=HERMES_HOME={hermes_home}\nExecStart={missing_checkout}/venv/bin/hermes gateway run\n",
+        f"[Service]\nEnvironment=HERMES_HOME={hermes_home.as_posix()}\nExecStart={missing_checkout.as_posix()}/venv/bin/hermes gateway run\n",
         encoding="utf-8",
     )
 
@@ -138,7 +138,7 @@ def test_custom_home_hashed_unit_name_maps_to_default_profile(
     unit_dir.mkdir(parents=True)
     hashed_unit = unit_dir / "hermes-gateway-a1b2c3d4.service"
     hashed_unit.write_text(
-        f"[Service]\nEnvironment=HERMES_HOME={hermes_home}\nExecStart={source_root}/venv/bin/hermes gateway run\n",
+        f"[Service]\nEnvironment=HERMES_HOME={hermes_home.as_posix()}\nExecStart={source_root.as_posix()}/venv/bin/hermes gateway run\n",
         encoding="utf-8",
     )
 
@@ -152,7 +152,6 @@ def test_macos_launchd_osascript_jxa_wrapper_is_discovered_and_respects_boundari
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import plistlib
-    import shutil
     from hermes_cli.gateway_launchd import launchd_program_arguments
 
     fake_home, hermes_home = _seed_hermes_home(tmp_path, monkeypatch)
@@ -217,7 +216,7 @@ def test_macos_launchd_osascript_jxa_wrapper_is_discovered_and_respects_boundari
     assert [s.identifier for s in insp.services] == ["ai.hermes.gateway"]
 
     # 4. Dangling checkout (removed source_root) MUST still discover the JXA-wrapped LaunchAgent
-    shutil.rmtree(source_root)
+    source_root.rename(tmp_path / "removed-checkout")
     insp_dangling = inspect_source_install(hermes_home, running_bundle_root=bundle_root, platform="darwin")
     assert [s.identifier for s in insp_dangling.services] == ["ai.hermes.gateway"]
 
@@ -234,7 +233,7 @@ def test_dangling_service_cleanup_failure_is_not_marked_complete_and_retries_rer
     unit_dir.mkdir(parents=True)
     stale_unit = unit_dir / "hermes-gateway.service"
     stale_unit.write_text(
-        f"[Service]\nEnvironment=HERMES_HOME={hermes_home}\nExecStart={missing_checkout}/venv/bin/hermes gateway run\n",
+        f"[Service]\nEnvironment=HERMES_HOME={hermes_home.as_posix()}\nExecStart={missing_checkout.as_posix()}/venv/bin/hermes gateway run\n",
         encoding="utf-8",
     )
 
@@ -304,7 +303,7 @@ def test_write_ahead_pending_reregister_persists_before_removal_and_aborts_on_wr
     unit_dir.mkdir(parents=True)
     stale_unit = unit_dir / "hermes-gateway.service"
     stale_unit.write_text(
-        f"[Service]\nEnvironment=HERMES_HOME={hermes_home}\nExecStart={missing_checkout}/venv/bin/hermes gateway run\n",
+        f"[Service]\nEnvironment=HERMES_HOME={hermes_home.as_posix()}\nExecStart={missing_checkout.as_posix()}/venv/bin/hermes gateway run\n",
         encoding="utf-8",
     )
 
@@ -436,7 +435,7 @@ def test_non_root_systemd_system_refusal_rolls_back_fresh_wal(
 
     _fake_home, hermes_home = _seed_hermes_home(tmp_path, monkeypatch)
     sys_unit = tmp_path / "hermes-gateway-system.service"
-    sys_unit.write_text(f"[Service]\nEnvironment=HERMES_HOME={hermes_home}\n", encoding="utf-8")
+    sys_unit.write_text(f"[Service]\nEnvironment=HERMES_HOME={hermes_home.as_posix()}\n", encoding="utf-8")
     sys_ref = handoff_mod.SourceServiceRef(
         kind="systemd_system",
         profile="default",
@@ -600,7 +599,7 @@ def test_astra_r2_partial_removal_retains_wal_query_access_denied_preserves_laun
     unit_dir.mkdir(parents=True)
     stale_unit = unit_dir / "hermes-gateway.service"
     stale_unit.write_text(
-        f"[Service]\nEnvironment=HERMES_HOME={hermes_home}\nExecStart={missing_checkout}/venv/bin/hermes gateway run\n",
+        f"[Service]\nEnvironment=HERMES_HOME={hermes_home.as_posix()}\nExecStart={missing_checkout.as_posix()}/venv/bin/hermes gateway run\n",
         encoding="utf-8",
     )
 

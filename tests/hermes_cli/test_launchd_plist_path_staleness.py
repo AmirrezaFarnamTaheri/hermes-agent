@@ -20,6 +20,12 @@ import re
 from hermes_cli import gateway as gateway_cli
 
 
+import pytest
+
+
+pytestmark = pytest.mark.platforms("not windows")
+
+
 def _seed_managed_node(home, version: str) -> str:
     """Record a pm-managed Node version the way ``pm install`` writes ``facts.json``.
 

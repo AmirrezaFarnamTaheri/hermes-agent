@@ -27,7 +27,7 @@ def model_status(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "kind", ["single", "first-shard", "later-shard", "missing-shard", "directory"]
+    "kind", [*(pytest.param(k, marks=pytest.mark.require_symlinks) for k in ("single", "first-shard", "later-shard")), "missing-shard", "directory"]
 )
 def test_unavailable_files_are_not_staged_and_recover(model_status, tmp_path, kind):
     mdir, client = model_status

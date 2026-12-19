@@ -51,7 +51,7 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
   const ts = t.catalog.toolsets
   const toolCalls = useToolCalls(profile)
   const [filter, setFilter] = useState('all')
-  const hasUsage = !!toolCalls && Object.keys(toolCalls).length > 0
+  const hasUsage = toolCalls != null
   const [selectedToolset, setSelectedToolset] = useState<string | null>(null)
 
   const setToolsets = useCallback(
@@ -137,7 +137,9 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
       <select aria-label="Filter toolsets" className="max-w-full text-xs" onChange={event => setFilter(event.target.value)} value={filter}>
         <option value="all">{t.skills.all}</option>
         <option value="setup">Needs setup</option>
-        <option disabled={!hasUsage} value="unused">Enabled without recorded calls · 365 days</option>
+        <option disabled={!hasUsage} value="unused">
+          {toolCalls === undefined ? 'Usage unavailable' : toolCalls === null ? 'Loading usage…' : 'Enabled without recorded calls · 365 days'}
+        </option>
       </select>
     </header>
   )
@@ -151,6 +153,7 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
     )
   }
 
+  const uniqueTools = new Set(visibleToolsets.flatMap(row => toolNames(row))).size
   const enabledCount = visibleToolsets.filter((row) => row.enabled).length
   const allEnabled = enabledCount === visibleToolsets.length
   const scope = query.trim() || t.skills.all
@@ -224,7 +227,7 @@ export function ToolsetsTab({ hints, onQueryChange, profile, query, toolsets }: 
         actions={
           <div className="flex items-center gap-2 text-xs tabular-nums">
             <span>
-              {t.messaging.enabled} {enabledRatio}
+              {t.messaging.enabled} {enabledRatio} · {ts.toolCount(uniqueTools)}
             </span>
             {!readOnly && (
               <CatalogSwitch

@@ -29,7 +29,7 @@ def test_recall_is_opt_in_and_does_not_follow_edits_or_undo(tmp_path, monkeypatc
 
     (tmp_path / ".git").mkdir()
     monkeypatch.setattr("agent.runtime_cwd.resolve_agent_cwd", lambda: tmp_path)
-    agent = SimpleNamespace(platform="cli", _memory_store=True, _memory_enabled=True, _memory_manager=None)
+    agent = SimpleNamespace(platform="cli", _delegate_depth=0, _memory_store=True, _memory_enabled=True, _memory_manager=None)
     rev = project_command(tmp_path, ["set", "runtime", "new", "python"]).split()[-1]
     assert not project_recall(tmp_path)
     rev = project_command(tmp_path, ["share", "runtime", rev]).split()[-1]

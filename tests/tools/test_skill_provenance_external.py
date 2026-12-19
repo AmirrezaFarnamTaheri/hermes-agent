@@ -11,22 +11,13 @@ import pytest
 
 @pytest.fixture
 def external_home(tmp_path, monkeypatch):
-    """HERMES_HOME with one external dir configured and one external skill in it.
-
-    The external skill is ALSO reachable from the profile skills tree via a symlinked
-    SKILL.md — the common mounting style — because that is the shape the journey graph
-    actually sees (its roots are the bundled and profile skills dirs; rglob there does not
-    traverse dir symlinks but does yield symlinked files, and is_external_skill_path
-    resolves the link to tag it 'external').
-    """
+    """HERMES_HOME with one external dir configured and one external skill in it."""
     home = tmp_path / ".hermes"
     (home / "skills").mkdir(parents=True)
     ext_dir = tmp_path / "vault"
     (ext_dir / "ext-skill").mkdir(parents=True)
     (ext_dir / "ext-skill" / "SKILL.md").write_text(
         "---\nname: ext-skill\ndescription: An external skill.\n---\n\n# External\n", encoding="utf-8")
-    (home / "skills" / "ext-linked").mkdir()
-    (home / "skills" / "ext-linked" / "SKILL.md").symlink_to(ext_dir / "ext-skill" / "SKILL.md")
     (home / "config.yaml").write_text(f"skills:\n  external_dirs:\n    - {ext_dir}\n", encoding="utf-8")
     monkeypatch.setenv("HERMES_HOME", str(home))
 
@@ -68,6 +59,16 @@ class TestProvenanceTier:
         assert _external_skill_names() == {"ext-skill"}
 
 
+@pytest.fixture
+def linked_external_skill(external_home):
+    # rglob yields symlinked files but does not follow directory links.
+    mount = external_home / "skills" / "ext-linked"
+    mount.mkdir()
+    (mount / "SKILL.md").symlink_to(external_home.parent / "vault" / "ext-skill" / "SKILL.md")
+
+
+@pytest.mark.require_symlinks
+@pytest.mark.usefixtures("linked_external_skill")
 class TestLearningGraphExcludesExternal:
     def test_used_external_skill_produces_no_learning_node(self, external_home):
         """Even a USED external skill is not a learning milestone (#108032)."""

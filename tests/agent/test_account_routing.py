@@ -102,3 +102,71 @@ def test_replacement_between_listing_and_confirmation_is_rejected(accounts, tmp_
     with pytest.raises(ValueError, match="missing or unavailable"):
         switch("openai", accounts[0], expected_id=None)
     assert preferred_id("openai") is None
+
+
+def test_role_selection_isolated_and_inherits_provider_rotation(accounts, tmp_path):
+    from agent.account_routing.roles import routing_role
+    from agent.credential_pool import load_pool
+    from hermes_cli.web_routers.oauth import AccountOperation, _account_inventory
+
+    def save(**fields):
+        return _account_inventory(AccountOperation(action="routing", provider="openai", **fields))
+
+    result = save(strategy="round_robin")
+    assert "least_inflight" in result["strategies"]
+    save(role="planner", ids=[accounts[1]])
+    save(role="executor", ids=[accounts[0]])
+    with routing_role("planner"):
+        planner = load_pool("openai")
+    with routing_role("executor"):
+        executor = load_pool("openai")
+    assert planner.select().id == "second"
+    assert executor.select().id == "first"
+    assert planner.acquire_lease("first") is None
+    assert planner._rotate_to(frozenset({"second"})) is None
+    save(role="planner")
+    with routing_role("planner"):
+        pool = load_pool("openai")
+        assert pool.select().id != pool.select().id
+
+
+def test_add_workspace_keeps_original_and_updates_repeat_login(tmp_path, monkeypatch):
+    from hermes_cli.auth_codex import _save_codex_tokens
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+
+    def grant(workspace, refresh):
+        claim = {"chatgpt_account_id": workspace, "chatgpt_user_id": "member"}
+        payload = base64.urlsafe_b64encode(json.dumps({"https://api.openai.com/auth": claim}).encode()).decode()
+        return {"access_token": f"header.{payload}.signature", "refresh_token": refresh}
+
+    for workspace, token in [("personal", "one"), ("business", "two"), ("business", "three")]:
+        _save_codex_tokens(grant(workspace, token), set_active=False, add_workspace=True)
+    store = json.loads((tmp_path / "auth.json").read_text())
+    assert store["providers"]["openai-codex"]["tokens"]["refresh_token"] == "one"
+    assert [row["refresh_token"] for row in store["credential_pool"]["openai-codex"]] == ["three"]
+
+
+def test_planner_rotation_does_not_reuse_the_executor_client(accounts, monkeypatch):
+    from agent import auxiliary_client as aux
+    from agent.account_routing.roles import routing_role
+    from hermes_cli.web_routers.oauth import AccountOperation, _account_inventory
+
+    _account_inventory(AccountOperation(action="routing", provider="openai", role="planner",
+                                        ids=accounts[:2], strategy="round_robin"))
+    monkeypatch.setattr(aux, "_client_cache", {})
+    monkeypatch.setattr(aux, "resolve_provider_client", lambda *args, **kw: (kw["explicit_api_key"], "model"))
+    with routing_role("planner"):
+        picked = [aux._get_cached_client("openai", "model")[0] for _ in range(3)]
+    assert picked == ["private-first", "private-second", "private-first"]
+
+
+def test_removed_planner_login_never_falls_through_to_singleton(monkeypatch):
+    from agent import auxiliary_client as aux
+
+    monkeypatch.setattr(aux, "role_policy", lambda provider: {"ids": ["removed"]})
+    monkeypatch.setattr(aux, "_select_pool_entry", lambda *args: (False, None))
+    monkeypatch.setattr(aux, "_read_codex_singleton_token", lambda: pytest.fail("used singleton"))
+    assert aux._resolve_codex_credential_and_base()[0] is None
+    monkeypatch.setitem(aux._CREDENTIAL_REFRESHERS, "openai-codex", lambda: pytest.fail("refreshed singleton"))
+    assert not aux._refresh_provider_credentials("openai-codex")

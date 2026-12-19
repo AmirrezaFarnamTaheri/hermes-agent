@@ -11,6 +11,8 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import re
+
 import pytest
 
 from cron.scheduler_delivery import BOT_CHAT_PLATFORM, cron_delivery_targets
@@ -242,11 +244,12 @@ class TestDeletedProfileTombstone:
         # naming the stray dir, and leave every byte in place (never rmtree a non-tombstoned dir).
         (shell / "skills" / "my-skill").mkdir(parents=True)
         (shell / "skills" / "my-skill" / "SKILL.md").write_text("# mine\n", encoding="utf-8")
-        with pytest.raises(FileExistsError, match=str(shell)):
+        with pytest.raises(FileExistsError, match=re.escape(str(shell))):
             create_profile("ghost", no_alias=True, no_skills=True)
         assert (shell / "skills" / "my-skill" / "SKILL.md").exists()
         assert "ghost" not in _named_homes(profile_env)
 
+    @pytest.mark.require_symlinks
     def test_dangling_symlink_marker_is_still_identity(self, profile_env):
         """A profile whose only marker is a dangling symlinked ``config.yaml`` (clone/migration
         leftover) stays resolvable: ``is_file()`` follows links and would make it invisible."""
@@ -521,7 +524,8 @@ class TestMkdirBoundaryElevatedGrantSelection:
 
         target = home / "missing" / ".." / "dest"
         assert mkdir_under_hermes_home(target).is_dir()
-        assert granted == [home / "missing", target]
+        # Windows normalizes missing/.. before mkdir, so only dest is created.
+        assert granted == ([home / "missing", target] if (home / "missing").exists() else [target])
 
     @pytest.mark.parametrize("racer", ["dir", "file"])
     def test_a_leaf_created_after_its_parent_still_goes_through_mkdir(self, profile_env, granted, monkeypatch, racer):
@@ -546,6 +550,7 @@ class TestMkdirBoundaryElevatedGrantSelection:
             mkdir_under_hermes_home(leaf)
             assert granted == [leaf.parent, leaf]
 
+    @pytest.mark.require_symlinks
     def test_dotdot_after_a_symlink_follows_the_link_like_mkdir(self, profile_env):
         from hermes_constants import mkdir_under_hermes_home
 

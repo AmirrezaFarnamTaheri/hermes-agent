@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import threading
+import uuid
 import time
 from contextlib import suppress
 from enum import Enum, auto
@@ -206,9 +207,31 @@ def _sync_codex_pool_entries(
         _clear_pool_entry_status(entry)
 
 
+def _store_additional_workspace(store, previous, tokens, last_refresh):
+    """Keep the original login intact when a browser signs into another workspace."""
+    from agent.credential_pool.entries import _codex_principal_identity
+
+    principal = _codex_principal_identity(tokens.get("access_token"))
+    current = _codex_principal_identity(previous.get("access_token"))
+    if not principal or not current or principal == current:
+        return False
+    rows = store.setdefault("credential_pool", {}).setdefault("openai-codex", [])
+    row = next((item for item in _codex_pool_dicts(rows)
+                if item.get("source") == "manual:device_code"
+                and _codex_principal_identity(item.get("access_token")) == principal), None)
+    if row is None:
+        row = dict(id=uuid.uuid4().hex[:12], label=f"ChatGPT · {principal[0][-8:]}",
+                   source="manual:device_code", auth_type="oauth", priority=len(rows),
+                   base_url=DEFAULT_CODEX_BASE_URL)
+        rows.append(row)
+    row.update(access_token=tokens["access_token"], refresh_token=tokens["refresh_token"], last_refresh=last_refresh)
+    _clear_pool_entry_status(row)
+    return True
+
+
 def _save_codex_tokens(
     tokens: dict[str, str], last_refresh: str | None = None, label: str | None = None, *,
-    set_active: bool = True, write_through: bool = False,
+    set_active: bool = True, write_through: bool = False, add_workspace: bool = False,
 ) -> None:
     """Save Codex OAuth tokens to the auth store the grant was resolved FROM.
 
@@ -235,6 +258,11 @@ def _save_codex_tokens(
         # tell legacy singleton-aliases (refresh) from independent ``auth add`` accounts (keep).
         previous_singleton_tokens = (
             state.get("tokens") if isinstance(state.get("tokens"), dict) else None)
+        if (add_workspace and not write_through and previous_singleton_tokens
+                and (source_path is None or _same_path(source_path, _auth_file_path()))
+                and _store_additional_workspace(auth_store, previous_singleton_tokens, tokens, last_refresh)):
+            _save_auth_store(auth_store)
+            return
         state.update(tokens=tokens, last_refresh=last_refresh, auth_mode="chatgpt")
         if label and str(label).strip():
             state["label"] = str(label).strip()

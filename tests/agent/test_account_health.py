@@ -18,13 +18,14 @@ def _store(home, rows):
 def test_local_pool_inventory_is_redacted_stable_and_profile_bound(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     rows = [{"id": "local-secret-id", "label": "sk-private", "access_token": "sk-private",
-             "refresh_token": "refresh-secret", "last_error_message": "internal-secret",
+             "ewma_latency_ms": 720, "ewma_tps": "secret", "refresh_token": "refresh-secret", "last_error_message": "internal-secret",
              "base_url": "https://private.invalid", "expires_at": "2021-01-01T00:00:00Z"},
             {"id": "second", "label": "Business", "last_status": "dead", "access_token": "other"}]
     path = _store(tmp_path, rows)
     original = path.read_bytes()
     result = snapshot()
     first, second = result["accounts"]
+    assert first["performance"] == {"ewma_latency_ms": 720}
     assert first["state"] == "expired" and second["state"] == "unavailable"
     assert first["id"] == snapshot()["accounts"][0]["id"]
     assert not any(word in json.dumps(result) for word in ("secret", "private", "other"))

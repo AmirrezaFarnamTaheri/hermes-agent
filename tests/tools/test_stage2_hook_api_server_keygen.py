@@ -60,14 +60,14 @@ def _run_keygen(
         # unguarded-command defects that would abort a real container boot.
         "set -eu\n"
         f"{env_setup}"
-        f'HERMES_HOME="{home}"\n'
+        f'HERMES_HOME="{home.as_posix()}"\n'
         # In tests we run unprivileged; as_hermes is a passthrough then.
         'as_hermes() { "$@"; }\n'
         f"{_path_guard_functions(stage2_text)}\n"
         f"{_keygen_block(stage2_text)}\n"
     )
     return subprocess.run(
-        ["sh", "-c", script],
+        ["sh", "-s"], input=script,
         capture_output=True,
         text=True,
         timeout=30,

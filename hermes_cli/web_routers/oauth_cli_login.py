@@ -38,6 +38,7 @@ from typing import Any, Optional
 from fastapi import HTTPException
 
 from agent.memory_provider import spawn_context_thread
+from hermes_cli.local_runtime import agy
 from hermes_cli.process_identity import release_process_group_once_empty, spawn_owned
 from hermes_cli.web_deps import late
 from hermes_cli.web_server_oauth import _new_oauth_session, _oauth_sessions_lock, _start_poller
@@ -65,9 +66,20 @@ def cli_login_profile(provider_id: str):
     """The registered external-process profile whose CLI declares a sign-in (``login_args``), or None."""
     from providers import get_provider_profile
     prof = get_provider_profile(provider_id)
-    if prof is None or prof.auth_type != "external_process" or not tuple(getattr(prof, "login_args", ()) or ()):
+    if prof is None or prof.auth_type != "external_process":
         return None
-    return prof
+    if getattr(prof, "login_args", ()):
+        return prof
+    # Older ACP profiles predate login_args. Keep the official CLI in charge of OAuth.
+    if provider_id in agy.PROVIDERS:
+        from dataclasses import replace
+        from hermes_cli.auth_external_process import resolve_external_process_command
+
+        binary = resolve_external_process_command("agy")
+        if binary:
+            return replace(prof, process_command=binary, process_command_env_vars=(), login_args=("login",),
+                           login_dir_env_var="USERPROFILE" if os.name == "nt" else "HOME")
+    return None
 
 
 def card_extras(provider_id: str) -> dict[str, Any]:
@@ -102,6 +114,8 @@ def _login_env(prof, login_dir: Optional[str]) -> dict[str, str]:
     env.update(hook() if callable(hook) else {})
     if login_dir:
         env[prof.login_dir_env_var] = login_dir
+        if prof.name in agy.PROVIDERS:
+            env.update(agy.account_env(login_dir))
     return env
 
 
@@ -333,6 +347,23 @@ def _add_account(provider: str, login_dir: str) -> dict[str, Any]:
 def _add_account_locked(provider: str, login_dir: str) -> dict[str, Any]:
     from agent.credential_pool import load_pool
     from hermes_cli.auth_plugin_providers import dispatch_plugin_auth
+
+    if provider in agy.PROVIDERS:
+        import uuid
+        from agent.credential_pool import AUTH_TYPE_API_KEY, SOURCE_MANUAL, PooledCredential
+
+        pool = load_pool(provider)
+        # Only opaque handles enter the pool. Google credentials stay with agy.
+        def add(label: str, directory: str) -> str:
+            key = uuid.uuid4().hex
+            row = PooledCredential(provider=provider, id=key[:12], label=label, priority=0,
+                                   auth_type=AUTH_TYPE_API_KEY, source=SOURCE_MANUAL,
+                                   access_token="agy-local-" + key, extra={"login_dir": directory})
+            return pool.add_entry(row).id
+
+        if not pool.entries():
+            add("Default CLI account", "")
+        return {"status": "approved", "entry_id": add("Google · " + Path(login_dir).name[-6:], login_dir)}
 
     before = {e.id for e in load_pool(provider).entries()}
     # ``keep_profile_login``: this adds ANOTHER account, so a handler whose first row would replace the profile's

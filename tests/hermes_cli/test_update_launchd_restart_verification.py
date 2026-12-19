@@ -210,6 +210,7 @@ class TestInvokingProfileIsVerifiedLikeItsSiblings:
     counting a label as restarted.  The invoking profile did not, so the two
     halves of the same function disagreed about what "restarted" means."""
 
+    @pytest.mark.platforms("not windows")
     def test_reports_restarted_only_after_supervision_is_confirmed(
         self, monkeypatch
     ):
@@ -223,6 +224,7 @@ class TestInvokingProfileIsVerifiedLikeItsSiblings:
         assert calls["verify"] == 1
         assert calls["label"] == LABEL
 
+    @pytest.mark.platforms("not windows")
     def test_unverified_restart_is_not_reported_as_restarted(
         self, monkeypatch, capsys
     ):
@@ -245,6 +247,7 @@ class TestInvokingProfileIsVerifiedLikeItsSiblings:
         assert failed_or_stale == [LABEL]
         assert LABEL in capsys.readouterr().out
 
+    @pytest.mark.platforms("not windows")
     def test_restart_that_leaves_the_old_pid_supervised_is_not_a_restart(
         self, monkeypatch, capsys, clock
     ):
@@ -295,6 +298,7 @@ class TestInvokingProfileIsVerifiedLikeItsSiblings:
         """
         assert gateway_cli.LAUNCHD_SUPERVISION_VERIFY_TIMEOUT >= 15.0
 
+    @pytest.mark.platforms("not windows")
     def test_raised_restart_failure_is_not_verified_and_is_reported(
         self, monkeypatch, capsys
     ):
@@ -320,6 +324,7 @@ class TestInvokingProfileIsVerifiedLikeItsSiblings:
         assert calls["verify"] == 0
         assert "boom" in capsys.readouterr().out
 
+    @pytest.mark.platforms("not windows")
     def test_no_plist_means_the_gateway_is_not_launchd_managed(self, monkeypatch):
         calls = _patch_launchd_env(monkeypatch, plist_exists=False)
 
@@ -327,6 +332,7 @@ class TestInvokingProfileIsVerifiedLikeItsSiblings:
         assert calls["restart"] == 0
         assert calls["verify"] == 0
 
+    @pytest.mark.platforms("not windows")
     def test_unregistered_label_is_restarted_not_skipped(self, monkeypatch):
         """A booted-out job (plist present, deregistered) must be RESTARTED.
 

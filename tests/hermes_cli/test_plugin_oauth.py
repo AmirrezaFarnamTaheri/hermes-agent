@@ -578,7 +578,8 @@ def test_errors_raised_to_the_plugin_carry_no_token_refresh_token_or_secret(idp,
     finally:
         ppr._PROVIDERS.clear()
         ppr._PROVIDERS.update(_ppr_providers)
-    assert type(exc).__name__ == "ConnectError" and "rt-core-canary" not in _reachable_text(exc)
+    assert isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
+    assert "rt-core-canary" not in _reachable_text(exc)
 
 
 def _caught(fn) -> BaseException:

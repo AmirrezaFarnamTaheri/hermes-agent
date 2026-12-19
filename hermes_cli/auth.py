@@ -2202,7 +2202,9 @@ def resolve_api_key_provider_credentials(provider_id: str) -> dict[str, Any]:
         "source": key_source or "default"}
 
 
-def resolve_external_process_provider_credentials(provider_id: str, *, login: Literal["peek", "select"] = "peek") -> dict[str, Any]:
+def resolve_external_process_provider_credentials(
+    provider_id: str, *, login: Literal["peek", "select"] = "peek", main_runtime: Optional[dict] = None,
+) -> dict[str, Any]:
     """Runtime details for subprocess providers; ``login``: see ``external_process_login`` (``select`` adds its pool)."""
     pconfig = _registry_lookup(provider_id)
     if not pconfig or pconfig.auth_type != "external_process":
@@ -2210,16 +2212,36 @@ def resolve_external_process_provider_credentials(provider_id: str, *, login: Li
             f"Provider '{provider_id}' is not an external-process provider.",
             provider=provider_id, code="invalid_provider")
 
-    command, args, base_url, resolved_command, _ = _external_process_spec(pconfig)
+    command, args, base_url, resolved_command, overrides = _external_process_spec(pconfig)
     if not resolved_command and not base_url.startswith("acp+tcp://"):
         from hermes_cli.auth_external_process import missing_command_message
         raise AuthError(missing_command_message(_credential_profile(provider_id), provider_id),
                         provider=provider_id, code="missing_external_process_cli")
     # api_key names the pooled login (`hermes auth add <provider>`), else it is a placeholder keyed on the provider id.
-    from agent.credential_pool_plugin import external_process_login
+    from agent.credential_pool_plugin import external_process_login, main_login_entry
     pooled = external_process_login(provider_id, mode=login)  # raises when every pooled login is out
+    from hermes_cli.local_runtime import agy
+    api_key = pooled.api_key.strip() if pooled else pconfig.id or provider_id
+    entry = pooled.entry if pooled and provider_id in agy.PROVIDERS else None
+    if main_runtime and pooled and login == "peek":
+        if active := main_login_entry(provider_id, main_runtime, pooled.pool):
+            entry, api_key = active, active.runtime_api_key
+    if provider_id in agy.PROVIDERS and entry and api_key.startswith("agy-local-"):
+        from hermes_cli.auth_external_process import resolve_external_process_command
+
+        directory = entry.extra.get("login_dir")
+        if directory != "":
+            binary = resolve_external_process_command("agy")
+            if not binary or not directory or any(os.getenv(name) for name in overrides) or base_url.startswith("acp+tcp://"):
+                raise AuthError("This Antigravity account needs the local agy CLI without a command override.",
+                                provider=provider_id, code="invalid_account")
+            try:
+                resolved_command, args = agy.launch(directory, get_hermes_home() / "cli-logins" / provider_id, binary)
+            except (OSError, ValueError) as exc:
+                raise AuthError("Antigravity account folder unavailable. Sign in again.",
+                                provider=provider_id, code="invalid_account") from exc
     return {
-        "provider": provider_id, "api_key": pooled.api_key.strip() if pooled else pconfig.id or provider_id,
+        "provider": provider_id, "api_key": api_key,
         "base_url": base_url.rstrip("/"), "command": resolved_command or command, "args": args,
         "source": "pool" if pooled else "process",
         "credential_pool": pooled.pool if pooled and login == "select" else None}

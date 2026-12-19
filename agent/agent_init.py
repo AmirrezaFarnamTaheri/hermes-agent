@@ -480,6 +480,7 @@ _TURN_STATE: dict[str, Any] = {
     # Registry generation of the tool snapshot (set in _load_tools): a late refresh rejects
     # a stale rebuild instead of clobbering a newer one.
     "_tool_snapshot_generation": 0,
+    "_credential_pool_reservation_id": None,
     "_rate_limit_state": None,  # from x-ratelimit-* headers; read by /usage
     # Credits tracking (dev-only, HERMES_DEV_CREDITS) from x-nous-credits-* headers; session
     # start is latched on the first header so cumulative spend can be reported.

@@ -38,10 +38,12 @@ def test_status_warns_and_uninstall_removes_pre_suffix_launchers(tmp_path, monke
 
     schtasks = shutil.which("schtasks") or "schtasks"
     create = subprocess.run(
-        [schtasks, "/Create", "/F", "/TN", "Hermes_Gateway", "/SC", "ONLOGON", "/TR", f"wscript.exe //B {legacy_pair}"],
-        capture_output=True, text=True, timeout=60,
+        [schtasks, "/Create", "/TN", "Hermes_Gateway", "/SC", "ONLOGON", "/TR", f"wscript.exe //B {legacy_pair}"],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
         check=False,
     )
+    if create.returncode and "access is denied" in create.stderr.lower():
+        pytest.skip("ONLOGON task creation requires an elevated Windows test runner")
     assert create.returncode == 0, create.stderr
     try:
         gateway_windows.status()

@@ -228,7 +228,8 @@ def _running_backends() -> list[tuple[int, str]]:
             rows = process_rows()
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):  # same failures the update sweep tolerates
         return []
-    recover = os_family() == "darwin"  # only macOS ``ps`` loses the launcher's argv boundaries
+    # macOS ps loses argument boundaries, and WMIC truncates multiline launchers.
+    family = os_family()
     found = []
     # This process is listed too when it is a backend itself: a `hermes dashboard` that runs the scan for
     # its own pages is the backend being asked about. The CLI's own row (`hermes gateway migrate ...`)
@@ -236,7 +237,7 @@ def _running_backends() -> list[tuple[int, str]]:
     for pid, cmd in rows:
         if _hermes_holder_subcommand(cmd) in ("serve", "dashboard"):
             found.append((pid, cmd))
-        elif recover and " -c " in cmd and "hermes" in cmd and (exact := _exact_argv(pid)) and \
+        elif (family == "win32" or (family == "darwin" and "hermes" in cmd)) and " -c " in cmd and (exact := _exact_argv(pid)) and \
                 _hermes_holder_subcommand(shlex.join(exact)) in ("serve", "dashboard"):
             found.append((pid, shlex.join(exact)))
     if _windows_without_wmic():
@@ -279,7 +280,7 @@ def _classify_running(pid: int, command: str, *, launchd_jobs, plists, ssh_pids,
     )
     from hermes_cli.update_cmd_windows import _hermes_holder_subcommand
     argv = _dashboard_cmdline_for_pid(pid)
-    if argv and os_family() == "darwin" and _hermes_holder_subcommand(shlex.join(argv)) is None:
+    if argv and os_family() in ("darwin", "win32") and _hermes_holder_subcommand(shlex.join(argv)) is None:
         argv = None  # macOS ``ps`` text lost the launcher's argv boundaries; *command* is the exact argv then
     if not argv and _windows_without_wmic():
         from hermes_cli.gateway_migrate_backends_windows import argv_of

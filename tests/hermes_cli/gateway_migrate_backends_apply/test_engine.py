@@ -86,7 +86,8 @@ def test_never_prints_a_secret_and_carries_credentials_into_a_private_env(home, 
         assert secret not in out.out and secret not in out.err and secret not in manifest
     env = (home / ".env").read_text(encoding="utf-8")
     assert _PASSWORD in env and _SECRET in env
-    assert stat.S_IMODE((home / ".env").stat().st_mode) == 0o600
+    if os.name == "posix":
+        assert stat.S_IMODE((home / ".env").stat().st_mode) == 0o600
     assert "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD" in out.out  # the NAME is reported
 
 
@@ -99,7 +100,9 @@ def test_manifest_exists_before_the_first_change(home):
     manifest = json.loads(engine.manifest_path(home).read_text(encoding="utf-8"))
     for key in ("config", "env"):
         backup = manifest["backups"][key]
-        assert stat.S_IMODE(os.stat(backup).st_mode) == 0o600
+        assert os.path.isfile(backup)
+        if os.name == "posix":
+            assert stat.S_IMODE(os.stat(backup).st_mode) == 0o600
     assert manifest["old_backend"]["unit"] == "hermes-dashboard.service"
     assert manifest["gateway"]["installed"] is False and manifest["state"] == "done"
 
@@ -164,9 +167,9 @@ def test_the_engines_own_steps_pin_a_hermes_root_that_is_not_the_standard_one(ho
     assert engine.cmd_apply(host, _args()) == engine.EXIT_ROLLBACK_INCOMPLETE
 
     steps = engine.status_payload(host)["manual_steps"]
-    assert steps[0].startswith("HERMES_HOME=") and steps[0].endswith(" gateway stop")
+    assert steps[0].startswith("$env:HERMES_HOME=" if os.name == "nt" else "HERMES_HOME=") and steps[0].endswith(" gateway stop")
     from hermes_cli.gateway_migrate_backends_lock import status_command
-    assert status_command(home).startswith("HERMES_HOME=")
+    assert status_command(home).startswith("$env:HERMES_HOME=" if os.name == "nt" else "HERMES_HOME=")
 
 
 def test_the_gateway_install_output_is_shown_only_when_it_fails(capfd):
@@ -685,6 +688,7 @@ def test_an_unreadable_manifest_is_never_mistaken_for_no_migration(home, capsys,
     assert engine.status_payload(host)["state"] == "failed"
 
 
+@pytest.mark.platforms("not windows")
 def test_secret_files_are_private_from_creation(home, monkeypatch):
     os.chmod(home / ".env", 0o640)
     host = FakeHost(home)
@@ -701,6 +705,7 @@ def test_secret_files_are_private_from_creation(home, monkeypatch):
     assert manifest["backups"]["env_mode"] == 0o640
 
 
+@pytest.mark.platforms("not windows")
 def test_a_rollback_puts_env_back_with_its_own_mode(home):
     os.chmod(home / ".env", 0o640)
     host = FakeHost(home)
@@ -1027,6 +1032,7 @@ def test_a_restarted_hand_started_backend_names_this_profile(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("name", [".env", "config.yaml"])
+@pytest.mark.require_symlinks
 def test_a_symlinked_env_or_config_is_refused_before_any_change(home, tmp_path, capsys, name):
     shared = tmp_path / f"shared-{name.strip('.')}"
     shared.write_bytes((home / name).read_bytes())
@@ -1042,6 +1048,7 @@ def test_a_symlinked_env_or_config_is_refused_before_any_change(home, tmp_path, 
     assert (home / name).is_symlink() and stat.S_IMODE(shared.stat().st_mode) == 0o644
 
 
+@pytest.mark.require_symlinks
 def test_restore_refuses_when_a_file_became_a_symlink(home, tmp_path):
     host = FakeHost(home)
     assert engine.cmd_apply(host, _args()) == engine.EXIT_OK
@@ -1150,6 +1157,7 @@ def test_an_unknown_gateway_identity_needs_a_free_port_before_the_old_backend_st
 
 @pytest.mark.parametrize("mode", ["apply", "restore"])
 @pytest.mark.parametrize("name", [".env", "config.yaml"])
+@pytest.mark.require_symlinks
 def test_an_unfinished_run_is_not_recovered_while_a_file_is_a_symlink(home, tmp_path, capsys, mode, name):
     host = FakeHost(home)
     _interrupt(host)
@@ -1727,7 +1735,7 @@ def test_the_manual_steps_never_copy_over_or_remove_a_file_kept_for_its_edits(ho
     out = capsys.readouterr().out
 
     steps = engine.status_payload(host)["manual_steps"]
-    env, backup = f"{home}/.env", engine.read_manifest(home)["backups"]["env"]
+    env, backup = str(home / ".env"), engine.read_manifest(home)["backups"]["env"]
     assert not [s for s in steps if (s.startswith(("cp ", "rm ")) and env in s)], steps
     kept = [s for s in steps if env in s and backup in s]
     assert kept and "merge" in kept[0] and "before" in kept[0]
@@ -1750,7 +1758,7 @@ def test_a_backup_lost_during_rollback_is_never_called_an_edit(home):
 
     host.gateway_status = lose_the_backup
     assert engine.cmd_apply(host, _args()) == engine.EXIT_ROLLBACK_INCOMPLETE
-    steps = [s for s in engine.status_payload(host)["manual_steps"] if f"{home}/config.yaml" in s]
+    steps = [s for s in engine.status_payload(host)["manual_steps"] if str(home / "config.yaml") in s]
     assert steps and "missing" in steps[0] and "edited" not in steps[0], steps
 
 
@@ -1808,6 +1816,7 @@ def _run_cli(monkeypatch, host, **kw):
 
 
 @pytest.mark.parametrize("name", ["backend_migration", "backend_migration.json"])
+@pytest.mark.require_symlinks
 def test_a_symlinked_backup_folder_or_record_is_refused_before_anything_is_written_through_it(
         home, tmp_path, capsys, monkeypatch, name):
     outside = _through_link(home, tmp_path, name)
@@ -1824,6 +1833,7 @@ def test_a_symlinked_backup_folder_or_record_is_refused_before_anything_is_writt
 
 @pytest.mark.parametrize("name", ["backend_migration", "backend_migration.json"])
 @pytest.mark.parametrize("case", ["restore_done", "recover_by_apply", "recover_by_restore"])
+@pytest.mark.require_symlinks
 def test_restore_and_recovery_refuse_a_symlinked_backup_folder_or_record(home, tmp_path, capsys, monkeypatch,
                                                                          name, case):
     host = FakeHost(home)
@@ -1845,6 +1855,7 @@ def test_restore_and_recovery_refuse_a_symlinked_backup_folder_or_record(home, t
     assert (home / name).is_symlink()
 
 
+@pytest.mark.require_symlinks
 def test_the_dry_run_names_a_symlinked_backup_folder_as_a_blocker(home, tmp_path, capsys):
     _through_link(home, tmp_path, "backend_migration")
 

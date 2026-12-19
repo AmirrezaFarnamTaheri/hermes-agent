@@ -417,6 +417,8 @@ async def add_credential_pool_entry(body: CredentialPoolAdd, profile: Optional[s
     def _run():
         try:
             pool = load_pool(provider)
+            if any(row.auth_type == AUTH_TYPE_API_KEY and row.access_token == api_key for row in pool.entries()):
+                return {"ok": True, "provider": provider, "count": len(pool.entries()), "duplicate": True}
             label = (body.label or "").strip() or f"key #{len(pool.entries()) + 1}"
             pool.add_entry(PooledCredential(
                 provider=provider,

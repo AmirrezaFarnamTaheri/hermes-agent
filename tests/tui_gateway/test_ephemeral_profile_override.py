@@ -22,12 +22,14 @@ target inline, then asserts on the recorded override set/reset calls and the age
 
 from unittest.mock import MagicMock, patch
 
+from pathlib import Path
+
 import pytest
 
 from tui_gateway import server as srv
 from hermes_constants import get_hermes_home
 
-PROFILE_HOME = "/home/user/.hermes/profiles/work"
+PROFILE_HOME = str(Path("/home/user/.hermes/profiles/work"))
 
 class _InlineThread:
     """Drop-in for ``threading.Thread`` that runs the target synchronously.

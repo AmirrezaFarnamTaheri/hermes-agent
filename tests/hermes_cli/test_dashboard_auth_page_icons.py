@@ -57,6 +57,7 @@ def test_missing_page_icon_is_a_404_not_the_page(gated_webapp, path):
     assert "html" not in response.headers.get("content-type", "")
 
 
+@pytest.mark.require_symlinks
 @pytest.mark.parametrize("path", ["/apple-touch-icon.png", "/favicon.ico"])
 def test_page_icon_linked_outside_the_dist_is_a_404(gated_webapp, tmp_path, path):
     outside = tmp_path / "outside.png"

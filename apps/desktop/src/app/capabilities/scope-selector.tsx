@@ -272,7 +272,7 @@ export function CapabilityScopeSelector({
       )}
       <Select onValueChange={scope.onChange} value={scope.value}>
         <SelectTrigger
-          aria-label={quiet ? t.skills.configuringProfile : undefined}
+          aria-label={t.skills.configuringProfile}
           className={quiet ? undefined : cn('text-xs', compact ? 'h-6 min-w-0 w-full px-2 truncate' : 'h-7 w-56')}
         >
           {quiet && <span aria-hidden className="capability-scope-dot" />}

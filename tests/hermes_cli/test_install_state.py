@@ -99,6 +99,7 @@ def test_a_root_in_a_protected_folder_is_existing_without_being_opened(machine, 
     assert install_state.probe().findings[0].evidence is Evidence.UNREADABLE
 
 
+@pytest.mark.require_symlinks
 @pytest.mark.parametrize("name", ["config.yaml", ".env", "auth.json", "state.db", "profiles"])
 def test_a_file_linked_into_a_protected_folder_is_existing_without_being_opened(machine, tmp_path, monkeypatch, name):
     """A root outside the protected folders whose file links into one: following the link would raise

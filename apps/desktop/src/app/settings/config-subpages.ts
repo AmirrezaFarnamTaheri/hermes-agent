@@ -1,3 +1,5 @@
+import { isRuntimeTuningField } from './helpers'
+
 interface ConfigSubpageDefinition {
   id: string
   labelKey: string
@@ -108,6 +110,7 @@ export const CONFIG_SUBPAGES: Record<string, { id: string; labelKey: string }[]>
 
 /** Resolve a schema/config field to the same child page that renders it. */
 export function configSubpageForField(sectionId: string, field: string): string | undefined {
+  if (sectionId === 'advanced' && isRuntimeTuningField(field)) {return 'runtime'}
   return CONFIG_SUBPAGE_DEFINITIONS[sectionId]?.find(
     page => page.fields?.includes(field) || page.prefixes?.some(prefix => field.startsWith(prefix))
   )?.id

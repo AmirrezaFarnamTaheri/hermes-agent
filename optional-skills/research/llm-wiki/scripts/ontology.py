@@ -34,7 +34,7 @@ def main():
     try:
         raw = subprocess.check_output(
             ["ontology-anything", "extract", str(args.csv.resolve()), "--schema", str(args.schema.resolve()),
-             "--offline", "--verifier", "exact", "-f", "property_graph"], timeout=90,
+             "--offline", "--verifier", "exact", "-f", "property_graph"], stdin=subprocess.DEVNULL, timeout=90,
         )
         lines = list(facts(json.loads(raw)))
         if not lines:

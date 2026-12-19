@@ -71,6 +71,7 @@ def test_registry_scope_fails_closed_when_the_launch_home_is_unknown(root):
                                           str(root / 'profiles' / 'beta'), None)
 
 
+@pytest.mark.require_symlinks
 def test_launch_home_guard_compares_home_keys_not_raw_paths(root, tmp_path):
     # A launch home reached through a symlink is still the launch home (hermes_home_key, as
     # SessionAuthorities keys it), so deleting it stays refused.

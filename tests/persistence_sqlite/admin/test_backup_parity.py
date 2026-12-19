@@ -89,7 +89,9 @@ def test_backup_to_copies_the_same_snapshot(tmp_path):
     assert SQLiteStoreAdmin(source).backup_to(admin) is True
     assert _dump(admin) == _dump(legacy) == _dump(source)
     assert _dump(admin)["messages"]
-    assert (admin.stat().st_mode & 0o777) == (legacy.stat().st_mode & 0o777) == 0o600
+    assert (admin.stat().st_mode & 0o777) == (legacy.stat().st_mode & 0o777)
+    if os.name == "posix":
+        assert (admin.stat().st_mode & 0o777) == 0o600
 
 
 def test_backup_to_missing_source_fails_and_leaves_no_destination(tmp_path):
@@ -577,10 +579,10 @@ def test_restore_from_refuses_while_maintenance_is_reserved(tmp_path, caplog):
         before = _digest(admin_dst)
         caplog.clear()
         assert _safe_restore_db(legacy_snap, legacy_dst) is False
-        legacy_logs = [m.replace(str(legacy_dst.parent), "<home>") for m in _messages(caplog)]
+        legacy_logs = [m.replace(os.path.normcase(legacy_dst.parent), "<home>") for m in _messages(caplog)]
         caplog.clear()
         assert SQLiteStoreAdmin(admin_dst, read_only=False).restore_from(admin_snap) is False
-        assert [m.replace(str(admin_dst.parent), "<home>") for m in _messages(caplog)] == legacy_logs
+        assert [m.replace(os.path.normcase(admin_dst.parent), "<home>") for m in _messages(caplog)] == legacy_logs
         assert legacy_logs
         assert _digest(admin_dst) == before
     finally:

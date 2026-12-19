@@ -39,7 +39,7 @@ class TestForegroundTimeoutCap:
         with patch("tools.terminal_tool._get_env_config", return_value=_make_env_config(cwd=str(tmp_path))), \
              patch("tools.terminal_tool._start_cleanup_thread"), \
              patch("tools.terminal_tool._check_all_guards", return_value={"approved": True}):
-            result = json.loads(terminal_tool(command=f"echo x >> {marker}", timeout=9999))
+            result = json.loads(terminal_tool(command=f"echo x >> '{marker.as_posix()}'", timeout=9999))
 
         assert result.get("error") is None
         assert result["output"] == "Background process started" and result["session_id"].startswith("proc_")

@@ -660,6 +660,7 @@ class TestStopProfileGateway:
         assert calls == [(pid, True, 100)]
 
     def test_stop_profile_gateway_keeps_pid_file_when_process_still_running(self, monkeypatch):
+        monkeypatch.setattr(gateway, "is_windows", lambda: False)  # Exercise the SIGTERM path.
         calls = {"kill": 0, "alive_probes": 0, "remove": 0, "reap_calls": 0}
 
         monkeypatch.setattr("gateway.status.get_running_pid", lambda: 12345)

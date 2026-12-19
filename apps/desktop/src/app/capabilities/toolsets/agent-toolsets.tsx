@@ -19,8 +19,9 @@ import {
 import { useAgentCapabilityCopy } from '../ui/agent-capability-copy'
 import { CapabilitySearch } from '../ui/capability-search'
 
+import { useToolCalls } from './tool-calls'
 import { ToolsetDetail } from './toolset-detail'
-import { filteredToolsets, toolsetsQueryKey } from './toolsets-data'
+import { filteredToolsets, toolsetCalls, toolsetsQueryKey } from './toolsets-data'
 
 /** Off toolsets the Off card lists before "Show all" (895:14956). */
 const OFF_PREVIEW = 9
@@ -40,6 +41,8 @@ export function AgentToolsets({ profile, toolsets, query, onQueryChange }: Agent
   const writing = useRef(false)
   const [busy, setBusy] = useState(false)
   const [showAll, setShowAll] = useState(false)
+  const [filter, setFilter] = useState('all')
+  const calls = useToolCalls(profile, filter === 'unused')
   // Each toolset stays in the section it was first shown in while this list is mounted: a switch
   // that moved its row would remount it (dropping focus and an open detail), and a row switched off
   // could land past the Off preview and vanish under the pointer.
@@ -50,7 +53,12 @@ export function AgentToolsets({ profile, toolsets, query, onQueryChange }: Agent
     setPlaced({ ...placed, ...sectionsOf(unplaced) })
   }
 
-  const visible = filteredToolsets(toolsets, query, {}, true)
+  const visible = filteredToolsets(toolsets, query, {}, true).filter(row => {
+    if (filter === 'setup') {return row.configured === false}
+    if (filter === 'unused') {return calls != null && row.enabled && toolsetCalls(row, calls) === 0}
+    return true
+  })
+  const waiting = filter === 'unused' && calls == null
   const inOn = (toolset: ToolsetInfo) => placed[toolset.name] ?? toolset.enabled
   const on = visible.filter(inOn)
   const off = visible.filter(toolset => !inOn(toolset))
@@ -108,6 +116,16 @@ export function AgentToolsets({ profile, toolsets, query, onQueryChange }: Agent
         scope={t.skills.tabToolsets}
         value={query}
       />
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <select aria-label="Filter toolsets" onChange={event => setFilter(event.target.value)} value={filter}>
+          <option value="all">{t.skills.all}</option>
+          <option value="setup">Needs setup</option>
+          <option value="unused">Enabled without recorded calls · 365 days</option>
+        </select>
+        <span role="status">{waiting
+          ? calls === null ? 'Loading usage…' : 'Usage unavailable'
+          : t.catalog.toolsets.toolCount(new Set(visible.flatMap(row => toolNames(row))).size)}</span>
+      </div>
       {on.length > 0 && (
         <AgentCapabilitySection description={copy.tools.onDesc} title={t.common.on}>
           {rows(on)}

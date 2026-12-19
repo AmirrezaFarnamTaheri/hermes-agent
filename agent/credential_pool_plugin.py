@@ -25,6 +25,7 @@ import time
 from dataclasses import fields, replace
 from typing import TYPE_CHECKING, Any, Literal, Mapping, Optional, Tuple
 
+from agent.account_routing.roles import role_policy
 from hermes_cli.auth import _OAUTH_GRANT_DEAD_CODES
 from hermes_cli.auth_constants import AuthError
 
@@ -70,7 +71,8 @@ def external_process_login(provider: str, *, mode: Literal["select", "choose", "
 
     pool = load_pool(provider)
     picked = choose_pool_key(pool, provider, mode=mode)
-    if picked is not None or not refuse or not pool.entries():
+
+    if picked is not None or not refuse or (not pool.entries() and not role_policy(provider).get("ids")):
         return picked
     cooldown = pool_cooldown_message(provider)
     if cooldown:
@@ -91,8 +93,14 @@ def external_process_client_credentials(provider: str, main_runtime: Optional[Ma
     ``round_robin`` (the saved order already moved past the pick) or ``random``.
     """
     from hermes_cli.auth import resolve_external_process_provider_credentials
+    from hermes_cli.local_runtime import agy
 
     try:
+        if role_policy(provider):
+            return resolve_external_process_provider_credentials(provider, login="select")
+        if provider in agy.PROVIDERS and main_runtime:
+            # The launch directory and the selected credential must travel together.
+            return resolve_external_process_provider_credentials(provider, main_runtime=dict(main_runtime))
         creds = resolve_external_process_provider_credentials(provider)
     except AuthError as exc:
         logger.info("Auxiliary client: %s unavailable: %s", provider, exc)

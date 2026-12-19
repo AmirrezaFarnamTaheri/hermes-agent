@@ -1107,8 +1107,8 @@ export async function startProviderOAuth(provider: OAuthProvider, ctx: Onboardin
       return
     }
 
-    if (account && provider.cli_login) {
-      await startCliSignIn(provider, ctx, account)
+    if (provider.cli_login && (account || provider.id === 'antigravity-acp' || provider.id === 'antigravity-acp-replay')) {
+      await startCliSignIn(provider, ctx, account ?? 'primary')
 
       return
     }

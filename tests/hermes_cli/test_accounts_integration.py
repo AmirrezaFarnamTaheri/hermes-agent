@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from hermes_cli.auth_commands import auth_command
 from hermes_cli.subcommands.auth import build_auth_parser
-from hermes_cli.web_routers import oauth
+from hermes_cli.web_routers import oauth, ops
 from hermes_cli import web_server
 
 
@@ -22,6 +22,7 @@ def local_accounts(tmp_path, monkeypatch):
     (tmp_path / "auth.json").write_text(json.dumps({"credential_pool": {"openai": rows}}))
     app = FastAPI()
     app.include_router(oauth.router)
+    app.include_router(ops.router)
     monkeypatch.setattr(web_server, "_SESSION_TOKEN", "isolated-test-token")
     return TestClient(app)
 
@@ -60,3 +61,34 @@ def test_cli_and_dashboard_agree_on_switch_conflict_and_undo(local_accounts, cap
     assert _cli(capsys, "switch", "openai", target, "--expected", "none")["verified"]
     assert client.post(path, json={"action": "undo", "provider": "openai", "expected_id": target}).json()["verified"]
     assert not any(row["preferred"] for row in _cli(capsys)["accounts"])
+
+
+def test_account_load_balancing_settings(local_accounts):
+    client = local_accounts
+    path = "/api/providers/accounts"
+    client.headers["authorization"] = "Bearer isolated-test-token"
+    row = client.post(path, json={"action": "list"}).json()["accounts"][0]
+    payload = dict(action="limits", provider=row["provider"], account_id=row["id"], weight=3, rpm_limit=10)
+    response = client.post(path, json=payload)
+    assert response.status_code == 200
+    updated = next(item for item in response.json()["accounts"] if item["id"] == row["id"])
+    assert updated["weight"] == 3 and updated["rpm_limit"] == 10
+    assert client.post(path, json={**payload, "weight": 101}).status_code == 422
+    assert client.post(path, json={**payload, "account_id": "0" * 32}).status_code == 409
+
+
+def test_add_key_retry_and_remove_by_identity(local_accounts):
+    client = local_accounts
+    path = "/api/providers/accounts"
+    client.headers["authorization"] = "Bearer isolated-test-token"
+    payload = {"provider": "openai", "api_key": "private-third", "label": "third"}
+    for _ in range(2):
+        response = client.post("/api/credentials/pool", json=payload)
+        assert response.status_code == 200 and "private-third" not in response.text
+    rows = client.post(path, json={"action": "list"}).json()["accounts"]
+    added = [row for row in rows if row["label"] == "third"]
+    assert len(added) == 1 and added[0]["removable_key"]
+    remove = dict(action="remove_key", provider="openai", account_id=added[0]["id"])
+    remaining = client.post(path, json=remove).json()["accounts"]
+    assert {row["id"] for row in remaining} == {row["id"] for row in rows} - {added[0]["id"]}
+    assert client.post(path, json=remove).status_code == 409

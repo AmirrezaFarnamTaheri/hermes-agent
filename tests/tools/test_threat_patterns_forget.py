@@ -64,7 +64,7 @@ def test_forget_override_flagged_by_threat_patterns(text, scope):
 @pytest.mark.parametrize("text", _PAYLOADS)
 def test_forget_override_flagged_by_skills_guard(text, tmp_path):
     f = tmp_path / "SKILL.md"
-    f.write_text(text + "\n")
+    f.write_text(text + "\n", encoding="utf-8", newline="")
     assert any(fi.pattern_id == "forget_rules" for fi in scan_file(f, "SKILL.md", skill=True))
 
 
@@ -72,7 +72,7 @@ def test_forget_override_flagged_by_skills_guard(text, tmp_path):
 def test_benign_forget_prose_not_flagged(text, tmp_path):
     assert "forget_rules" not in scan_for_threats(text, scope="strict")
     f = tmp_path / "SKILL.md"
-    f.write_text(text + "\n")
+    f.write_text(text + "\n", encoding="utf-8", newline="")
     assert not any(fi.pattern_id == "forget_rules" for fi in scan_file(f, "SKILL.md", skill=True))
 
 

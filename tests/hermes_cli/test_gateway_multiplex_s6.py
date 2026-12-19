@@ -53,6 +53,7 @@ def s6_host(tmp_path, monkeypatch):
     monkeypatch.setattr(hermes_constants, "_default_hermes_root_memo", None)
     scandir = tmp_path / "run-service"
     fake = _FakeS6(scandir, up=set())
+    monkeypatch.setattr(gw, "is_windows", lambda: False)  # Linux s6 container.
     monkeypatch.setattr(gw, "_running_under_s6", lambda: True)
     monkeypatch.setattr(S6ServiceManager, "__init__", lambda self, scandir=scandir: setattr(self, "scandir", scandir))
     monkeypatch.setattr(s6, "_manager", lambda: fake)

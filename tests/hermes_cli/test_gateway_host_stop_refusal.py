@@ -75,6 +75,7 @@ def test_stop_from_the_hosts_own_home_still_stops_it(homes, monkeypatch):
     """The owner case is unchanged: the home that launched the host stops its own gateway."""
     root, _secondary = homes
     _live_host(monkeypatch, root, socket_answers=True)
+    monkeypatch.setattr(gw, "is_windows", lambda: False)  # Exercise the SIGTERM path.
     killed = []
     monkeypatch.setattr(gw, '_mark_planned_stop', lambda *a: None)
     monkeypatch.setattr(gw.os, 'kill', lambda pid, sig: killed.append(pid))

@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -79,7 +79,13 @@ export function RoutineRuns({ job, live, onOpenSession, source }: RoutineRunsPro
     }
   }, [cronChangeTick, refetch])
 
+  const rowPrefix = useId()
   const list = runs.data ?? []
+  const recent = list.slice(0, 10)
+  const success = recent.find(run => runChip(run, job) === 'succeeded')
+  const settled = recent.filter(run => runChip(run, job) !== 'running')
+  const firstOther = settled.findIndex(run => runChip(run, job) !== 'failed')
+  const failures = firstOther < 0 ? settled.length : firstOther
   const starting = live && !list.some(run => runChip(run, job) === 'running')
   // A full batch may have more behind it; a short one is the whole history.
   const more = list.length >= limit && limit < RUNS_CAP
@@ -106,7 +112,8 @@ export function RoutineRuns({ job, live, onOpenSession, source }: RoutineRunsPro
         <PageCard className="routines-runs-table-card" data-card="table">
           {list.length > 1 && (
             <p className="routines-runs-note">
-              {list.slice(0, 10).map(run => {
+              Last {recent.length} recorded runs ·{' '}
+              {recent.map(run => {
                 const chip = runChip(run, job)
                 const when = formatMoment((run.started_at || run.last_active) * 1000, locale)
                 const label = when + ' · ' + (chip ? copy.runChips[chip] : '—')
@@ -114,9 +121,8 @@ export function RoutineRuns({ job, live, onOpenSession, source }: RoutineRunsPro
                   <button
                     aria-label={label}
                     className="px-1"
-                    disabled={!onOpenSession || !isCronRunRow(run)}
                     key={run.id}
-                    onClick={() => onOpenSession && openCronRun(run, onOpenSession)}
+                    onClick={() => document.getElementById(rowPrefix + run.id)?.focus()}
                     title={label}
                     type="button"
                   >
@@ -124,6 +130,8 @@ export function RoutineRuns({ job, live, onOpenSession, source }: RoutineRunsPro
                   </button>
                 )
               })}
+              {failures > 0 && ` · ${failures} consecutive failures`}
+              {success && ` · Last success ${formatMoment((success.started_at || success.last_active) * 1000, locale)}`}
             </p>
           )}
           <table className="routines-runs-table">
@@ -138,7 +146,7 @@ export function RoutineRuns({ job, live, onOpenSession, source }: RoutineRunsPro
             <tbody>
               {starting && <StartingRow />}
               {list.map(run => (
-                <RunRow job={job} key={run.id} onOpenSession={onOpenSession} run={run} />
+                <RunRow id={rowPrefix + run.id} job={job} key={run.id} onOpenSession={onOpenSession} run={run} />
               ))}
             </tbody>
           </table>
@@ -200,12 +208,13 @@ function StartingRow() {
 }
 
 interface RunRowProps {
+  id: string
   job: CronJob
   run: SessionInfo
   onOpenSession?: (sessionId: string, session?: SessionInfo) => void
 }
 
-function RunRow({ job, onOpenSession, run }: RunRowProps) {
+function RunRow({ id, job, onOpenSession, run }: RunRowProps) {
   const { locale } = useI18n()
   const copy = useRoutinesCopy()
   const agentLabel = useAgentLabel()
@@ -233,7 +242,7 @@ function RunRow({ job, onOpenSession, run }: RunRowProps) {
 
   return (
     <>
-      <tr className="routines-runs-row">
+      <tr className="routines-runs-row" id={id} tabIndex={-1}>
         <td>{when}</td>
         <td className="routines-runs-muted">{seconds === null ? '—' : formatDuration(seconds, locale)}</td>
         <td>

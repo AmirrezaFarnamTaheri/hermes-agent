@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 import { connectorToolName } from '@/lib/connector-tools'
 import { isFileEditTool, isSilentTool } from '@/lib/tool-render-class'
 import { toolResultRecord, type ToolResultSource } from '@/lib/tool-result-metadata'
@@ -58,6 +60,7 @@ export function workReceipt(parts: readonly Call[]) {
 }
 
 export function WorkReceipt({ parts }: { parts: readonly Call[] }) {
+  const [view, setView] = useState('grouped')
   const rows = workReceipt(parts)
   if (!rows.length) {
     return null
@@ -65,17 +68,29 @@ export function WorkReceipt({ parts }: { parts: readonly Call[] }) {
 
   const uncertain = rows.filter(row => row.outcome === 'Unconfirmed').length
   const errors = rows.filter(row => row.outcome === 'Error').length
+  const shown = view === 'review' ? rows.filter(row => row.outcome !== 'Result received') : rows
+  const groups = view === 'grouped' ? [...new Set(rows.map(row => row.group))] : ['']
+  const longest = Math.max(0, ...shown.map(row => row.seconds ?? 0))
   return (
     <details className="text-xs text-muted-foreground">
       <summary>Tool activity ({rows.length}){errors > 0 && ` · ${errors} errors`}{uncertain > 0 && ` · ${uncertain} unconfirmed`}</summary>
+      <select aria-label="Tool activity view" onChange={event => setView(event.target.value)} value={view}>
+        <option value="grouped">By type</option>
+        <option value="timeline">In call order</option>
+        <option value="review">Needs review ({errors + uncertain})</option>
+      </select>
+      {view === 'review' && !shown.length && <p>No reported errors or missing results.</p>}
       <div className="max-h-48 overflow-auto">
-        {[...new Set(rows.map(row => row.group))].map(group => (
+        {groups.map(group => (
           <section key={group}>
             <strong>{group}</strong>
             <ol>
-              {rows.filter(row => row.group === group).map((row, index) => (
+              {shown.filter(row => !group || row.group === group).map((row, index) => (
                 <li className="flex items-baseline gap-2 py-1" key={index}>
                   <span className="min-w-0 flex-1 break-all">{row.name}{row.evidence && ` · ${row.evidence}`}</span>
+                  {view === 'timeline' && row.seconds !== null && longest > 0 && (
+                    <meter aria-label="Duration relative to longest call" max={longest} min={0} value={row.seconds} />
+                  )}
                   <span>{row.outcome}</span>
                   {row.seconds !== null && <span className="tabular-nums">{row.seconds.toFixed(1)}s</span>}
                 </li>

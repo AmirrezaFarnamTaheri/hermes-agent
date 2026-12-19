@@ -309,6 +309,8 @@ def test_host_merge_strips_bom_only_at_offset_zero(homes, monkeypatch, archive, 
     (src / ".env").write_bytes(archive)
     (dst / ".env").write_bytes(host)
     _import(monkeypatch, dst, _backup(monkeypatch, src, tmp / "src.zip"), keep_host=True)
+    if expected != archive:
+        expected = expected.replace(b"\n", os.linesep.encode())
     assert (dst / ".env").read_bytes() == expected
 
 

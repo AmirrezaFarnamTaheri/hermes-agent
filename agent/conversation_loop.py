@@ -1587,7 +1587,7 @@ def _run_api_retry_loop(agent, s: _LoopState) -> Optional[dict[str, Any]]:
             return None
         try:
             _run_phase(build_api_request, agent, s)
-            budget = getattr(agent, "_run_budget", None)
+            budget = agent._run_budget
             call = (budget.dispatch(agent, s.api_kwargs, lambda: _run_phase(perform_api_call, agent, s))
                     if budget is not None else _run_phase(perform_api_call, agent, s))
             if call.action == "break":
@@ -1635,7 +1635,7 @@ def _turn_without_loop(agent: Any, s: _LoopState, block_message: str) -> Optiona
 def _codex_app_server_turn(agent: Any, s: Any) -> Optional[dict[str, Any]]:
     """The codex app-server's result for this turn, or None when its failure activated a fallback and the
     generic loop retries the same user turn."""
-    if getattr(agent, "_run_budget", None) is not None:
+    if agent._run_budget is not None:
         s.final_response = "Codex app-server cannot enforce the shared run budget."
         s._turn_exit_reason = "run_budget_exhausted"
         return _finalize_from_state(agent, s)
@@ -1882,7 +1882,7 @@ def run_conversation(
     result = export_current_turn_boundary(agent, result, user_message)
     if isinstance(result, dict):
         result["user_intervened"] = bool(getattr(agent, "_turn_user_intervened", False))
-        if getattr(agent, "_run_budget", None) is not None:
+        if agent._run_budget is not None:
             snapshot = agent._run_budget.snapshot()
             if result.get("completed") and not getattr(agent, "_inherited_run_budget", None):
                 snapshot["cost_per_task_usd"] = snapshot["estimated_usd"]

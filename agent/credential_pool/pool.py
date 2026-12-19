@@ -14,6 +14,7 @@ from typing import Any, Callable, Iterable, Optional, cast
 
 import hermes_cli.auth as auth_mod
 from agent.account_routing.preferences import preferred_entry
+from agent.account_routing.roles import role_policy
 from agent.credential_persistence import is_borrowed_credential_source
 from agent.credential_pool.entries import (
     _CLEAR_STATUS,
@@ -347,7 +348,10 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         # providers only); set by load_pool(), consumed by add_entry().
         self._borrowed_root_ids: set[str] = set()
         self._persisted_token_pairs: dict[str, tuple[Any, Any]] = {}
-        self._strategy = get_pool_strategy(provider)
+        policy = role_policy(provider)
+        self._role_ids = frozenset(policy.get("ids", ()))
+        self._role_override = bool(policy)
+        self._strategy = policy.get("strategy") or get_pool_strategy(provider)
         init_pool_health_state(self, provider)
         # RLock: _replace_entry/_persist self-acquire it so the DEFERRED single-use-token refresh path (network I/O
         # outside the lock by design) still serializes its pool mutations; in-lock callers re-acquire reentrantly.
@@ -1562,7 +1566,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                     return None, pending_refresh
                 below_cap = [e for e in available if self._active_leases.get(e.id, 0) < self._max_concurrent]
                 candidates = below_cap or available
-                chosen = preferred_entry(self.provider, candidates) or min(
+                chosen = (self._strategy_pick(candidates) if self._role_override else preferred_entry(self.provider, candidates)) or min(
                     candidates, key=lambda entry: (self._active_leases.get(entry.id, 0), entry.priority))
                 pending = pending_refresh
             self._active_leases[chosen.id] = self._active_leases.get(chosen.id, 0) + 1

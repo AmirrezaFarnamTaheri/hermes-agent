@@ -1,10 +1,12 @@
 import { REASONING_EFFORT_VALUES } from '@hermes/shared'
+import { AccountPanel, type AccountRequest } from '@hermes/shared/account-panel'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
-import { getAuxiliaryModels, profileScopeKey, setModelAssignment } from '@/hermes'
+import { getAuxiliaryModels, manageAccounts, type ProfileScope, profileScopeKey, setModelAssignment } from '@/hermes'
+import { cachedDeclaredEffortLevels } from '@/lib/model-options'
 import { requestOneShot } from '@/lib/oneshot'
 
 import { ModelPill } from './model-pill'
@@ -14,7 +16,7 @@ import type { ChatBarState } from './types'
 interface PlanProps {
   model: ChatBarState['model']
   sessionId?: string | null
-  profile?: string | null
+  profile?: ProfileScope
   draft: string
   onClose: () => void
   onInsert: (text: string) => void
@@ -69,35 +71,69 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
     queryFn: () => getAuxiliaryModels(profile),
     staleTime: 0
   })
+  const [showRouting, setShowRouting] = useState(false)
+  const request = useCallback((body: AccountRequest) => manageAccounts(body, profile), [profile])
   const planner = routes.data?.tasks.find(row => row.task === 'planner')
   const [choice, setChoice] = useState('')
   const [effort, setEffort] = useState<string>()
   const [source] = useState(draft)
+  const current = useRef(false)
+  useLayoutEffect(() => {
+    current.current = source === draft
+    return () => { current.current = false }
+  }, [source, draft])
+  const profileLabel = typeof profile === 'string' ? profile : profile?.profile
   const [plan, setPlan] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
 
   const changesPlanner = Boolean(choice) || effort !== undefined
   const [temporary, setTemporary] = useState(true)
-  const useOverride = temporary && Boolean(choice)
+  const useOverride = temporary && changesPlanner
+  const canOverrideEffort = Boolean(choice || (planner?.model && planner.provider && planner.provider !== 'auto' && !planner.base_url))
   const [saved, setSaved] = useState(false)
   const plannerLocked = busy || !planner || plan !== null
   const draftChanged = source !== draft
+
+  const chosenRoute = choice ? model.quickModels?.find(row => JSON.stringify([row.provider, row.model]) === choice) : planner
+  function supportedEfforts() {
+    if (!chosenRoute?.model || !chosenRoute.provider) {return []}
+    const declared = cachedDeclaredEffortLevels({
+      ownerConnectionId: typeof profile === 'object' ? profile?.connectionId : undefined,
+      profile: typeof profile === 'string' ? profile : profile?.profile,
+      sessionId
+    }, chosenRoute.provider, chosenRoute.model)
+    return REASONING_EFFORT_VALUES.filter(value => !declared || declared.includes(value))
+  }
+  const efforts = supportedEfforts()
 
   async function generate() {
     setBusy(true)
     setFailed(false)
     try {
-      const selected = useOverride ? model.quickModels?.find(row => JSON.stringify([row.provider, row.model]) === choice) : null
+      if (effort && !supportedEfforts().some(value => value === effort)) {
+        throw new Error('Unsupported planner effort')
+      }
+      const selected = changesPlanner && canOverrideEffort ? chosenRoute : null
       if (useOverride && !selected) {
         throw new Error('Planner unavailable')
       }
       if (changesPlanner && !useOverride) {
         await savePlanner(model, planner, choice, effort, profile)
+        if (!current.current) {return}
         setSaved(true)
-        await routes.refetch()
+        const refreshed = await routes.refetch()
+        if (!current.current) {return}
+        const actual = refreshed.data?.tasks.find(row => row.task === 'planner')
+        if (refreshed.isError || !actual || actual.model !== chosenRoute?.model || actual.provider !== chosenRoute.provider ||
+          (effort && actual.reasoning_effort !== effort)) {
+          throw new Error('Planner changed during save')
+        }
         setChoice('')
         setEffort(undefined)
+      }
+      if (!current.current || (effort && !supportedEfforts().some(value => value === effort))) {
+        throw new Error('Planner selection changed')
       }
       const result = await requestOneShot({
         task: 'planner',
@@ -133,9 +169,9 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
         <DialogTitle>Orchestrator</DialogTitle>
         <DialogDescription>
           Only the draft text goes to the planner. The current chat model executes when you send.
-          {changesPlanner && !useOverride && ` Saving changes future plans in ${profile || 'this profile'}.`}
+          {changesPlanner && !useOverride && ` Saving changes future plans in ${profileLabel || 'this profile'}.`}
         </DialogDescription>
-        {choice && (
+        {changesPlanner && (
           <label className="flex items-center gap-2 text-sm">
             <input checked={!temporary} disabled={plannerLocked} onChange={event => setTemporary(!event.target.checked)} type="checkbox" />
             Save as profile default (unchecked applies to this plan only)
@@ -164,12 +200,12 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
           <select
             aria-label="Planner effort"
             className="bg-transparent"
-            disabled={plannerLocked || (!choice && !planner.model)}
+            disabled={plannerLocked || !canOverrideEffort || !efforts.length}
             onChange={event => setEffort(event.target.value)}
             value={effort ?? planner?.reasoning_effort ?? ''}
           >
             <option value="">Default effort</option>
-            {REASONING_EFFORT_VALUES.map(value => (
+            {efforts.map(value => (
               <option key={value} value={value}>
                 {value}
               </option>
@@ -179,6 +215,10 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
           <ModelPill disabled={busy} model={model} />
           <ReasoningPill disabled={busy} model={model} />
         </div>
+        <button aria-expanded={showRouting} onClick={() => setShowRouting(value => !value)} type="button">
+          Accounts and rotation · Profile
+        </button>
+        {showRouting && <div className="max-h-64 overflow-auto"><AccountPanel request={request} /></div>}
         {!routes.isPending && !planner && (
           <p role="alert">Planner unavailable. Check your backend version and profile connection.</p>
         )}
@@ -202,7 +242,7 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
           draftChanged={draftChanged}
           failed={failed}
           generate={generate}
-          locked={plannerLocked || !source.trim()}
+          locked={plannerLocked || draftChanged || !source.trim()}
           onClose={onClose}
           onInsert={onInsert}
           plan={plan}

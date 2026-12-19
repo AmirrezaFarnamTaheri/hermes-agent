@@ -103,6 +103,7 @@ def _record_path() -> str:
 
 
 def _inside(path: str, root: str) -> bool:
+    path, root = os.path.normcase(path), os.path.normcase(root)
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
@@ -469,4 +470,7 @@ def command_refusal(command: str, cwd: str) -> str | None:
     elif not locked:
         return None
     reason = _command_refusal(command, cwd or os.getcwd(), locked, _record_path())
+    if not reason and os.name == "nt" and "\\" in command:
+        # POSIX tokenization consumes native Windows path separators as escapes.
+        reason = _command_refusal(command.replace("\\", "/"), cwd or os.getcwd(), locked, _record_path())
     return UNREADABLE_RECORD_REFUSAL.format(detail=unreadable) if unreadable and reason else reason

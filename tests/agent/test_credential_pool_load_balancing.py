@@ -660,3 +660,20 @@ def test_stale_failure_after_rotation_or_reset_is_ignored(tmp_path, monkeypatch)
     pool.reset_status(cur_entry.id)
     pool.record_failure(cur_entry.id, status_code=503, started_at=t_before)
     assert pool.health_snapshots()[0].consecutive_failures == 0
+
+
+def test_usage_attributes_measured_first_delta_and_consumes_reservation_once():
+    from agent.turn_usage import _record_credential_pool_usage
+
+    pool = MagicMock()
+    agent = _stub_agent(pool)
+    agent._credential_pool_reservation_id = "held"
+    agent._rate_limit_state = None
+    agent._api_timing = {"send": 10.0, "first_delta": 10.25}
+    _record_credential_pool_usage(agent, total_tokens=12, output_tokens=4, cost_usd=0, duration_s=1)
+    assert pool.record_usage.call_args.kwargs["ttft_ms"] == 250
+    assert pool.record_usage.call_args.kwargs["reservation_id"] == "held"
+    agent._api_timing = {"send": 20.0}
+    _record_credential_pool_usage(agent, total_tokens=8, output_tokens=2, cost_usd=0, duration_s=1)
+    assert pool.record_usage.call_args.kwargs["ttft_ms"] is None
+    assert pool.record_usage.call_args.kwargs["reservation_id"] is None

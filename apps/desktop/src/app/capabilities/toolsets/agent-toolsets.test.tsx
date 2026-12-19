@@ -45,3 +45,25 @@ it('an expanded toolset row shows its name, description and each tool once', asy
     expect(screen.getAllByText(text)).toHaveLength(1)
   }
 })
+
+it('distinguishes an unavailable scan from a recorded empty window', async () => {
+  const view = (profile: string) => (
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <AgentToolsets key={profile} onQueryChange={() => {}} profile={profile} query="" toolsets={[toolset]} />
+      </QueryClientProvider>
+    </MemoryRouter>
+  )
+  const { rerender } = render(view('offline'))
+  const unused = () => fireEvent.change(screen.getByLabelText('Filter toolsets'), { target: { value: 'unused' } })
+  unused()
+  await screen.findByText('Usage unavailable')
+  expect(screen.queryByText('Web Search')).toBeNull()
+  window.hermesDesktop = {
+    ...window.hermesDesktop,
+    api: async (_request: HermesApiRequest) => ({ tools: [] })
+  } as typeof window.hermesDesktop
+  rerender(view('empty'))
+  unused()
+  await screen.findByText('Web Search')
+})

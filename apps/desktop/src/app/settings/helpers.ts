@@ -241,11 +241,27 @@ export function inferFieldSchema(value: unknown): ConfigFieldSchema {
 const UNSET_FIELD_SCHEMAS: Record<string, ConfigFieldSchema> = { 'stt.provider': { type: 'select' } }
 
 // Backend schema omits some declared keys; config presence is the availability signal.
+const curatedKeys = new Set(SECTIONS.flatMap(section => section.keys))
+
+// Only scalar tuning controls with real, typed values. Secrets, permissions,
+// provider identities and structured settings stay with their dedicated editors.
+const tuningGroups = new Set([
+  'compression', 'checkpoints', 'tool_output', 'streaming', 'agent', 'delegation',
+  'cron', 'context', 'fallback', 'prompt_caching', 'tool_loop_guardrails'
+])
+
+export function isRuntimeTuningField(key: string): boolean {
+  const parts = key.split('.')
+  return !curatedKeys.has(key) && tuningGroups.has(parts[0]) && parts.length > 1 &&
+    parts.every(part => isSafePart(part) && /^[a-z][a-z0-9_]*$/.test(part)) &&
+    !/(approv|allow|permission|secret|password|credential|api_key|sandbox|security|unsafe|inherit|restart_safe)/.test(key)
+}
+
 export function sectionFieldEntries(
   schema: Record<string, ConfigFieldSchema>,
   config: HermesConfigRecord
 ): Map<string, [string, ConfigFieldSchema][]> {
-  return new Map(
+  const result = new Map<string, [string, ConfigFieldSchema][]>(
     SECTIONS.map(s => [
       s.id,
       s.keys.flatMap(k => {
@@ -256,6 +272,13 @@ export function sectionFieldEntries(
       })
     ])
   )
+  const advanced = result.get('advanced')
+  for (const [key, field] of Object.entries(schema)) {
+    if (!isRuntimeTuningField(key) || (field.type !== 'boolean' && field.type !== 'number')) {continue}
+    const value = getNested(config, key)
+    if (typeof value === field.type) {advanced?.push([key, field])}
+  }
+  return result
 }
 
 export function setNested(obj: HermesConfigRecord, path: string, value: unknown): HermesConfigRecord {

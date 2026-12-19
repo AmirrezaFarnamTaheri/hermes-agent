@@ -12,6 +12,7 @@ resolves a cheap backend.
 import logging
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from agent.account_routing.roles import routing_role
 from agent.auxiliary_client import call_llm, extract_content_or_reasoning
 
 logger = logging.getLogger(__name__)
@@ -125,15 +126,16 @@ def run_oneshot(
     messages.append({"role": "user", "content": user_input or ""})
     # A temporary plan must never inherit an unrelated saved endpoint, key or effort.
     override = _plan_options(variables or {}) if template == "temporary_plan" else {}
-    response = call_llm(
-        task=None if override else task,
-        **override,
-        messages=messages,
-        max_tokens=max_tokens,
-        temperature=temperature,
-        timeout=timeout,
-        main_runtime=None if override else main_runtime,
-    )
+    with routing_role("planner" if override or task == "planner" else ""):
+        response = call_llm(
+            task=None if override else task,
+            **override,
+            messages=messages,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            timeout=timeout,
+            main_runtime=None if override else main_runtime,
+        )
     return _strip_code_fence((extract_content_or_reasoning(response) or "").strip())
 
 

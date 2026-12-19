@@ -1,6 +1,7 @@
+import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
-import { workReceipt } from './work-receipt'
+import { WorkReceipt, workReceipt } from './work-receipt'
 
 it('merges updates without equating a missing result with success', () => {
   const call = { type: 'tool-call', toolName: 'terminal', timestamp: 5 }
@@ -39,4 +40,21 @@ it('uses diff evidence only for completed file calls, merging the argument and r
   ])
   expect(rows[0]).toMatchObject({ group: 'Files', evidence: 'a.ts (+1 −1)', seconds: 2 })
   expect(rows[1]).toMatchObject({ evidence: null, outcome: 'Unconfirmed' })
+})
+
+it('filters unresolved actions and keeps call order without offering replay', () => {
+  render(<WorkReceipt parts={[
+    { type: 'tool-call', toolName: 'terminal', result: { exit_code: 0 }, durationS: 4 },
+    { type: 'tool-call', toolName: 'send_message', durationS: 2 }
+  ]} />)
+  fireEvent.click(screen.getByText(/Tool activity/))
+  const view = screen.getByLabelText('Tool activity view')
+  fireEvent.change(view, { target: { value: 'timeline' } })
+  const calls = screen.getAllByRole('listitem')
+  expect(calls[0].textContent).toContain('terminal')
+  expect(calls[1].textContent).toContain('send_message')
+  fireEvent.change(view, { target: { value: 'review' } })
+  expect(screen.getAllByRole('listitem')).toHaveLength(1)
+  expect(screen.getByText('send_message')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /retry|resend/i })).toBeNull()
 })

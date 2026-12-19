@@ -22,7 +22,6 @@ def xdg_home(tmp_path, monkeypatch) -> Path:
     # Isolate the known-wrapper probe too: tests must never see the real
     # ~/.local/bin/hermes on the dev machine.
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(lde.sys, "platform", "linux")
     return data_home
 
 
@@ -63,6 +62,7 @@ def _parse(entry_text: str) -> dict:
     return values
 
 
+@pytest.mark.platforms("linux")
 def test_install_writes_entry_with_absolute_exec_and_icon(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -94,6 +94,7 @@ def test_install_writes_entry_with_absolute_exec_and_icon(
     assert icon_path == lde.icon_path(root)
 
 
+@pytest.mark.platforms("linux")
 def test_install_prefers_themed_icon_from_hicolor(tmp_path, xdg_home, monkeypatch):
     """When the icon installs into hicolor, the entry uses the themed name.
 
@@ -123,6 +124,7 @@ def test_install_prefers_themed_icon_from_hicolor(tmp_path, xdg_home, monkeypatc
     assert dest.read_bytes() == lde.icon_path(root).read_bytes()
 
 
+@pytest.mark.platforms("linux")
 def test_install_icon_copy_failure_falls_back_to_absolute(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -152,6 +154,7 @@ def test_install_icon_copy_failure_falls_back_to_absolute(
     assert values["Terminal"] == "false"
 
 
+@pytest.mark.platforms("linux")
 def test_installed_entry_is_executable(tmp_path, xdg_home, monkeypatch):
     root = _make_project(tmp_path)
     monkeypatch.setattr(
@@ -164,6 +167,7 @@ def test_installed_entry_is_executable(tmp_path, xdg_home, monkeypatch):
     assert entry.stat().st_mode & stat.S_IXUSR
 
 
+@pytest.mark.platforms("linux")
 def test_exec_falls_back_to_interpreter_module(tmp_path, xdg_home, monkeypatch):
     root = _make_project(tmp_path)
     monkeypatch.setattr("hermes_cli.relaunch.resolve_hermes_bin", lambda: None)
@@ -181,6 +185,7 @@ def test_exec_falls_back_to_interpreter_module(tmp_path, xdg_home, monkeypatch):
 # interpreter when the DE spawns the .desktop entry → ModuleNotFoundError,
 # silent (Terminal=false). The Exec line must prefix sys.executable for any
 # resolved bin that is a python script escaping the running venv.
+@pytest.mark.platforms("linux")
 def test_exec_prefixes_interpreter_for_env_shebang_python_script(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -207,6 +212,7 @@ def test_exec_prefixes_interpreter_for_env_shebang_python_script(
     assert exec_line.endswith("desktop")
 
 
+@pytest.mark.platforms("linux")
 def test_exec_leaves_shell_wrapper_launchers_alone(tmp_path, xdg_home, monkeypatch):
     root = _make_project(tmp_path)
     hermes_bin = tmp_path / "bin" / "hermes"
@@ -227,6 +233,7 @@ def test_exec_leaves_shell_wrapper_launchers_alone(tmp_path, xdg_home, monkeypat
     assert exec_line == f"{hermes_bin} desktop"
 
 
+@pytest.mark.platforms("linux")
 def test_exec_leaves_venv_shebang_scripts_alone(tmp_path, xdg_home, monkeypatch):
     import sys
 
@@ -260,6 +267,7 @@ def _argv0_context(monkeypatch, argv0: str) -> None:
     monkeypatch.setattr(sys, "argv", [argv0, "desktop"])
 
 
+@pytest.mark.platforms("linux")
 def test_exec_converges_from_repo_script_argv0_to_installed_wrapper(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -297,6 +305,7 @@ def test_exec_converges_from_repo_script_argv0_to_installed_wrapper(
     assert exec_line == f"{wrapper} desktop"
 
 
+@pytest.mark.platforms("linux")
 def test_exec_never_persists_a_bare_interpreter_command(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -333,6 +342,7 @@ def test_exec_never_persists_a_bare_interpreter_command(
     assert exec_line == f"{wrapper} desktop"
 
 
+@pytest.mark.platforms("linux")
 def test_exec_keeps_resolver_fallback_when_no_wrapper_on_path(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -373,6 +383,7 @@ def test_exec_keeps_resolver_fallback_when_no_wrapper_on_path(
     assert str(repo_script) not in exec_line
 
 
+@pytest.mark.platforms("linux")
 def test_exec_uses_known_wrapper_when_path_lookup_misses(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -421,6 +432,7 @@ def test_exec_uses_known_wrapper_when_path_lookup_misses(
     assert exec_line == f"{known_wrapper} desktop"
 
 
+@pytest.mark.platforms("linux")
 def test_exec_never_persists_a_checkout_internal_path_hit(tmp_path, xdg_home, monkeypatch):
     """A PATH hit inside THIS checkout is a launch-context artifact, like argv[0].
 
@@ -476,6 +488,7 @@ def test_exec_never_persists_a_checkout_internal_path_hit(tmp_path, xdg_home, mo
     assert entry2.read_text(encoding="utf-8") == entry.read_text(encoding="utf-8")
 
 
+@pytest.mark.platforms("linux")
 def test_exec_skips_managed_environment_cli_without_desktop(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -522,6 +535,7 @@ def test_exec_skips_managed_environment_cli_without_desktop(
     assert str(managed) not in exec_line
 
 
+@pytest.mark.platforms("linux")
 def test_exec_finds_known_wrapper_when_resolver_has_no_candidate(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -570,6 +584,7 @@ def test_exec_finds_known_wrapper_when_resolver_has_no_candidate(
     assert entry2.read_text(encoding="utf-8") == entry.read_text(encoding="utf-8")
 
 
+@pytest.mark.platforms("linux")
 def test_exec_rejects_known_wrapper_from_another_checkout(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -620,6 +635,7 @@ def test_exec_rejects_known_wrapper_from_another_checkout(
     assert exec_line.endswith("-m hermes_cli.main desktop")
 
 
+@pytest.mark.platforms("linux")
 @pytest.mark.parametrize(
     ("layout", "env_overrides", "expected"),
     [
@@ -685,6 +701,7 @@ def test_known_wrapper_candidates_cover_installer_layouts(
         assert "/usr/local/bin/hermes" not in candidates
 
 
+@pytest.mark.platforms("linux")
 def test_installed_entry_carries_the_window_app_id(tmp_path, xdg_home, monkeypatch):
     """The window's app_id is what GNOME matches the entry against — not the old "Hermes"."""
     _stub_install(tmp_path, monkeypatch)
@@ -699,6 +716,7 @@ def test_installed_entry_carries_the_window_app_id(tmp_path, xdg_home, monkeypat
     assert values["Name"] == "Hermes"  # the menu label is not part of the identity
 
 
+@pytest.mark.platforms("linux")
 def test_install_keeps_the_legacy_entry_as_a_hidden_alias(tmp_path, xdg_home, monkeypatch):
     """A pin resolves by the entry file name it was pinned against (#124492).
 
@@ -730,6 +748,7 @@ def test_install_keeps_the_legacy_entry_as_a_hidden_alias(tmp_path, xdg_home, mo
     assert alias["Icon"] == entry_values["Icon"]
 
 
+@pytest.mark.platforms("linux")
 def test_unchanged_entry_still_aliases_a_legacy_entry(tmp_path, xdg_home, monkeypatch):
     """An up-to-date app-id entry must not skip converting a legacy file found beside it."""
     _stub_install(tmp_path, monkeypatch)
@@ -743,6 +762,7 @@ def test_unchanged_entry_still_aliases_a_legacy_entry(tmp_path, xdg_home, monkey
     assert _parse(legacy.read_text(encoding="utf-8"))["NoDisplay"] == "true"
 
 
+@pytest.mark.platforms("linux")
 def test_install_keeps_foreign_files_at_the_legacy_path(tmp_path, xdg_home, monkeypatch):
     """Only our own entry is converted to an alias; another app's file is not ours to rewrite."""
     _stub_install(tmp_path, monkeypatch)
@@ -760,6 +780,7 @@ def test_install_keeps_foreign_files_at_the_legacy_path(tmp_path, xdg_home, monk
     assert "Name=Someone else" in foreign.read_text(encoding="utf-8")
 
 
+@pytest.mark.platforms("linux")
 def test_install_opt_out_preserves_the_legacy_entry(tmp_path, xdg_home, monkeypatch):
     """The opt-out protects user edits, so it also stops the legacy alias conversion.
 
@@ -808,6 +829,7 @@ def test_app_id_matches_the_desktop_build_identity():
     assert result.stdout.strip() == lde.APP_ID
 
 
+@pytest.mark.platforms("linux")
 def test_install_is_idempotent_and_skips_cache_refresh(tmp_path, xdg_home, monkeypatch):
     root = _make_project(tmp_path)
     monkeypatch.setattr(
@@ -826,6 +848,7 @@ def test_install_is_idempotent_and_skips_cache_refresh(tmp_path, xdg_home, monke
     assert len(calls) == 1
 
 
+@pytest.mark.platforms("linux")
 def test_install_without_source_icon_uses_themed_name(tmp_path, xdg_home, monkeypatch):
     root = tmp_path / "hermes-agent"
     root.mkdir()
@@ -948,6 +971,7 @@ def test_running_interpreter_resolves_plain_interpreter(monkeypatch):
 
 
 
+@pytest.mark.platforms("linux")
 def test_exec_falls_back_to_running_interpreter_when_probe_fails(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -1132,6 +1156,7 @@ def test_needs_interpreter_env_shebang_always_escapes(tmp_path, monkeypatch):
     assert lde._needs_interpreter(env_abs) is False
 
 
+@pytest.mark.platforms("linux")
 def test_probe_skips_wrapper_with_escaping_python_shebang(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -1175,6 +1200,7 @@ def test_probe_skips_wrapper_with_escaping_python_shebang(
     assert exec_line.endswith("-m hermes_cli.main desktop")
 
 
+@pytest.mark.platforms("linux")
 def test_probe_accepts_shell_launcher_wrapper(tmp_path, xdg_home, monkeypatch):
     """A bash launcher is safe by construction and still wins the probe."""
     root = _make_project(tmp_path)
@@ -1207,6 +1233,7 @@ def test_probe_accepts_shell_launcher_wrapper(tmp_path, xdg_home, monkeypatch):
     assert exec_line == f"{good_wrapper} desktop"
 
 
+@pytest.mark.platforms("linux")
 def test_install_icon_handles_truncated_png_header(tmp_path, xdg_home, monkeypatch):
     """A truncated PNG (valid signature + IHDR tag, <24 bytes) must not
     raise struct.error out of the fail-safe: it lands in 256x256/ like
@@ -1243,6 +1270,7 @@ def test_hicolor_subdir_puts_rasters_in_indexed_dirs_never_scalable():
     assert lde._hicolor_subdir((64, 32)) == "256x256"
 
 
+@pytest.mark.platforms("linux")
 def test_install_places_1024_png_in_256x256_not_scalable(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -1263,6 +1291,7 @@ def test_install_places_1024_png_in_256x256_not_scalable(
     assert not stale.exists()
 
 
+@pytest.mark.platforms("linux")
 def test_install_removes_stale_scalable_png(tmp_path, xdg_home, monkeypatch):
     """v2026.8.31 wrote the PNG into scalable/. A later hermes desktop
     must delete that leftover so Cinnamon does not keep using it."""
@@ -1281,6 +1310,7 @@ def test_install_removes_stale_scalable_png(tmp_path, xdg_home, monkeypatch):
     assert not stale.exists()
 
 
+@pytest.mark.platforms("linux")
 def test_install_exact_48_png_uses_48x48_dir(tmp_path, xdg_home, monkeypatch):
     root = _make_project(tmp_path)
     lde.icon_path(root).write_bytes(_png_ihdr(48, 48))
@@ -1295,6 +1325,7 @@ def test_install_exact_48_png_uses_48x48_dir(tmp_path, xdg_home, monkeypatch):
     ).exists()
 
 
+@pytest.mark.platforms("linux")
 def test_install_resizes_decodable_png_to_panel_sizes(
     tmp_path, xdg_home, monkeypatch
 ):
@@ -1393,6 +1424,7 @@ def test_capability_unknown_shapes_pass(tmp_path):
     assert lde._can_serve_desktop(str(native)) is None
 
 
+@pytest.mark.platforms("linux")
 def test_capability_follows_wrapper_to_its_target(tmp_path):
     env_tree = _env_shaped_tree(tmp_path)
     full_tree = _full_tree(tmp_path)
@@ -1408,6 +1440,7 @@ def test_capability_follows_wrapper_to_its_target(tmp_path):
     assert lde._can_serve_desktop(str(good_wrapper)) is True
 
 
+@pytest.mark.platforms("linux")
 def test_resolver_skips_incapable_primary_for_wrapper(tmp_path, xdg_home):
     """A PATH-first launcher from an env-shaped tree must not win over the durable wrapper."""
     env_tree = _env_shaped_tree(tmp_path)
@@ -1423,6 +1456,7 @@ def test_resolver_skips_incapable_primary_for_wrapper(tmp_path, xdg_home):
     assert resolution == str(wrapper)
 
 
+@pytest.mark.platforms("linux")
 def test_install_skips_write_when_exec_provably_cannot_serve_desktop(tmp_path, xdg_home, monkeypatch):
     """The fallback must not create a dead entry: no entry on disk stays that way."""
     root = _make_project(tmp_path)
@@ -1439,6 +1473,7 @@ def test_install_skips_write_when_exec_provably_cannot_serve_desktop(tmp_path, x
     assert not lde.desktop_entry_path().exists()
 
 
+@pytest.mark.platforms("linux")
 def test_install_leaves_existing_entry_untouched_when_exec_incapable(tmp_path, xdg_home, monkeypatch):
     """A provably dead Exec skips instead of churning an entry that is already on disk."""
     root = _make_project(tmp_path)
@@ -1466,6 +1501,7 @@ def test_module_form_passes_the_gate(tmp_path):
     assert lde._persisted_exec_serves_desktop(module_form) is None
 
 
+@pytest.mark.platforms("linux")
 def test_install_through_wrapper_when_primary_is_incapable(tmp_path, xdg_home, monkeypatch):
     """End to end: the PATH-first env launcher is skipped and the wrapper's Exec is persisted."""
     root = _full_tree(tmp_path, "checkout")
@@ -1492,6 +1528,7 @@ def test_install_through_wrapper_when_primary_is_incapable(tmp_path, xdg_home, m
 # must carry --skip-build (start the packaged app in seconds) instead of the
 # build-then-launch default, whose source-hash freshness check reports
 # "stale" on any locally modified tree and pays a 60s+ rebuild per click.
+@pytest.mark.platforms("linux")
 def test_exec_appends_skip_build_when_packaged_app_exists(tmp_path, xdg_home, monkeypatch):
     root = _make_project(tmp_path)
     unpacked = root / "apps" / "desktop" / "release" / "linux-unpacked"
@@ -1506,6 +1543,7 @@ def test_exec_appends_skip_build_when_packaged_app_exists(tmp_path, xdg_home, mo
     assert exec_line.endswith("desktop --skip-build")
 
 
+@pytest.mark.platforms("linux")
 def test_exec_keeps_build_then_launch_when_no_packaged_app(tmp_path, xdg_home, monkeypatch):
     # First install (nothing packaged yet): the click must still build and
     # launch — --skip-build would exit with "no packaged desktop app found".

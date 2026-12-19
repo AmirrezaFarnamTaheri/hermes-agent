@@ -43,7 +43,7 @@ export function ContextUsagePanel({ breakdown, compact, loading, routeCatalog, u
   const contextUsed = usage.context_used ?? 0
   const contextPercent = Math.max(0, Math.min(100, Math.round(usage.context_percent ?? 0)))
 
-  const categories = useMemo(
+  const segments = useMemo(
     () =>
       (breakdown?.categories ?? []).map(category => ({
         ...category,
@@ -52,7 +52,13 @@ export function ContextUsagePanel({ breakdown, compact, loading, routeCatalog, u
     [breakdown?.categories, copy]
   )
 
-  const segmentTotal = categories.reduce((sum, category) => sum + category.tokens, 0) || contextUsed || 1
+  const attributed = segments.reduce((sum, category) => sum + category.tokens, 0)
+  // Compare only estimates from the same breakdown. Provider totals can refer to an earlier turn.
+  const remainder = (breakdown?.estimated_total ?? 0) - attributed
+  const categories = segments.length && remainder > 0
+    ? [...segments, { id: 'unattributed', label: 'Unattributed', tokens: remainder, color: 'var(--muted-foreground)' }]
+    : segments
+  const segmentTotal = Math.max(attributed, breakdown?.estimated_total ?? 0) || contextUsed || 1
 
   return (
     <div className="flex w-72 flex-col gap-3 p-3 text-[0.75rem]" data-slot="context-usage-panel">
@@ -113,16 +119,35 @@ export function ContextUsagePanel({ breakdown, compact, loading, routeCatalog, u
   )
 }
 
+function BudgetBar({ limit, used, reserved }: { limit: number; used: number; reserved: number }) {
+  if (!(limit > 0)) {return null}
+  const spent = Math.min(100, 100 * used / limit)
+  const held = Math.min(100 - spent, 100 * reserved / limit)
+  return (
+    <div aria-hidden="true" className="my-1 flex h-1.5 overflow-hidden rounded-full bg-muted">
+      <span className="bg-primary" style={{ width: spent + '%' }} />
+      <span className="text-primary" style={{ width: held + '%',
+        background: 'repeating-linear-gradient(120deg, currentColor 0 2px, transparent 2px 4px)' }} />
+    </div>
+  )
+}
+
 function TurnBudget({ budget }: { budget: NonNullable<UsageStats['turn_budget']> }) {
   const { token_limit, tokens, reserved_tokens, usd_limit, estimated_usd, reserved_usd } = budget
   return (
     <section className="border-t pt-2 text-xs tabular-nums">
       <strong>Turn budget</strong>
       {token_limit != null && (
-        <p>{tokens} used · {reserved_tokens} reserved · {Math.max(0, token_limit - tokens - reserved_tokens)} tokens available</p>
+        <div>
+          <BudgetBar limit={token_limit} reserved={reserved_tokens} used={tokens} />
+          <p>{tokens} used · {reserved_tokens} reserved · {Math.max(0, token_limit - tokens - reserved_tokens)} tokens available</p>
+        </div>
       )}
       {usd_limit != null && estimated_usd != null && reserved_usd != null && (
-        <p>USD {estimated_usd.toFixed(4)} estimated · {reserved_usd.toFixed(4)} reserved · {Math.max(0, usd_limit - estimated_usd - reserved_usd).toFixed(4)} available</p>
+        <div>
+          <BudgetBar limit={usd_limit} reserved={reserved_usd} used={estimated_usd} />
+          <p>USD {estimated_usd.toFixed(4)} estimated · {reserved_usd.toFixed(4)} reserved · {Math.max(0, usd_limit - estimated_usd - reserved_usd).toFixed(4)} available</p>
+        </div>
       )}
     </section>
   )

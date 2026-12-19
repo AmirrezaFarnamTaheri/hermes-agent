@@ -14,7 +14,7 @@ import logging
 import time
 from typing import Any, Dict, Optional
 
-from agent.credential_pool_health import CredentialPoolAdmissionError, entry_token_fingerprint
+from agent.credential_pool_health import CredentialPoolAdmissionError, bound_credential, entry_token_fingerprint
 
 from agent.error_classifier import TRANSIENT_REASONS, FailoverReason, classify_api_error
 from agent.agent_runtime_helpers_placeholders import hidden_interrupt_placeholder_row
@@ -73,11 +73,8 @@ def _should_stream(agent: Any) -> bool:
 
 
 def _cred_fingerprint_for_pool(pool: Any, cred_id: str) -> Optional[str]:
-    entries_fn = getattr(pool, "entries", None)
-    if not callable(entries_fn):
-        return None
-    for entry in entries_fn():
-        if getattr(entry, "id", None) == cred_id:
+    for entry in pool.entries():
+        if entry.id == cred_id:
             return entry_token_fingerprint(entry)
     return None
 
@@ -92,18 +89,15 @@ def _record_provider_call_failure(
     started_at: Optional[float] = None,
 ) -> None:
     """Record transient 5xx/timeout provider failures using the canonical error classifier."""
-    record_fn = getattr(pool, "record_failure", None)
-    if not callable(record_fn):
-        return
     classified = classify_api_error(
         exc,
-        provider=str(getattr(agent, "provider", "") or ""),
-        model=str(getattr(agent, "model", "") or ""),
+        provider=str(agent.provider or ""),
+        model=str(agent.model or ""),
     )
     if classified.reason not in TRANSIENT_REASONS:
         return
     try:
-        record_fn(
+        pool.record_failure(
             cred_id,
             status_code=classified.status_code,
             error_reason=classified.reason.value,
@@ -122,18 +116,13 @@ def _admit_pool_credential(agent: Any, pool: Any, cred_id: str) -> tuple[str, Op
     admitted = False
     try:
         selected = leased_id is not None
-        if not selected and callable(select := getattr(pool, "select_and_lease", None)):
-            alternate, leased_id = select(
-                model=getattr(agent, "model", None),
-                endpoint_url=getattr(agent, "base_url", None),
-            )
-            apply = getattr(agent, "_apply_rotated_credential", None)
-            if alternate is not None and leased_id is not None and callable(apply) and apply(alternate):
+        if not selected:
+            alternate, leased_id = pool.select_and_lease(model=agent.model, endpoint_url=agent.base_url)
+            if alternate is not None and leased_id is not None and agent._apply_rotated_credential(alternate):
                 cred_id = alternate.id
                 selected = True
         if selected:
-            if callable(consume := getattr(pool, "consume_last_reservation", None)):
-                agent._credential_pool_reservation_id = consume(cred_id)
+            agent._credential_pool_reservation_id = pool.consume_last_reservation(cred_id)
             admitted = True
             return cred_id, leased_id
     finally:
@@ -141,14 +130,12 @@ def _admit_pool_credential(agent: Any, pool: Any, cred_id: str) -> tuple[str, Op
         if not admitted and leased_id is not None:
             pool.release_lease(leased_id)
     retry_after: Optional[float] = None
-    next_fn = getattr(pool, "next_available_at", None)
-    if callable(next_fn):
-        try:
-            nxt = next_fn(model=getattr(agent, "model", None), endpoint_url=getattr(agent, "base_url", None))
-            if isinstance(nxt, (int, float)):
-                retry_after = max(0.0, float(nxt) - time.time())
-        except (RuntimeError, OSError, ValueError, TypeError):
-            retry_after = None
+    try:
+        nxt = pool.next_available_at(model=agent.model, endpoint_url=agent.base_url)
+        if isinstance(nxt, (int, float)):
+            retry_after = max(0.0, float(nxt) - time.time())
+    except (RuntimeError, OSError, ValueError, TypeError):
+        retry_after = None
     raise CredentialPoolAdmissionError(
         f"Credential '{cred_id}' is unavailable (circuit open or cooldown active).",
         retry_after=retry_after,
@@ -210,11 +197,10 @@ def perform_api_call(
 
     from hermes_cli.middleware import run_llm_execution_middleware
 
-    _cred_pool = getattr(agent, "_credential_pool", None)
-    _cred_id = getattr(agent, "_credential_pool_entry_id", None)
+    _cred_pool, _cred_id = bound_credential(agent)
     _leased_id: Optional[str] = None
     agent._credential_pool_reservation_id = None
-    if _cred_pool is not None and _cred_id and callable(getattr(_cred_pool, "acquire_lease", None)):
+    if _cred_pool is not None and _cred_id:
         _cred_id, _leased_id = _admit_pool_credential(agent, _cred_pool, _cred_id)
     # The ``_model_request_active`` bracket is taken under the redirect lock when one exists,
     # so redirect() can't observe a half-toggled flag.
@@ -249,7 +235,7 @@ def perform_api_call(
             )
         raise
     finally:
-        if _leased_id is not None and _cred_pool is not None and callable(getattr(_cred_pool, "release_lease", None)):
+        if _leased_id is not None and _cred_pool is not None:
             try:
                 _cred_pool.release_lease(_leased_id)
             except (RuntimeError, OSError, ValueError, TypeError) as exc:
@@ -261,7 +247,7 @@ def perform_api_call(
                 bool(agent._pending_redirect) if _redirect_lock is not None
                 else agent._has_pending_redirect()
             )
-    if _call_ok and not _redirect_crossed_response and _cred_pool is not None and _cred_id and callable(getattr(_cred_pool, "record_success", None)):
+    if _call_ok and not _redirect_crossed_response and _cred_pool is not None and _cred_id:
         try:
             _cred_pool.record_success(
                 _cred_id,

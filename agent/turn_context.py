@@ -1131,8 +1131,7 @@ def _memory_turn_start_and_prefetch(
     before the tool loop (skipped on trivial prompts with no semantic signal).
     Returns the prefetch text (``""`` when nothing was injected)."""
     project = ""
-    if (getattr(agent, "platform", None) == "cli" and getattr(agent, "_memory_enabled", False)
-            and getattr(agent, "_memory_store", None) and not getattr(agent, "_delegate_depth", 0)):
+    if agent._memory_store and agent.platform == "cli" and agent._memory_enabled and not agent._delegate_depth:
         from agent.runtime_cwd import resolve_agent_cwd
         from agent.system_prompt import _agent_home
         from hermes_cli.project_memory import project_recall

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -146,8 +147,6 @@ def test_hand_placed_provider_under_the_folder_is_still_discovered(world):
 
 def test_update_of_an_existing_install_under_that_name_still_re_clones(world, tmp_path):
     """An install that already sits under that name from an earlier Hermes keeps updating as before."""
-    import shutil
-
     from hermes_cli.plugins_cmd_update import _reclone_plugin_update
 
     marker = tmp_path / "imported-marker"
@@ -155,7 +154,7 @@ def test_update_of_an_existing_install_under_that_name_still_re_clones(world, tm
     (repo.parent / "unused").mkdir()
     source = f"{repo.parent.as_uri()}#outer"
     subprocess.run(["git", "init", "-q"], cwd=repo.parent, check=True, capture_output=True)
-    shutil.rmtree(repo / ".git")
+    (repo / ".git").rename(tmp_path / "nested-git")
     subprocess.run(["git", "add", "."], cwd=repo.parent, check=True, capture_output=True)
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "f"],
                    cwd=repo.parent, check=True, capture_output=True)

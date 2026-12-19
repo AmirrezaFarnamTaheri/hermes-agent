@@ -168,8 +168,8 @@ def test_the_manual_rollback_steps_enable_the_label_before_loading_it(home, plis
 
     steps = engine._manual_rollback_steps(engine.read_manifest(home))
 
-    assert steps[-2] == (f"mv {plist}.disabled {plist}; launchctl enable {_DOMAIN}/{_LABEL}; "
-                         f"launchctl bootstrap {_DOMAIN} {plist}")
+    assert steps[-2] == (f"mv {shlex.quote(str(plist) + '.disabled')} {shlex.quote(str(plist))}; launchctl enable {_DOMAIN}/{_LABEL}; "
+                         f"launchctl bootstrap {_DOMAIN} {shlex.quote(str(plist))}")
     assert steps[-1].startswith("# ") and engine.MANIFEST_NAME in steps[-1]
 
 
@@ -371,7 +371,7 @@ def test_manual_rollback_steps_for_legacy_manifest_failed_at_stop_include_enable
     steps = engine._manual_rollback_steps(m)
 
     assert steps[-2] == (f"launchctl enable {_DOMAIN}/org.example.agent; "
-                         f"launchctl kickstart {_DOMAIN}/org.example.agent || launchctl bootstrap {_DOMAIN} {p}")
+                         f"launchctl kickstart {_DOMAIN}/org.example.agent || launchctl bootstrap {_DOMAIN} {shlex.quote(str(p))}")
     assert ".disabled" not in steps[-2]
 
 
@@ -438,7 +438,7 @@ def test_manual_rollback_steps_omit_mv_when_restore_already_renamed_plist_before
     assert plist.exists() and not disabled_plist.exists()
 
     steps = engine.status_payload(host)["manual_steps"]
-    assert steps[-2] == f"launchctl enable {_DOMAIN}/{_LABEL}; launchctl bootstrap {_DOMAIN} {plist}"
+    assert steps[-2] == f"launchctl enable {_DOMAIN}/{_LABEL}; launchctl bootstrap {_DOMAIN} {shlex.quote(str(plist))}"
     assert ".disabled" not in steps[-2]
 
 
@@ -453,7 +453,7 @@ def test_manual_rollback_steps_when_old_stop_fails_omit_mv_and_skip_old_enable(h
     manifest = engine.read_manifest(home)
     assert manifest["old_backend_stopped"] is False and manifest["old_backend_disabled"] is False
     steps = engine.status_payload(host)["manual_steps"]
-    assert steps[-2] == f"launchctl kickstart {_DOMAIN}/{_LABEL} || launchctl bootstrap {_DOMAIN} {plist}"
+    assert steps[-2] == f"launchctl kickstart {_DOMAIN}/{_LABEL} || launchctl bootstrap {_DOMAIN} {shlex.quote(str(plist))}"
     assert ".disabled" not in steps[-2] and "launchctl enable" not in steps[-2] and "sudo " not in steps[-2]
 
 
@@ -474,7 +474,7 @@ def test_interrupted_old_stop_records_unknown_stop_state_and_safe_manual_steps(h
     assert m["old_backend_stopped"] is None and m["old_backend_disabled"] is False
 
     step_with_path = engine._manual_rollback_steps(m)[-2]
-    assert step_with_path == f"launchctl kickstart {_DOMAIN}/{_LABEL} || launchctl bootstrap {_DOMAIN} {plist}"
+    assert step_with_path == f"launchctl kickstart {_DOMAIN}/{_LABEL} || launchctl bootstrap {_DOMAIN} {shlex.quote(str(plist))}"
     assert ".disabled" not in step_with_path and "launchctl enable" not in step_with_path and "sudo " not in step_with_path
 
     for missing in (None, ""):
@@ -514,7 +514,7 @@ def test_manual_rollback_steps_when_old_disable_fails_before_rename_omit_mv(home
     assert engine.cmd_apply(host, _args()) == engine.EXIT_ROLLBACK_INCOMPLETE
 
     steps = engine.status_payload(host)["manual_steps"]
-    assert steps[-2] == f"launchctl enable {_DOMAIN}/{_LABEL}; launchctl bootstrap {_DOMAIN} {plist}"
+    assert steps[-2] == f"launchctl enable {_DOMAIN}/{_LABEL}; launchctl bootstrap {_DOMAIN} {shlex.quote(str(plist))}"
     assert ".disabled" not in steps[-2]
 
 
@@ -533,8 +533,8 @@ def test_manual_rollback_steps_when_old_disable_fails_after_rename_keep_mv(home,
     assert engine.cmd_apply(host, _args()) == engine.EXIT_ROLLBACK_INCOMPLETE
 
     steps = engine.status_payload(host)["manual_steps"]
-    assert steps[-2] == (f"mv {plist}.disabled {plist}; launchctl enable {_DOMAIN}/{_LABEL}; "
-                         f"launchctl bootstrap {_DOMAIN} {plist}")
+    assert steps[-2] == (f"mv {shlex.quote(str(plist) + '.disabled')} {shlex.quote(str(plist))}; launchctl enable {_DOMAIN}/{_LABEL}; "
+                         f"launchctl bootstrap {_DOMAIN} {shlex.quote(str(plist))}")
 
 
 def test_manual_rollback_steps_when_old_enable_succeeded_and_old_start_failed_omit_mv_and_enable(home, plist):
@@ -545,7 +545,7 @@ def test_manual_rollback_steps_when_old_enable_succeeded_and_old_start_failed_om
     assert engine.cmd_apply(host, _args()) == engine.EXIT_ROLLBACK_INCOMPLETE
 
     steps = engine.status_payload(host)["manual_steps"]
-    assert steps[-2] == f"launchctl bootstrap {_DOMAIN} {plist}"
+    assert steps[-2] == f"launchctl bootstrap {_DOMAIN} {shlex.quote(str(plist))}"
     assert ".disabled" not in steps[-2] and "launchctl enable" not in steps[-2]
 
 

@@ -332,10 +332,15 @@ def extract_cache_get(url: str, format: Optional[str] = None, provider: str = ""
             "final_url": entry.get("final_url") or url}
 
 
+def _cache_lines(content: str) -> str:
+    # Windows text writers would otherwise turn a vendor's CRLF into CRCRLF.
+    return content.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _content_sha(content: str) -> str:
     # Hash the text as ``extract_cache_get`` reads it back: text-mode reads translate CRLF/CR to LF
     # and ``utf-8-sig`` drops a leading BOM, so a raw-text digest would never match those pages.
-    normalized = content.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    normalized = _cache_lines(content.removeprefix("\ufeff"))
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
@@ -376,7 +381,7 @@ def extract_cache_put(
         if len(content.encode("utf-8")) > _EXTRACT_MAX_BYTES:
             return False
         with _index_lock, skill_file_lock(file_path.parent / ".extract.lock"):
-            write_text_exclusive(file_path, content, private=False, overwrite=True)
+            write_text_exclusive(file_path, _cache_lines(content), private=False, overwrite=True)
             index = _load_index()
             index[_url_digest(url, format, provider)] = {
                 "url": url, "file": str(file_path), "title": title or "", "fetched_at": time.time(),

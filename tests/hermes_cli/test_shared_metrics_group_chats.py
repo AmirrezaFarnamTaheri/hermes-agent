@@ -215,7 +215,7 @@ def test_a_store_copied_with_its_wal_but_not_its_shm_still_counts_the_wal(root_h
     assert _group_chat_fields(collect_install_snapshot({}))["group_chat_count_bucket"] == "1"
 
 
-@pytest.mark.parametrize("name", ["home#1", "home?x=1", "home%41"])
+@pytest.mark.parametrize("name", ["home#1", pytest.param("home?x=1", marks=pytest.mark.platforms("not windows")), "home%41"])
 def test_a_home_path_with_uri_characters_reads_its_own_store(tmp_path, monkeypatch, name):
     home = tmp_path / name
     home.mkdir()

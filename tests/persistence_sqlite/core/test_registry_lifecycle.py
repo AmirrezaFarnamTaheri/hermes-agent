@@ -156,6 +156,7 @@ def test_profile_delete_and_recreate_gets_a_fresh_holder(home):
     assert registry.stats() == _census(0, 0, 0)
 
 
+@pytest.mark.platforms("posix")
 def test_inode_replacement_retires_the_old_generation(home):
     path = home / "state.db"
     donor = StoreHolder(home / "donor" / "state.db")

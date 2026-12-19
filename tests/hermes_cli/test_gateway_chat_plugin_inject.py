@@ -42,6 +42,10 @@ async def test_the_classic_chat_view_reads_no_plugin_manager(monkeypatch):
     async def read_line(prompt, symbol):
         return '/quit'
 
+    from contextlib import nullcontext
+
+    monkeypatch.setattr("prompt_toolkit.patch_stdout.patch_stdout", nullcontext)
+    monkeypatch.setattr("prompt_toolkit.PromptSession", lambda **kwargs: object())
     view = GatewayChatView(Peer(), {'stored_session_id': 'sid'})
     view._read_line = read_line
     assert await view.run() == 0

@@ -4,6 +4,7 @@ Drives the real ``DockerEnvironment`` constructor and crash recovery with ``subp
 (no daemon). Containers listed by ``docker ps`` answer ``docker inspect --format '{{json .Mounts}}'``
 from the fixture.
 """
+from tests.fixtures.directory_link import link_directory
 import json
 import shutil
 import subprocess
@@ -187,7 +188,7 @@ def test_recovery_rejudges_the_cwd_bind_that_now_points_into_the_home(docker, ma
     env = make_env()
     project = Path(layout["project"])
     shutil.rmtree(project)
-    project.symlink_to(layout["home"], target_is_directory=True)
+    link_directory(project, layout["home"])
     other = Path(layout["home"]) / "projects" / "other"
     other.mkdir()
     docker.containers = {
@@ -263,6 +264,13 @@ def test_only_a_separate_v_pair_in_extra_args_counts_as_the_own_request(docker, 
     assert not docker.ran("rm")
 
 
+def _desktop_source(path: str) -> str:
+    host = Path(path)
+    if host.drive:
+        return f"/{host.drive[0].lower()}/{host.relative_to(host.anchor).as_posix()}"
+    return host.as_posix()
+
+
 @pytest.mark.parametrize("reported", [
     "/host_mnt{home}", "/run/desktop/mnt/host{home}",
     "/mnt/wsl/docker-desktop-bind-mounts/Ubuntu/0123abcd",
@@ -271,13 +279,13 @@ def test_only_a_separate_v_pair_in_extra_args_counts_as_the_own_request(docker, 
 def test_docker_desktop_bind_sources_are_judged_as_host_paths(docker, make_env, layout, reported):
     """A mappable Desktop prefix is judged as the host path it stands for; an unmappable WSL source
     cannot be verified. Either way the container is skipped."""
-    docker.containers = [("old", "running", [(reported.format(home=layout["home"]), "/workspace")])]
+    docker.containers = [("old", "running", [(reported.format(home=_desktop_source(layout["home"])), "/workspace")])]
 
     assert make_env()._container_id == "fresh-container"
 
 
 def test_a_desktop_spelled_project_bind_is_reused(docker, make_env, layout):
-    docker.containers = [("old", "running", [(f"/host_mnt{layout['project']}", "/workspace")])]
+    docker.containers = [("old", "running", [(f"/host_mnt{_desktop_source(layout['project'])}", "/workspace")])]
 
     assert make_env()._container_id == "old"
 
@@ -288,7 +296,7 @@ def test_a_bind_of_a_sibling_profile_linked_outside_the_root_is_not_reused(docke
     srv = Path(layout["home"]).parent / "srv"
     for name in ("other-home", "next-to-it"):
         (srv / name).mkdir(parents=True)
-    (Path(layout["home"]) / ".hermes" / "profiles" / "other").symlink_to(srv / "other-home", target_is_directory=True)
+    link_directory((Path(layout["home"]) / ".hermes" / "profiles" / "other"), srv / "other-home")
     docker.containers = [("old", "running", [(source.format(home=layout["home"], srv=srv), "/workspace")])]
 
     assert (make_env()._container_id == "old") is reused

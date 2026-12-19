@@ -60,7 +60,7 @@ def _pwd_model(stop_first_turn_of_each_child=False):
         ok = child.run_conversation.side_effect
 
         def run_conversation(user_message, **rest):
-            out = json.loads(terminal_tool("pwd", task_id=rest.get("task_id")))
+            out = json.loads(terminal_tool("pwd -W" if os.name == "nt" else "pwd", task_id=rest.get("task_id")))
             seen.append((rest.get("task_id"), out["exit_code"], out["output"].strip()))
             result = ok(user_message, **rest)
             if stop_first_turn_of_each_child and rest.get("task_id") not in stopped:

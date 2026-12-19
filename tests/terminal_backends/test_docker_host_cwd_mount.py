@@ -3,7 +3,9 @@
 Drives the real ``DockerEnvironment`` constructor with ``subprocess.run`` faked (no daemon) and reads
 the ``-v`` specs of the ``docker run`` argv it produced.
 """
+from tests.fixtures.directory_link import link_directory
 import logging
+from pathlib import Path
 import subprocess
 
 import pytest
@@ -191,8 +193,8 @@ def linked_profile(tmp_path, monkeypatch):
     for path in (root / "profiles", srv / "work-home" / "workspace", srv / "memory-store", srv / "other"):
         path.mkdir(parents=True)
     (srv / "work-home" / "config.yaml").write_text("marker: true\n")
-    (root / "profiles" / "work").symlink_to(srv / "work-home", target_is_directory=True)
-    (root / "memories").symlink_to(srv / "memory-store", target_is_directory=True)
+    link_directory((root / "profiles" / "work"), srv / "work-home")
+    link_directory((root / "memories"), srv / "memory-store")
     _point_home(monkeypatch, home)
     monkeypatch.setenv("HERMES_HOME", str(root))
     return {"root": root, "srv": srv}
@@ -207,7 +209,7 @@ def linked_profile(tmp_path, monkeypatch):
     ("{srv}/other", True),  # unrelated, next to the link target
 ])
 def test_a_profile_linked_outside_the_root_is_still_a_profile_home(docker_run_argv, linked_profile, spelled, bound):
-    source = spelled.format(**linked_profile)
+    source = str(Path(spelled.format(**linked_profile)))
 
     env, argv = docker_run_argv(source)
 
@@ -217,7 +219,7 @@ def test_a_profile_linked_outside_the_root_is_still_a_profile_home(docker_run_ar
 
 def test_symlink_to_the_home_is_not_bound(docker_run_argv, layout):
     link = layout["tmp"] / "link-to-home"
-    link.symlink_to(layout["home"], target_is_directory=True)
+    link_directory(link, layout["home"])
 
     env, argv = docker_run_argv(link)
 
@@ -282,7 +284,7 @@ def service(tmp_path, monkeypatch):
     home, service = tmp_path / "home", tmp_path / "srv" / "hermes"
     for path in (home, service / "sessions", service / "workspace" / "app", service.with_name("hermes2")):
         path.mkdir(parents=True)
-    service.with_name("alias").symlink_to(service, target_is_directory=True)
+    link_directory(service.with_name("alias"), service)
     _point_home(monkeypatch, home)
     monkeypatch.setenv("HERMES_HOME", str(service))
     return service

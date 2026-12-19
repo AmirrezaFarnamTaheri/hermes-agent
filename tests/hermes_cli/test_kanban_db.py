@@ -551,6 +551,7 @@ def test_respawn_guard_ignores_auth_words_in_crashed_worker_output(kanban_home):
         assert kbd.check_respawn_guard(conn, spawn_failed_id) == "blocker_auth"
 
 
+@pytest.mark.platforms("linux")
 def test_infrastructure_spawn_refusal_never_charges_the_card(
     kanban_home, monkeypatch, all_assignees_spawnable,
 ):
@@ -801,7 +802,7 @@ def test_worktree_workspace_explicit_target_materializes_linked_worktree(kanban_
         capture_output=True,
         text=True,
     ).stdout
-    assert f"worktree {target}" in listed
+    assert f"worktree {Path(target).as_posix()}" in listed
     assert f"branch refs/heads/{branch}" in listed
 
 
@@ -1137,6 +1138,7 @@ class TestSharedBoardPaths:
                 captured["env"] = kwargs.get("env", {})
                 self.pid = 4242
 
+        monkeypatch.setattr(kbd, "_live_worker_procs", {})
         monkeypatch.setattr("subprocess.Popen", _FakePopen)
 
         task = kb.Task(
@@ -1588,7 +1590,7 @@ def test_resolve_hermes_argv_prefers_module_form_over_path_shim(monkeypatch):
     assert kbd._resolve_hermes_argv() == [sys.executable, "-m", "hermes_cli.main"]
 
     monkeypatch.setenv("HERMES_BIN", "/opt/hermes/bin/hermes")
-    assert kbd._resolve_hermes_argv() == ["/opt/hermes/bin/hermes"]
+    assert kbd._resolve_hermes_argv() == [str(Path("/opt/hermes/bin/hermes").resolve())]
 
 
 
@@ -1652,6 +1654,7 @@ def test_default_spawn_pins_repo_root_on_module_worker_pythonpath(tmp_path, monk
             captured["env"] = kwargs.get("env", {})
             self.pid = 4242
 
+    monkeypatch.setattr(kbd, "_live_worker_procs", {})
     monkeypatch.setattr("subprocess.Popen", _FakePopen)
 
     task = kb.Task(

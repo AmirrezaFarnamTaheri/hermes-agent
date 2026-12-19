@@ -98,7 +98,8 @@ def test_retained_tui_worktree_kept_while_any_session_in_it_resumes(tmp_path, mo
     from persistence_assembly import open_persistence, profile_scope
     from tests.fixtures.storage_seed import seed_messages, seed_session
 
-    home = tmp_path / ('Zoë "q" \\ home' if case == 'quoted_home' else 'home')
+    quoted = 'Zoë q home' if os.name == "nt" else 'Zoë "q" \\ home'
+    home = tmp_path / (quoted if case == 'quoted_home' else 'home')
     home.mkdir()
     monkeypatch.setenv('HERMES_HOME', str(home))
     repo = tmp_path / 'repo'

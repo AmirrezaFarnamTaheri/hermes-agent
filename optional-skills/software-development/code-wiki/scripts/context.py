@@ -42,7 +42,7 @@ def locations(symbol, callers=False):
     # One best location per file keeps generated and repetitive callers from
     # crowding out the files that define the symbol.
     best = {}
-    with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as process:
         assert process.stdout is not None
         for raw in process.stdout:
             path, number, line = raw.decode("utf8", errors="replace").split("\0", 2)

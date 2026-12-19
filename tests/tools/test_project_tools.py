@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -97,7 +98,7 @@ def test_agent_session_project_switch_keeps_profile_active_pointer(monkeypatch, 
 
     assert result["success"] is True
     assert result["id"] == background_id
-    assert workspace_moves == [("session-background", "/work/background", "Background")]
+    assert workspace_moves == [("session-background", os.path.abspath("/work/background"), "Background")]
 
 
 def test_session_without_workspace_callback_switch_sets_profile_active_pointer(monkeypatch, tmp_path):

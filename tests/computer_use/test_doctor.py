@@ -20,6 +20,7 @@ shape.
 from __future__ import annotations
 
 import json
+import os
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -260,6 +261,8 @@ class TestDriverCmdResolution:
     def _executable(path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("#!/bin/sh\nexit 0\n")
+        if os.name == "nt":
+            return path.rename(path.with_suffix(".cmd"))
         path.chmod(0o755)
         return path
 

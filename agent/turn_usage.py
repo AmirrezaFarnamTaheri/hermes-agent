@@ -15,8 +15,9 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from agent.credential_pool_health import bound_credential
 from agent.image_token_cost import calibrate_from_usage
-from agent.stream_diag import api_timing_field
+from agent.stream_diag import api_timing_field, first_delta_ms
 from agent.usage_anchor import capture_usage_anchor, set_usage_anchor
 from agent.usage_pricing import estimate_usage_cost, normalize_usage, with_served_service_tier
 
@@ -48,26 +49,21 @@ def _record_credential_pool_usage(
     agent: Any, *, total_tokens: int, output_tokens: int, cost_usd: float, duration_s: float,
 ) -> None:
     """Fold response token/cost/timing telemetry into the active pooled credential."""
-    pool = getattr(agent, "_credential_pool", None)
-    cred_id = getattr(agent, "_credential_pool_entry_id", None)
-    res_id = getattr(agent, "_credential_pool_reservation_id", None)
-    agent._credential_pool_reservation_id = None
-    record_fn = getattr(pool, "record_usage", None) if pool is not None else None
-    if not cred_id or not callable(record_fn):
+    pool, cred_id = bound_credential(agent)
+    if pool is None or not cred_id:
         return
+    res_id = agent._credential_pool_reservation_id
+    agent._credential_pool_reservation_id = None
     try:
-        extra_kwargs: dict[str, Any] = {}
-        if res_id:
-            extra_kwargs["reservation_id"] = res_id
-        record_fn(
+        pool.record_usage(
             cred_id,
             tokens=int(total_tokens or 0),
             output_tokens=int(output_tokens or 0),
             cost_usd=float(cost_usd or 0.0),
             duration_s=float(duration_s) if duration_s is not None else None,
-            ttft_ms=getattr(agent, "_last_api_ttft_ms", None),
-            rate_limit_state=getattr(agent, "_rate_limit_state", None),
-            **extra_kwargs,
+            ttft_ms=first_delta_ms(agent),
+            rate_limit_state=agent._rate_limit_state,
+            reservation_id=res_id,
         )
     except (RuntimeError, OSError, ValueError, TypeError) as exc:
         logger.debug("credential pool record_usage skipped: %s", exc)

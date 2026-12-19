@@ -1,12 +1,13 @@
 import './connections.css'
 
-import { useRef, useState } from 'react'
+import { AccountPanel } from '@hermes/shared/account-panel'
+import { useCallback, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 
 import { capabilityScoped } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
-import type { ProfileScope } from '@/hermes'
+import { manageAccounts, type ProfileScope } from '@/hermes'
 import { useRootAttribute } from '@/lib/root-attribute'
 import { cn } from '@/lib/utils'
 import { $activeGatewayProfile } from '@/store/profile'
@@ -71,6 +72,8 @@ export function ProviderConnectionSheet({
 }: ProviderConnectionSheetProps) {
   const copy = useConnectionsCopy()
   const navigate = useNavigate()
+  const [showAccounts, setShowAccounts] = useState(false)
+  const request = useCallback((body: Parameters<typeof manageAccounts>[0]) => manageAccounts(body, profile), [profile])
   useRootAttribute('data-connection-sheet', true)
   const sheet = useRef<HTMLDivElement | null>(null)
   const connected = card.ways.hosted?.connected === true
@@ -153,6 +156,19 @@ export function ProviderConnectionSheet({
                     <p className="truncate text-[length:var(--portal-type-body-size)] text-(--portal-text-primary)">
                       {providerAccountLabel(provider) ?? copy.provider.account(card.name)}
                     </p>
+                    {provider && !stale && (
+                      <>
+                        <div className="flex flex-wrap gap-2">
+                          {provider.id === 'openai-codex' && (
+                            <Button onClick={signIn} size="sm" type="button" variant="outline">Add account or workspace</Button>
+                          )}
+                          <Button aria-expanded={showAccounts} onClick={() => setShowAccounts(value => !value)} size="sm" type="button" variant="outline">
+                            {provider.id === 'openai-codex' ? 'Switch account or workspace' : 'Switch account'}
+                          </Button>
+                        </div>
+                        {showAccounts && <AccountPanel key={JSON.stringify(profile)} providerId={provider.id} request={request} />}
+                      </>
+                    )}
                   </section>
                   <section className={cn(CARD, 'grid gap-3')} data-slot="provider-models">
                     <div>

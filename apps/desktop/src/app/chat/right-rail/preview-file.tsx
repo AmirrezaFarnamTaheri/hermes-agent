@@ -63,6 +63,7 @@ import { notifyWorkspaceChanged } from '@/store/workspace-events'
 
 import { resolveBinaryPreviewDataUrl, useLocalFileAutoRefresh } from './preview-file-watch'
 import { ReportExportMenu } from './report-export-menu'
+import { sourceReferences } from './source-references'
 
 const SHIKI_THEME = { dark: 'github-dark-default', light: 'github-light-default' } as const
 const TEXT_PREVIEW_MAX_BYTES = 8 * 1024 * 1024
@@ -630,9 +631,12 @@ function startLineDrag(event: ReactDragEvent<HTMLElement>, filePath: string, { e
 function FindSource({ onJump, text }: { onJump: (line: number) => void; text: string }) {
   const [query, setQuery] = useState('')
   const [missing, setMissing] = useState(false)
+  const [lookup, setLookup] = useState('')
+  const references = useMemo(() => lookup ? sourceReferences(text, lookup) : [], [lookup, text])
   const offset = useRef(0)
 
   return (
+    <div className="max-h-[35%] overflow-auto">
     <form className="flex items-center gap-2 text-xs" onSubmit={event => {
       event.preventDefault()
       if (!query) {
@@ -648,12 +652,25 @@ function FindSource({ onJump, text }: { onJump: (line: number) => void; text: st
     }}>
       <input aria-label="Find in source" className="min-w-0 flex-1 p-1" onChange={event => {
         setQuery(event.target.value)
+        setLookup('')
         setMissing(false)
         offset.current = 0
       }} placeholder="Find in source" type="search" value={query} />
       {missing && <span role="status">No match</span>}
       <button disabled={!query} type="submit">Find next</button>
+      <button disabled={!/^[A-Za-z_$][\w$]{0,127}$/.test(query.trim())} onClick={() => setLookup(lookup ? '' : query.trim())} type="button">
+        {lookup ? 'Close references' : 'References'}
+      </button>
     </form>
+    {lookup && <div className="grid gap-1 text-xs">
+      <p role="status">{references.length > 100 ? 'First 100' : references.length} matching lines in this file · Text matches may include comments</p>
+      {references.slice(0, 100).map(hit => (
+        <button className="truncate text-left" key={hit.line} onClick={() => onJump(hit.line)} type="button">
+          {hit.kind} · L{hit.line} · {hit.excerpt}
+        </button>
+      ))}
+    </div>}
+    </div>
   )
 }
 

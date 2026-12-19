@@ -102,6 +102,7 @@ def _escapes(touched, outside):
     return [p for p in touched if p == str(outside) or p.startswith(str(outside) + os.sep)]
 
 
+@pytest.mark.require_symlinks
 def test_make_user_dir_refuses_an_existing_leaf_that_is_a_link(elevated_windows, caplog):
     home, outside, touched = elevated_windows
     (home / "cache").mkdir()
@@ -114,6 +115,7 @@ def test_make_user_dir_refuses_an_existing_leaf_that_is_a_link(elevated_windows,
     assert [r for r in caplog.records if "never follows a junction" in r.getMessage()]
 
 
+@pytest.mark.require_symlinks
 def test_make_user_dir_refuses_a_link_among_its_ancestors_in_the_home(elevated_windows):
     home, outside, touched = elevated_windows
     (home / "cache").symlink_to(outside, target_is_directory=True)
@@ -122,6 +124,7 @@ def test_make_user_dir_refuses_a_link_among_its_ancestors_in_the_home(elevated_w
     assert touched == [], "a grant went through a planted link"
 
 
+@pytest.mark.require_symlinks
 def test_grant_user_access_refuses_a_link_directly(elevated_windows):
     home, outside, touched = elevated_windows
     link = home / "logs"
@@ -131,6 +134,7 @@ def test_grant_user_access_refuses_a_link_directly(elevated_windows):
     assert touched == []
 
 
+@pytest.mark.require_symlinks
 def test_make_user_dir_still_grants_real_dirs_under_a_linked_home(tmp_path, monkeypatch):
     """HERMES_HOME itself is the user's own choice; only entries INSIDE it are swappable."""
     real = tmp_path / "real-home"
@@ -147,6 +151,7 @@ def test_make_user_dir_still_grants_real_dirs_under_a_linked_home(tmp_path, monk
     assert calls == [(linked / "state", os.path.join(str(real), "state"))]
 
 
+@pytest.mark.require_symlinks
 def test_tree_walk_skips_symlinks_and_never_enters_them(tmp_path):
     root = tmp_path / "home"
     (root / "a" / "b").mkdir(parents=True)
@@ -182,6 +187,7 @@ def test_tree_walk_treats_a_reparse_attribute_as_a_link(tmp_path, monkeypatch):
     assert seen == [root] and skipped == [root / "junction"]
 
 
+@pytest.mark.require_symlinks
 def test_tree_grant_never_touches_a_target_outside_the_home(elevated_windows):
     home, outside, touched = elevated_windows
     (home / "sessions").mkdir()
@@ -200,7 +206,7 @@ def test_tree_grant_is_a_noop_unelevated(tmp_path, monkeypatch):
     assert hermes_dir_acl.grant_tree_user_access(tmp_path) == (0, [], [])  # the probe off an elevated Windows host
 
 
-@pytest.mark.parametrize("shape", ["symlink-only", "symlink-before-a-file", "hardlink-only", "nested-hardlink"])
+@pytest.mark.parametrize("shape", [pytest.param("symlink-only", marks=pytest.mark.require_symlinks), pytest.param("symlink-before-a-file", marks=pytest.mark.require_symlinks), "hardlink-only", "nested-hardlink"])
 def test_icacls_fallback_refuses_any_link_in_the_subtree(tmp_path, monkeypatch, shape):
     """Review-9 (b): the prewalk checked inside the loop, so a link met after the last yield
     (a root holding only a link) was admitted, and a hard-linked file was never checked."""
@@ -279,6 +285,7 @@ def test_media_release_then_recapture_grants_the_recreated_digest_dir(tmp_path, 
     assert grants.count(directory) == 2
 
 
+@pytest.mark.require_symlinks
 def test_repairing_an_existing_dir_also_grants_what_is_already_inside_it(tmp_path, monkeypatch):
     """Review #140490 (pastels minor 1): the pywin32 write (SetKernelObjectSecurity) does not
     propagate, so an old token lock already inside a dir an earlier elevated run left stayed
@@ -312,6 +319,7 @@ def test_repairing_an_existing_dir_also_grants_what_is_already_inside_it(tmp_pat
     assert writes == [locks]  # already granted: no write, so no child walk
 
 
+@pytest.mark.require_symlinks
 def test_icacls_tree_fallback_walks_the_tree_once(tmp_path, monkeypatch):
     """Review #140490 (pastels minor 2): without pywin32 the tree repair re-walked the whole subtree
     of every directory it granted (quadratic). One walk now decides which directories hold a link;

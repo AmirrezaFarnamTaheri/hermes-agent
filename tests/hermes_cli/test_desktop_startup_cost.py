@@ -37,10 +37,16 @@ def test_current_packaged_launch_does_not_require_npm(tmp_path, monkeypatch):
          patch.object(desktop, "_register_linux_desktop_entry"), \
          patch.object(desktop, "_packaged_desktop_launch_command", return_value=[str(executable)]), \
          patch("hermes_cli.main_install_repair._resolve_node_runtime_npm", return_value=None) as npm, \
+         patch("hermes_cli._subprocess_compat.popen_detached") as detached, \
          patch.object(desktop.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run, \
          pytest.raises(SystemExit) as exited:
         desktop.cmd_gui(args)
     assert exited.value.code == 0
     npm.assert_not_called()
-    run.assert_called_once()
+    if os.name == "nt":
+        detached.assert_called_once()
+        run.assert_not_called()
+    else:
+        run.assert_called_once()
+        detached.assert_not_called()
 

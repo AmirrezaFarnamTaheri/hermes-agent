@@ -86,6 +86,7 @@ def test_dangling_citation_is_refused_with_or_without_the_documents_environment(
         assert not list(report.parent.glob("review-export*"))
 
 
+@pytest.mark.require_symlinks
 def test_every_helper_write_passes_the_save_checks(client, report):
     """The manifest is not a requested format, but a link planted at its path is refused all the same."""
     secret = report.parent / ".env"
@@ -119,6 +120,7 @@ def test_export_refuses_unknown_formats_before_writing(client, report):
     assert not (report.parent / "review-export").exists()
 
 
+@pytest.mark.require_symlinks
 def test_an_image_linked_to_a_secret_is_refused_in_every_mode(client, report, monkeypatch):
     """chart.png -> .env must never be copied under the picture's name, Markdown-only included."""
     secret = report.parent / ".env"

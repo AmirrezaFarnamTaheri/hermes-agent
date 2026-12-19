@@ -5,6 +5,7 @@ whole ``tests/`` tree (about 34k tests), while a named path still runs.
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -36,4 +37,5 @@ def test_a_lone_pytest_flag_selects_nothing_and_fails():
 def test_a_named_path_still_selects_its_files(named):
     result = _run(*named, "--generate-slices", "1")
     assert result.returncode == 0, result.stderr
-    assert "tests/scripts/test_ruff_runner_cli.py" in result.stdout
+    files = json.loads(result.stdout)["slice"][0]["files"]
+    assert Path(files).as_posix() == "tests/scripts/test_ruff_runner_cli.py"

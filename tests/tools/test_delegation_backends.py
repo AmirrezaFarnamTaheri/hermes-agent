@@ -4,6 +4,7 @@ Real discovery through PluginManager against a temp HERMES_HOME, real delegate_t
 resolution; only child construction/run are stubbed where a test reads what they were handed.
 """
 
+from tests.fixtures.directory_link import link_directory
 import json
 import types
 
@@ -67,7 +68,7 @@ def _home(tmp_path, monkeypatch, delegation: dict, plugins=("probe-options",), d
     # Bundled plugins: only the delegation category (the default strategy is a bundled plugin).
     bundled = tmp_path / "bundled"
     bundled.mkdir()
-    (bundled / "delegation").symlink_to(REPO_PLUGINS / "delegation", target_is_directory=True)
+    link_directory((bundled / "delegation"), REPO_PLUGINS / "delegation")
     monkeypatch.setenv("HOME", str(tmp_path / "os-home"))
     monkeypatch.setenv("HERMES_HOME", str(home))
     monkeypatch.setattr(plugins_mod, "get_bundled_plugins_dir", lambda: bundled)

@@ -218,6 +218,7 @@ def test_clone_all_env_is_private_when_source_mode_is_loose(home, tmp_path, link
     assert target.stat().st_mode & 0o777 == 0o644
 
 
+@pytest.mark.require_symlinks
 def test_clone_all_never_writes_through_a_symlinked_source_env(home, tmp_path):
     """A source whose ``.env`` is a symlink (shared secrets file) must keep its bot token: the clone
     materializes the link before stripping instead of editing the target through it."""

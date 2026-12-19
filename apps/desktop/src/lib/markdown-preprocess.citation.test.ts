@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { listedSources, preprocessMarkdown } from './markdown-preprocess'
+import { citationContexts, listedSources, preprocessMarkdown } from './markdown-preprocess'
 
 // Web-citation transport markers (Gemini-style grounding) arrive in model
 // output as private-use-delimited id lists. Desktop must never paint them:
@@ -79,4 +79,10 @@ it('groups repeated citations and ignores fenced or credential-bearing URLs', ()
     '[4] https://user:pass@example.org/secret'
   ].join('\n'))
   expect([...sources]).toEqual([['https://example.org/article', new Set(['1', '2'])]])
+})
+
+it('keeps individual mentions and excludes fenced examples and the source list', () => {
+  const text = 'One[1]. Two[2, 1].\n~~~\nignored[1]\n~~~\nThree[2].\n## Sources\n[1] https://example.org'
+  expect(citationContexts(text, new Set(['1'])).map(use => use.line)).toEqual([1, 1])
+  expect(citationContexts(text, new Set(['2'])).map(use => use.line)).toEqual([1, 5])
 })

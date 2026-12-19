@@ -1207,6 +1207,7 @@ def test_standalone_profile_is_listed_left_alone_and_not_a_fold_target(fleet):
     assert any("ops" in line for line in gm.format_plan(plan, dry_run=True))
 
 
+@pytest.mark.platforms("linux", "macos")
 def test_a_unit_account_without_a_group_entry_still_gets_a_dry_run_plan(fleet, tmp_path, monkeypatch, capsys):
     """The principal check needs only the uid: a stopped unit's ``User=`` whose primary gid has no group
     entry is identified by its passwd entry, and ``--dry-run`` shows the plan."""
@@ -1233,6 +1234,7 @@ def test_a_unit_account_without_a_group_entry_still_gets_a_dry_run_plan(fleet, t
     assert plan.default.uid == 31415 and "Migration plan (dry run" in capsys.readouterr().out
 
 
+@pytest.mark.platforms("linux", "macos")
 def test_a_default_unit_whose_account_has_no_group_entry_is_refused_before_any_secondary_is_touched(
         fleet, tmp_path, monkeypatch, capsys):
     """No recorded User=, so the default unit would be generated for SUDO_USER, whose primary gid has no
@@ -1297,6 +1299,7 @@ def test_a_secondary_unit_whose_user_cannot_be_read_is_refused_before_any_remova
 
 
 @pytest.mark.parametrize("which", ["default-user-service", "user-target", "rollback", "resume"])
+@pytest.mark.platforms("linux", "macos")
 def test_an_unreadable_secondary_user_blocks_only_a_new_system_unit_for_it(fleet, monkeypatch, tmp_path, capsys,
                                                                            which):
     """Secondaries' system units whose ``User=`` cannot be read (continued lines) leave the account unknown.

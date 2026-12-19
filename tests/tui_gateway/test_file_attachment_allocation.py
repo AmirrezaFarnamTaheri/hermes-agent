@@ -168,6 +168,7 @@ def test_cross_session_attached_images_allocate_unique_paths(sessions, tmp_path)
 
 
 
+@pytest.mark.require_symlinks
 def test_upload_never_writes_through_a_planted_symlink(sessions, tmp_path):
     """A repo-shipped dangling symlink at the candidate name must not redirect the upload."""
     root = tmp_path / "profile" / "attachments"

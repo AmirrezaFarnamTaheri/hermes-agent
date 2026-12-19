@@ -5,6 +5,7 @@
 wrote it, and import writes restored files with the ordinary new-file mode, so neither name
 may enter a backup or come back out of an older one.
 """
+import pytest
 import os
 import zipfile
 from argparse import Namespace
@@ -145,6 +146,7 @@ def test_a_proxy_token_member_no_provider_declares_is_left_out_once_as_the_token
     assert [rel for rel in tokens if (tmp_path / rel).exists()] == []
 
 
+@pytest.mark.require_symlinks
 def test_an_external_member_reaching_the_hermes_home_by_another_spelling_is_still_skipped(
         tmp_path, monkeypatch, install_memory_provider):
     """On a case-insensitive POSIX volume ``~/.HERMES`` is the Hermes home, and ``resolve()`` may keep

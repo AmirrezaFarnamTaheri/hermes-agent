@@ -74,6 +74,7 @@ def test_an_installed_cuda_engine_serves_until_a_build_the_driver_loads_is_insta
     assert binaries.installed_engine("auto").backend == update != "cuda"
 
 
+@pytest.mark.require_symlinks
 def test_linux_cuda_runtime_libraries_land_beside_the_server(tmp_path):
     """The engine's RUNPATH is $ORIGIN and its archive carries neither the CUDA
     runtime nor OpenMP, so the cudart tarball's top-level dir and the libgomp

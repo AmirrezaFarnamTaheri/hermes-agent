@@ -66,6 +66,7 @@ def test_missing_worker_is_a_404_not_the_page(gated_webapp):
     assert "html" not in response.headers.get("content-type", "")
 
 
+@pytest.mark.require_symlinks
 @pytest.mark.parametrize("index_alias", [False, True])
 def test_worker_linked_outside_the_dist_is_a_404(gated_webapp, tmp_path, index_alias):
     dist = web_server.app.state.web_dist

@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 from hermes_constants import get_hermes_home, reset_hermes_home_override, set_hermes_home_override
+from terminal_backends import file_sync
 from terminal_backends.file_sync import FileSyncManager, SyncEntry
 
 REMOTE = "/root/.hermes"
@@ -80,7 +81,8 @@ def test_sync_back_from_unscoped_thread_writes_into_owning_profile(tmp_path):
 
     assert (owner / "skills" / "review" / "references" / "new.md").read_bytes() == b"learned on the remote"
     assert not (default_home / "skills" / "review").exists()
-    assert (owner / ".sync.lock").exists()
+    if file_sync.fcntl is not None:
+        assert (owner / ".sync.lock").exists()
 
 
 def test_sync_from_unscoped_thread_reads_owning_profile_files(tmp_path):

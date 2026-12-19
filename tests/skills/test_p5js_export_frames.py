@@ -35,6 +35,7 @@ def test_sandbox_bypass_only_on_hosts_that_need_it(fact):
     assert "--disable-web-security" not in args
 
 
+@pytest.mark.require_symlinks
 def test_local_assets_resolve_only_inside_sketch_dir(tmp_path):
     sketch_dir = tmp_path / "sketch"
     (sketch_dir / "assets").mkdir(parents=True)

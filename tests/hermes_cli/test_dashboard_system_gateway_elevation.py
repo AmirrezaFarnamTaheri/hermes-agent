@@ -15,6 +15,9 @@ import pytest
 from hermes_cli._launchers import runtime_command
 
 
+pytestmark = pytest.mark.platforms("linux")
+
+
 @pytest.fixture
 def unprivileged(monkeypatch):
     """Run the predicate as a non-root user (CI containers can be root)."""

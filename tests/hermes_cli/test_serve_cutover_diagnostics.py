@@ -3,6 +3,7 @@ legacy`` and a standalone serve/dashboard get a read-only next step, a plain gat
 nothing is written or started."""
 
 import json
+import os
 import subprocess
 from types import SimpleNamespace
 
@@ -182,14 +183,14 @@ def _unit_environment(monkeypatch, env):
 
 def test_stopped_default_home_unit_without_hermes_home_counts(host, monkeypatch, tmp_path):
     """An enabled user unit naming no HERMES_HOME runs its own default home (the update notice's check)."""
-    default = tmp_path / ".hermes"
-    default.mkdir()
+    default = tmp_path / "AppData" / "Local" / "hermes" if os.name == "nt" else tmp_path / ".hermes"
+    default.mkdir(parents=True)
     monkeypatch.setenv("HERMES_HOME", str(default))
     host.backends = [_stopped_user_unit()]
-    _unit_environment(monkeypatch, {"HOME": str(tmp_path)})
+    _unit_environment(monkeypatch, {"HOME": "/home/user", "LOCALAPPDATA": str(default.parent)} if os.name == "nt" else {"HOME": str(tmp_path)})
     facts = serve_cutover.collect()
     assert facts.verdict == "standalone" and facts.backends[0]["running"] is False
-    _unit_environment(monkeypatch, {"HOME": str(tmp_path / "someone-else")})
+    _unit_environment(monkeypatch, {"HOME": "/home/other"} if os.name == "nt" else {"HOME": str(tmp_path / "someone-else")})
     assert serve_cutover.collect().verdict == "clean"
 
 
@@ -272,12 +273,13 @@ def test_printed_commands_target_this_profile(host, monkeypatch, tmp_path):
     monkeypatch.setenv("HERMES_HOME", str(work))
     host.backends, host.gateway = [_UNIT], (False, False)
     facts = serve_cutover.collect()
-    prefix = hermes_command(str(work))
+    powershell = os.name == "nt"
+    prefix = hermes_command(str(work), powershell=powershell)
     assert facts.command == prefix and prefix != "hermes"
     step = serve_cutover.next_step(facts)
     for args in ("webapp", "gateway migrate --backends"):
         assert f"`{prefix} {args}`" in step
-    assert f"`{hermes_command(str(root))} gateway install`" in step and f"`{prefix} gateway install`" not in step
+    assert f"`{hermes_command(str(root), powershell=powershell)} gateway install`" in step and f"`{prefix} gateway install`" not in step
     assert f"`{prefix} webapp`" in serve_cutover.status_line(facts)
     monkeypatch.setattr(gateway, "_current_profile_name", lambda: "work")
     assert gateway._named_profile_refused_under_multiplexer() is True  # what `-p work gateway install` does

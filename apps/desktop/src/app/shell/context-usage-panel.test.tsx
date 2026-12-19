@@ -107,6 +107,7 @@ describe('ContextUsagePanel', () => {
 
     expect(screen.getByText('47% Full')).toBeTruthy()
     expect(screen.getByText('Conversation')).toBeTruthy()
+    expect(screen.getByText('Unattributed')).toBeTruthy()
   })
 
   const codexCatalog = (windows: { label: string; resets_at?: string; used_percent: number }[]) =>

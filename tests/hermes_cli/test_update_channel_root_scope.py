@@ -347,6 +347,7 @@ def test_set_install_channel_and_adopt_retired_channel_write_only_root_config(of
     assert worker_cfg.read_bytes() == worker_before
 
 
+@pytest.mark.require_symlinks
 def test_symlinked_profile_dir_resolves_parent_root_channel(official_checkout, tmp_path):
     from hermes_cli.source_check import check_for_updates
 
@@ -606,6 +607,7 @@ def test_ignored_profile_record_warns_without_changing_doctors_exit_status(offic
     assert (copied.issues, copied.manual_issues) == (clean.issues, clean.manual_issues)
 
 
+@pytest.mark.require_symlinks
 def test_doctor_never_calls_root_records_reached_through_a_profile_symlink_ignored(official_checkout, monkeypatch, capsys):
     """A profile config.yaml linked to the root's holds the authoritative records: removing them
     "from the profile" would drop the root's channel."""

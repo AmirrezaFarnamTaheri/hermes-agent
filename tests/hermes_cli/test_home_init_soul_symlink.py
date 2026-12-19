@@ -15,6 +15,7 @@ from hermes_cli.config_home import initialize_home
 _SUBDIRS = ("cron", "sessions", "logs", "memories")
 
 
+@pytest.mark.require_symlinks
 @pytest.mark.parametrize("target", ["SOUL.md", "missing-dir/SOUL.md"], ids=["cyclic", "dangling"])
 def test_initialize_home_replaces_unwritable_soul_symlink(tmp_path, target):
     home = tmp_path / ".hermes"
@@ -29,6 +30,7 @@ def test_initialize_home_replaces_unwritable_soul_symlink(tmp_path, target):
     assert not [p for p in home.iterdir() if p.name.startswith(".SOUL.md.")]
 
 
+@pytest.mark.require_symlinks
 def test_soul_symlink_to_customized_file_is_left_alone(tmp_path):
     """Control: a resolving link survives and its content is untouched."""
     home = tmp_path / ".hermes"

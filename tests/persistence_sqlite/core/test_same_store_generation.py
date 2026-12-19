@@ -3,6 +3,8 @@ generation, and the handle that held the old one does not serve the same store a
 
 import os
 
+import pytest
+
 from persistence.sqlite._holder import StoreHolder
 from persistence_assembly import open_persistence, profile_scope
 from tests.fixtures.storage_holder import raw_holder
@@ -20,6 +22,7 @@ def _replace_state_db(home, owner):
     os.replace(home / "donor" / "state.db", home / "state.db")
 
 
+@pytest.mark.platforms("posix")
 def test_a_handle_opened_after_the_file_was_replaced_serves_another_generation(tmp_path):
     with open_persistence(profile_scope(home=tmp_path), eager=True) as owner:
         _replace_state_db(tmp_path, owner)

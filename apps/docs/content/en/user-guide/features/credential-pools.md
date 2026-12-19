@@ -447,3 +447,19 @@ credential_pool_strategies:
   openrouter: round_robin
   anthropic: least_used
 ```
+
+## Planner and Executor rotation
+
+In Settings → Providers, expand **Rotation and load balancing** for a provider.
+Orchestrator opens the same profile settings under **Accounts and rotation**.
+The provider default uses `credential_pool_strategies`. A preferred account takes
+priority unless the role has its own selection or strategy.
+
+Under `credential_pool_roles`, each provider can have a `planner` and an
+`executor` entry. Each stores a strategy (empty inherits the provider strategy)
+and an array of opaque account IDs in `ids`. One selection pins the role.
+Multiple selections limit pool rotation to those accounts. An empty list
+includes all accounts. Reset and save to restore the provider preference.
+Changes apply on future pool selection. An existing chat can retain its current
+credentials. Explicit keys and external clients that manage their own credentials
+do not participate in pool rotation.

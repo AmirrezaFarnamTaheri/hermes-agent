@@ -1,5 +1,6 @@
 """Tests for credential file passthrough and skills directory mounting."""
 
+from tests.fixtures.directory_link import link_directory
 import os
 import time
 from pathlib import Path
@@ -559,7 +560,7 @@ class TestToAgentVisiblePathPerBackend:
         real_home = tmp_path / "real-hermes"
         (real_home / "attachments").mkdir(parents=True)
         link_home = tmp_path / ".hermes"
-        link_home.symlink_to(real_home, target_is_directory=True)
+        link_directory(link_home, real_home)
         monkeypatch.setenv("HERMES_HOME", str(link_home))
         monkeypatch.setenv("TERMINAL_ENV", "docker")
         staged = link_home / "attachments" / "paste.txt"

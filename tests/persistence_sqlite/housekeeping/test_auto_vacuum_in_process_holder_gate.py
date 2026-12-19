@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import shutil
 
+import pytest
+
 from persistence.sqlite import SQLiteBackend
 from persistence.sqlite import _registry as registry
 from persistence.sqlite._holder import StoreHolder
@@ -45,6 +47,7 @@ def _make_prunable(db, session_id):
     end_session(db, session_id, "done")
 
 
+@pytest.mark.platforms("posix")
 def test_auto_vacuum_is_not_starved_by_a_retired_write_fenced_generation(tmp_path, scope_a):
     """One inode replacement must not stop auto-VACUUM for the process lifetime.
 

@@ -11,6 +11,8 @@ from __future__ import annotations
 import os
 from unittest.mock import patch
 
+import pytest
+
 from hermes_cli.dashboard_procs import (
     _is_desktop_local_serve_cmdline,
     _reap_orphaned_desktop_local_serves,
@@ -43,6 +45,7 @@ def test_desktop_local_serve_shape_spares_fixed_port_and_non_serve():
     )
 
 
+@pytest.mark.platforms("not windows")
 def test_reap_only_kills_ppid1_local_serves():
     scanned = [
         (111, "hermes serve --host 127.0.0.1 --port 0"),  # orphan local
@@ -94,6 +97,7 @@ def test_reap_only_kills_ppid1_local_serves():
     assert 333 not in terms
 
 
+@pytest.mark.platforms("not windows")
 def test_reap_passes_child_pid_exclude_to_scan():
     with (
         patch(
@@ -209,6 +213,7 @@ def test_valid_lockfile_payload_rejects_wrong_owner_and_shape():
     assert _valid_lockfile_payload(bad_log, oid) is False
 
 
+@pytest.mark.platforms("not windows")
 def test_reap_spare_lock_owned_ssh_remote_backend_of_foreign_client():
     """The exact production-incident shape: a foreign-client SSH remote backend
     matches the Desktop-local serve shape and is orphaned at ppid 1, but a valid
@@ -265,6 +270,7 @@ def test_reap_spare_lock_owned_ssh_remote_backend_of_foreign_client():
     assert set(result["killed"]) == {666}
 
 
+@pytest.mark.platforms("not windows")
 def test_reap_spares_young_backend_until_desktop_can_write_lock():
     """A concurrently-starting sibling has no lock yet but is not an orphan."""
     scanned = [(777, "hermes serve --isolated --host 127.0.0.1 --port 0")]
@@ -297,6 +303,7 @@ def test_reap_spares_young_backend_until_desktop_can_write_lock():
     assert terms == []
 
 
+@pytest.mark.platforms("not windows")
 def test_reap_spares_backend_when_process_age_is_unknown():
     scanned = [(778, "hermes serve --isolated --host 127.0.0.1 --port 0")]
     terms: list[int] = []
@@ -324,6 +331,7 @@ def test_reap_spares_backend_when_process_age_is_unknown():
     assert terms == []
 
 
+@pytest.mark.platforms("not windows")
 def test_reap_age_boundary_makes_180_second_orphan_eligible():
     scanned = [
         (779, "hermes serve --isolated --host 127.0.0.1 --port 0"),
@@ -363,6 +371,7 @@ def test_reap_age_boundary_makes_180_second_orphan_eligible():
     assert terms == [780]
 
 
+@pytest.mark.platforms("not windows")
 def test_reap_spare_lock_owned_backend_even_without_exclude_match(tmp_path):
     """End-to-end through the real lock scanner: a backend.lock.json on disk
     spares a matching orphaned serve even when HERMES_DESKTOP_CHILD_PID is
@@ -405,6 +414,7 @@ def test_reap_spare_lock_owned_backend_even_without_exclude_match(tmp_path):
     assert result["matched"] == []
 
 
+@pytest.mark.platforms("not windows")
 def test_reap_kills_descendants_of_killed_roots_but_spares_a_failed_roots_subtree():
     """#112631: a SIGKILLed backend never ran PTY_REGISTRY.close_all(), so the reaper sweeps its
     surviving hosted-TUI children — but only for roots it actually killed. A root whose own kill

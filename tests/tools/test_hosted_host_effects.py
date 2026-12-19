@@ -4,6 +4,7 @@ scope and asserts no host artifact; the local counterpart asserts behaviour ther
 
 from __future__ import annotations
 
+from tests.fixtures.directory_link import link_directory
 import json
 import shlex
 import sys
@@ -129,8 +130,8 @@ def test_a_hosted_write_is_not_judged_by_this_hosts_skill_locks(provider, host_d
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("---\nname: locked_probe\ndescription: x\n---\nbody\n", encoding="utf-8")
     assert skill_usage.set_locked("locked_probe", True)
-    (host_dir / "workspace-link").symlink_to(skill, target_is_directory=True)
-    paths = [str(host_dir / "workspace-link" / "notes.txt"), str(skill / "notes.txt")]
+    link_directory((host_dir / "workspace-link"), skill)
+    paths = [(host_dir / "workspace-link" / "notes.txt").as_posix(), (skill / "notes.txt").as_posix()]
     with c._watch_host(host_dir) as touched:
         outputs = [out for path in paths for out in c._drive_file_tools(A, host_dir, path)]
         touched = list(touched)

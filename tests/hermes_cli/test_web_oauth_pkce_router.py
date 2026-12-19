@@ -119,7 +119,7 @@ def test_codex_local_browser_uses_callback_without_device_code(pkce_app, monkeyp
     monkeypatch.setattr(codex, "_codex_browser_exchange_code",
                         lambda code, **kw: {"access_token": code, "refresh_token": "fixture", "id_token": "identity"})
     monkeypatch.setattr(hermes_cli.auth, "_save_codex_tokens",
-                        lambda tokens, set_active: saved.append((tokens["access_token"], tokens["id_token"], set_active)))
+                        lambda tokens, set_active, add_workspace: saved.append((tokens["access_token"], tokens["id_token"], set_active)))
     monkeypatch.setattr(hermes_cli.auth, "mark_provider_active_if_unset", lambda provider: None)
     started = client.post("/api/providers/oauth/openai-codex/start", json={"browser": True}).json()
     assert started["flow"] == "pkce" and "user_code" not in started

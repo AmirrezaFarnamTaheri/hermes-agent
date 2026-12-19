@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import os
+
 import pytest
 
 from hermes_cli import gateway_migrate_backends_apply as engine
@@ -547,12 +549,21 @@ def _unreadable(path):
     _unreadable,  # cannot be opened
 ], ids=["utf16-no-bom", "bad-utf16", "bad-utf8", "bad-lnk", "no-access"])
 @pytest.mark.parametrize("supervisor", ["manual", "task"])
-def test_a_startup_starter_that_cannot_be_read_refuses_the_automatic_move(system, make, supervisor, request):
+def test_a_startup_starter_that_cannot_be_read_refuses_the_automatic_move(system, make, supervisor, request, monkeypatch):
     if request.node.callspec.id.startswith("bad-lnk"):
         entry = system["startup"] / "dash.lnk"
     else:
         entry = system["startup"] / "dash.vbs"
     make(entry)
+    if make is _unreadable:
+        real_open = os.open
+
+        def deny_entry(path, *args, **kwargs):
+            if path == entry:
+                raise PermissionError
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "open", deny_entry)
     if supervisor == "task":
         system["tasks"] = [_task(r"\Hermes Dashboard", _EXE, _TASK_ARGS)]
     try:
@@ -579,10 +590,15 @@ def test_files_that_cannot_start_the_backend_do_not_refuse_the_move(system):
         (startup / "locked.txt").chmod(0o600)
 
 
-def test_a_startup_folder_that_cannot_be_listed_refuses_the_automatic_move(system):
-    system["startup"].chmod(0)
-    try:
-        kind, why = _starter_drive(_RELAUNCHED)
-    finally:
-        system["startup"].chmod(0o700)
+def test_a_startup_folder_that_cannot_be_listed_refuses_the_automatic_move(system, monkeypatch):
+    folder = system["startup"]
+    iterdir = type(folder).iterdir
+
+    def deny_folder(path):
+        if path == folder:
+            raise PermissionError
+        return iterdir(path)
+
+    monkeypatch.setattr(type(folder), "iterdir", deny_folder)
+    kind, why = _starter_drive(_RELAUNCHED)
     assert kind == "windows" and str(system["startup"]) in why

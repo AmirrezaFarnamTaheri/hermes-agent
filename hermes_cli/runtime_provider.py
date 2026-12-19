@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, Optional
 logger = logging.getLogger(__name__)
 
 from hermes_cli import auth as auth_mod
+from agent.account_routing.roles import role_policy, routing_role
 from agent.credential_pool import (  # custom_provider_pool_key_candidates is read via origin by runtime_provider_custom
     AUTH_TYPE_OAUTH, CredentialPool, PooledCredential, _is_manual_source, credential_pool_matches_provider,
     custom_provider_pool_key_candidates, load_pool,
@@ -920,6 +921,8 @@ def _resolve_from_pool(provider: str, requested_provider: str, model_cfg: dict[s
     if base_url_host_matches(cfg_url, "azure.com"):
         pool = anthropic_foundry_pool(pool, cfg_url)
     picked = choose_pool_key(pool, provider, model=target_model)
+    if picked is None and role_policy(provider).get("ids"):
+        raise AuthError(f"No selected account is available for {provider}. Check provider routing.")
     if picked is None:
         return None
     pool, entry = picked.pool, picked.entry
@@ -1355,6 +1358,7 @@ def _openrouter_fallback(requested_provider, explicit_api_key, explicit_base_url
     return _tag(rt, requested_provider) or rt
 
 
+@routing_role("executor")
 def resolve_runtime_provider(*, requested: Optional[str] = None, explicit_api_key: Optional[str] = None,
                              explicit_base_url: Optional[str] = None, target_model: Optional[str] = None) -> dict[str, Any]:
     """Resolve runtime provider credentials for agent execution. Ladder (order is behavior — each

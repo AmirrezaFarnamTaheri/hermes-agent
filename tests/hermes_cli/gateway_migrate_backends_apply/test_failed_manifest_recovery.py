@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import plistlib
 from pathlib import Path
 
@@ -141,7 +142,7 @@ def test_manual_rollback_steps_close_guidance_pins_non_standard_root(home, monke
     assert engine.cmd_apply(host, _args()) == engine.EXIT_ROLLBACK_INCOMPLETE
 
     steps = engine.status_payload(host)["manual_steps"]
-    assert steps[0].startswith("HERMES_HOME=") and "gateway stop" in steps[0]
+    assert steps[0].startswith("$env:HERMES_HOME=" if os.name == "nt" else "HERMES_HOME=") and "gateway stop" in steps[0]
     closing = steps[-1]
     assert closing.startswith("# ")
     assert "--restore" not in closing

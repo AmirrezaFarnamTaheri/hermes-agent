@@ -46,8 +46,11 @@ def test_external_process_plugin_authenticated_flag_tracks_binary_and_catalog_us
     from providers.base import ProviderProfile
     from hermes_cli import models, models_catalog_static
 
-    exe = tmp_path / "acme-acp"
-    exe.write_text("#!/bin/sh\nexit 0\n")
+    name_on_disk = "acme-acp"
+    if os.name == "nt":
+        name_on_disk += ".cmd"
+    exe = tmp_path / name_on_disk
+    exe.write_text("@exit /b 0\n" if os.name == "nt" else "#!/bin/sh\nexit 0\n")
     exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
     profile = ProviderProfile(
         name="acme-acp", auth_type="external_process", base_url="acp://acme", process_command="acme-acp",

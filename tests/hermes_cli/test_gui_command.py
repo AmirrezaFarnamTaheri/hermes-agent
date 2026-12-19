@@ -324,6 +324,7 @@ def test_gui_close_preview_flag_forwards_to_packaged_exe(tmp_path, monkeypatch):
         launched.append(list(cmd))
         return subprocess.CompletedProcess(cmd, 0)
 
+    monkeypatch.setattr("hermes_cli._subprocess_compat.popen_detached", fake_run)
     with patch("hermes_cli.main_desktop._desktop_build_needed", return_value=False), \
          patch("hermes_cli.main_desktop._desktop_linux_sandbox_fixup", return_value=True), \
          patch("hermes_cli.main_desktop.subprocess.run", side_effect=fake_run), \
@@ -1545,6 +1546,9 @@ def test_gui_foreground_launch_ctrl_c_exits_cleanly(tmp_path, monkeypatch, capsy
 
 def _gui_build_patches(root: Path, run_side_effect):
     return [
+        patch("hermes_cli.source_build.run_in_custody",
+              side_effect=lambda root, cmd, label, **kw: run_side_effect(cmd, **kw)),
+        patch("pm.ensure", side_effect=lambda name, *, base_env: types.SimpleNamespace(env=base_env)),
         patch("hermes_cli.main.shutil.which", return_value="/usr/bin/pnpm"),
         # Staging doubles are text; the PE-validation suite owns real binaries.
         patch("hermes_cli.main_desktop._desktop_exe_integrity_error", return_value=None),
@@ -1640,6 +1644,7 @@ def test_swap_staged_desktop_app_stops_live_renderer_before_rename(tmp_path):
     stop.assert_called_once_with(desktop_dir, also_posix=True)
 
 
+@pytest.mark.platforms("posix")
 def test_stop_desktop_processes_locking_build_posix_swap_bypasses_early_return(tmp_path, monkeypatch):
     """#109643: also_posix=True must run the scan on POSIX (the default pack-time
     call stays Windows-only — the staging pack never touches the live tree)."""

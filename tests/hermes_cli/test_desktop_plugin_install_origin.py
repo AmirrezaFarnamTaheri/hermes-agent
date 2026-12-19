@@ -5,6 +5,7 @@ next Install stopped at "already exists" (Accent Picker, reported on X 2026-11-0
 fixtures as ``test_desktop_plugin_install.py``.
 """
 
+import pytest
 import json
 from pathlib import Path
 
@@ -73,6 +74,7 @@ def test_a_different_plugin_of_that_name_still_needs_force(home, repo, monkeypat
     assert "edited" in (_folder(home) / "plugin.js").read_text(encoding="utf-8")
 
 
+@pytest.mark.require_symlinks
 def test_a_package_marker_link_never_reads_as_a_standalone_folder(home, repo, monkeypatch):
     # Electron checks the marker with lstat: a dangling marker link is still a marker, so not adoptable.
     sha = _commit(repo, DESKTOP_ONLY)

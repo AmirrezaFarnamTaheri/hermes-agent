@@ -487,6 +487,19 @@ describe('settings helpers', () => {
       expect(field?.options).toEqual(['honcho'])
     })
 
+    it('discovers typed tuning options without duplicating curated settings or exposing sensitive fields', () => {
+      const fields = sectionFieldEntries({
+        'compression.future_threshold': { type: 'number' },
+        'agent.api_max_retries': { type: 'number' },
+        'delegation.subagent_auto_approve': { type: 'boolean' },
+        'cron.unset': { type: 'number' },
+        'agent.command': { type: 'string' }
+      }, { compression: { future_threshold: 12 }, agent: { api_max_retries: 3, command: 'hidden' },
+        delegation: { subagent_auto_approve: false } })
+      const keys = fields.get('advanced')?.map(([key]) => key)
+      expect(keys).toEqual(['agent.api_max_retries', 'compression.future_threshold'])
+    })
+
     it('hides declared keys absent from both schema and config', () => {
       expect(sectionFieldEntries({}, {}).get('memory') ?? []).toHaveLength(0)
     })

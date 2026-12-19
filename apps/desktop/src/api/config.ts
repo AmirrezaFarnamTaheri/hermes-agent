@@ -390,6 +390,15 @@ export function startOAuthLogin(
   })
 }
 
+export function addProviderKey(provider: string, key: string, scope: ProfileScope) {
+  return window.hermesDesktop.api({
+    ...capabilityScoped(scope),
+    path: '/api/credentials/pool',
+    method: 'POST',
+    body: { provider, api_key: key }
+  })
+}
+
 export function manageAccounts(body: AccountRequest, scope: ProfileScope): Promise<AccountResponse> {
   return window.hermesDesktop.api<AccountResponse>({
     ...capabilityScoped(scope),

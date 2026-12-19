@@ -79,6 +79,7 @@ def test_an_installed_package_brings_its_desktop_half_until_it_is_uninstalled(we
     assert _loaded(webapp) == {"notes": ("mine", None)}
 
 
+@pytest.mark.require_symlinks
 def test_a_users_own_plugin_is_never_overwritten_and_the_default_home_wins(webapp, hermes_root):
     mine = hermes_root / "desktop-plugins" / "notes"
     mine.mkdir(parents=True)
@@ -101,6 +102,7 @@ def test_a_users_own_plugin_is_never_overwritten_and_the_default_home_wins(webap
     assert (mine / "plugin.js").read_text(encoding="utf-8") == "mine"
 
 
+@pytest.mark.require_symlinks
 def test_a_root_layout_package_brings_its_desktop_half_as_the_installers_publish_it(webapp, hermes_root, tmp_path):
     # plugin.yaml + __init__.py + a ROOT plugin.js: the install probe reports both halves, so the
     # tab installs the agent half alone and counts on this pass for the desktop one.
@@ -145,6 +147,7 @@ def _refusing_package(home, name, source, outside):
     return package
 
 
+@pytest.mark.require_symlinks
 def test_a_refused_update_is_reported_and_the_working_copy_stays(webapp, hermes_root, tmp_path):
     package = hermes_root / "plugins" / "radar"
     package.mkdir(parents=True)

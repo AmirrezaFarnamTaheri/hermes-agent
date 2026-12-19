@@ -154,6 +154,8 @@ def test_tab_never_queues_what_a_prompt_owns(prompt):
     not queue its text as a chat message, which would print and save a secret in plain text."""
     from types import SimpleNamespace
     from prompt_toolkit.application import Application
+    from prompt_toolkit.input import DummyInput
+    from prompt_toolkit.output import DummyOutput
     from prompt_toolkit.application.current import set_app
     from prompt_toolkit.buffer import Buffer
     from prompt_toolkit.key_binding import KeyBindings
@@ -167,7 +169,7 @@ def test_tab_never_queues_what_a_prompt_owns(prompt):
     tab = next(b for b in kb.bindings if b.keys == (Keys.ControlI,))
     buf = Buffer(document=None)
     buf.text = "REVIEW_CANARY_NOT_A_CREDENTIAL"
-    app = Application(layout=Layout(Window(BufferControl(buffer=buf))))
+    app = Application(layout=Layout(Window(BufferControl(buffer=buf))), input=DummyInput(), output=DummyOutput())
     with set_app(app):
         assert tab.filter()  # control: a plain busy composer does queue on Tab
         setattr(cli, prompt, {"phase": "form"})

@@ -561,7 +561,7 @@ describe('CapabilitiesView toolset management', { timeout: 60_000 }, () => {
     })
 
     // The selector appears with >1 profile.
-    const trigger = await screen.findByRole('combobox')
+    const trigger = await screen.findByRole('combobox', { name: 'Configuring:' })
     await act(async () => {
       fireEvent.click(trigger)
     })
@@ -607,7 +607,7 @@ describe('CapabilitiesView toolset management', { timeout: 60_000 }, () => {
     })
 
     // The selector renders on the Skills tab too (Capabilities-wide); the catalog's sort lives in its Filters popover.
-    const trigger = await screen.findByRole('combobox')
+    const trigger = await screen.findByRole('combobox', { name: 'Configuring:' })
     await act(async () => {
       fireEvent.click(trigger)
     })
@@ -828,7 +828,7 @@ describe('CapabilitiesView toolset management', { timeout: 60_000 }, () => {
 
       await waitFor(() => expect(getAgentRoster).toHaveBeenCalled())
       Element.prototype.scrollIntoView = vi.fn()
-      const selector = await screen.findByRole('combobox')
+      const selector = await screen.findByRole('combobox', { name: 'Configuring:' })
       expect(within(selector).getByText('default — This device (current)')).toBeTruthy()
       fireEvent.click(selector)
       fireEvent.click(await screen.findByRole('option', { name: 'inbox-bot — Homelab' }))
@@ -1173,11 +1173,11 @@ describe('CapabilitiesView plugins and tab counts', { timeout: 60_000 }, () => {
 
     try {
       await renderAt({ tab: 'toolsets' })
-      fireEvent.click(await screen.findByRole('combobox'))
+      fireEvent.click(await screen.findByRole('combobox', { name: 'Configuring:' }))
       fireEvent.click(await screen.findByRole('option', { name: 'inbox-bot — Homelab' }))
 
       await waitFor(() => expect(getToolsets).toHaveBeenCalledWith({ connectionId: 'homelab', profile: served }))
-      expect(within(screen.getByRole('combobox')).getByText('inbox-bot — Homelab')).toBeTruthy()
+      expect(within(screen.getByRole('combobox', { name: 'Configuring:' })).getByText('inbox-bot — Homelab')).toBeTruthy()
     } finally {
       delete (window as { hermesDesktop?: unknown }).hermesDesktop
     }
@@ -1270,7 +1270,7 @@ describe('Hermes Market two-row header (HADESK-336)', { timeout: 60_000 }, () =>
 
     // HADESK-624: the inventory's scope governs every tab, so it sits on the H1 row…
     expect(scope.closest('.portal-page-header-actions')).not.toBeNull()
-    expect(within(scope).getByRole('combobox')).toBeTruthy()
+    expect(within(scope).getByRole('combobox', { name: 'Configuring:' })).toBeTruthy()
     // …above the tab row, and outside both sticky rows.
     expect(slot('page-sticky-row')!.contains(scope)).toBe(false)
     expect(slot('page-sticky-row-secondary')!.contains(scope)).toBe(false)
@@ -1279,7 +1279,7 @@ describe('Hermes Market two-row header (HADESK-336)', { timeout: 60_000 }, () =>
   it('keeps the scope selector hidden while only one profile exists', async () => {
     await renderCapabilities()
 
-    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Configuring:' })).toBeNull()
   })
 
   it('swaps the tab actions with the tab, leaving the tab row otherwise alone', async () => {

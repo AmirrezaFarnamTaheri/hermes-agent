@@ -904,6 +904,7 @@ class TestNativeEnvironmentContracts:
         seed = {
             "PATH": "/usr/bin:/bin",
             "HOME": "/home/user",
+            "USERPROFILE": "/home/user",
             "PYTHONPATH": os.pathsep.join([venv_sp, "/home/user/my-lib"]),
         }
         with patch.dict(os.environ, seed, clear=True):
@@ -932,6 +933,7 @@ class TestNativeEnvironmentContracts:
         source = {
             "PATH": "/usr/bin",
             "HOME": "/home/user",
+            "USERPROFILE": "/home/user",
             "PYTHONPATH": os.pathsep.join([venv_sp, other_sp, "/home/user/my-lib"]),
         }
         scrubbed = _scrub_child_env(source)
@@ -1326,6 +1328,7 @@ class TestPythonhomeSanitized:
         seed = {
             "PATH": "/usr/bin:/bin",
             "HOME": "/home/user",
+            "USERPROFILE": "/home/user",
             "PYTHONHOME": "/opt/hermes-venv",
         }
         with patch.dict(os.environ, seed, clear=True):
@@ -1353,6 +1356,7 @@ class TestPythonhomeSanitized:
         base = {
             "PATH": "/usr/bin:/bin",
             "HOME": "/home/user",
+            "USERPROFILE": "/home/user",
             "PYTHONHOME": "/opt/hermes-venv",
             "VIRTUAL_ENV": "/opt/hermes-venv",
             "SERVICE_TOKEN": "s3cr3t",

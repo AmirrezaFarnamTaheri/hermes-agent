@@ -222,6 +222,10 @@ def _lock_holder_provably_dead(record) -> bool:
         return False
     if not persistent_record_pidns_checkable(record.get("pidns")):
         return False  # foreign namespace: a local reading is not proof — defer
+    if sys.platform == "win32":
+        # Windows os.kill(pid, 0) terminates a live process instead of probing it.
+        import psutil
+        return not psutil.pid_exists(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

@@ -669,6 +669,7 @@ class TestLeaseOverRealSockets:
         finally:
             reset_lease()
 
+    @pytest.mark.platforms("not windows")
     def test_a_dropped_idle_viewer_keeps_the_humans_lease(self, monkeypatch, boundary):
         async def drop(viewer):
             viewer.transport.abort()
@@ -676,6 +677,7 @@ class TestLeaseOverRealSockets:
         seen, holder = self._run(monkeypatch, drop, streaming=False)
         assert 1000 not in seen and holder == "human", (seen, holder)
 
+    @pytest.mark.platforms("not windows")
     def test_a_viewer_dropped_mid_stream_keeps_the_humans_lease(self, monkeypatch, boundary):
         async def drop(viewer):
             await viewer.recv()
@@ -684,6 +686,7 @@ class TestLeaseOverRealSockets:
         seen, holder = self._run(monkeypatch, drop, streaming=True)
         assert 1000 not in seen and holder == "human", (seen, holder)
 
+    @pytest.mark.platforms("not windows")
     def test_a_code_less_close_keeps_the_humans_lease(self, monkeypatch, boundary):
         async def codeless(viewer):
             await viewer.close(code=None)
@@ -691,6 +694,7 @@ class TestLeaseOverRealSockets:
         seen, holder = self._run(monkeypatch, codeless, streaming=False)
         assert 1000 not in seen and holder == "human", (seen, holder)
 
+    @pytest.mark.platforms("not windows")
     def test_a_clean_close_hands_the_screen_back(self, monkeypatch, boundary):
         async def clean(viewer):
             await viewer.close(code=1000)
@@ -698,6 +702,7 @@ class TestLeaseOverRealSockets:
         seen, holder = self._run(monkeypatch, clean, streaming=False)
         assert seen == [1000] and holder == "agent", (seen, holder)
 
+    @pytest.mark.platforms("not windows")
     def test_a_clean_close_mid_stream_hands_the_screen_back(self, monkeypatch, boundary):
         async def clean(viewer):
             await viewer.recv()

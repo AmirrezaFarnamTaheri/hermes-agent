@@ -11,6 +11,9 @@ from hermes_cli.container_boot import reconcile_profile_gateways
 _WRAPPER = ["/init", "/opt/hermes/docker/main-wrapper.sh"]
 
 
+pytestmark = pytest.mark.platforms("linux")
+
+
 @pytest.mark.parametrize(
     ("cmd", "env_opt_out", "slot_up"),
     [

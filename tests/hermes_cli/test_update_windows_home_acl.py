@@ -37,6 +37,7 @@ def test_repair_runs_only_from_an_elevated_update(monkeypatch, tmp_path):
     assert granted == [str(tmp_path / "home")]
 
 
+@pytest.mark.require_symlinks
 def test_repair_never_recurses_through_a_link_inside_the_home(monkeypatch, tmp_path):
     """P2-5: ``icacls HOME /grant ... /T`` follows junctions inside the home, so an elevated update
     granted the user full control of whatever a same-user junction pointed at."""
@@ -63,6 +64,7 @@ def test_repair_stays_owed_when_nothing_could_be_granted(monkeypatch, tmp_path):
         maint.repair_windows_home_acl()
 
 
+@pytest.mark.require_symlinks
 def test_repair_walks_below_an_operator_linked_home(monkeypatch, tmp_path):
     """Review-9 (d): with HERMES_HOME itself a link the tree repair returned (0, [home], []) and the
     update step reported success having repaired nothing. The home is pinned to its real dir; a link
@@ -79,6 +81,7 @@ def test_repair_walks_below_an_operator_linked_home(monkeypatch, tmp_path):
     assert sorted(granted) == sorted([str(real), str(real / "state"), str(real / "state" / "s.json")])
 
 
+@pytest.mark.require_symlinks
 def test_repair_that_repaired_nothing_stays_owed(monkeypatch, tmp_path):
     _fake_elevated(monkeypatch, tmp_path)
     (tmp_path / "home").symlink_to(tmp_path / "gone", target_is_directory=True)  # dangling

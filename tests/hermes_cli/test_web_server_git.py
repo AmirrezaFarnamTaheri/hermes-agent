@@ -465,6 +465,7 @@ def test_diff_route_refuses_credential_file_outside_repo(client, repo, fake_ssh_
     assert "SECRET-KEY-BODY" not in resp.text
 
 
+@pytest.mark.require_symlinks
 @pytest.mark.parametrize("route", _DIFF_ROUTES)
 def test_diff_route_refuses_symlink_to_credential_file(client, repo, fake_ssh_key, route):
     (repo / "link").symlink_to(fake_ssh_key)
@@ -497,6 +498,7 @@ def test_diff_route_refuses_file_outside_repo(client, repo, outside_file, route,
     assert "OUTSIDE-REPO-BODY" not in resp.text
 
 
+@pytest.mark.require_symlinks
 @pytest.mark.parametrize("route", _DIFF_ROUTES)
 def test_diff_route_refuses_in_repo_symlink_leaving_repo(client, repo, outside_file, route):
     (repo / "notes-link").symlink_to(outside_file)
@@ -536,6 +538,7 @@ def test_diff_route_serves_repo_files_from_a_subdirectory(client, repo, route):
     assert "+print('in sub')" in untracked.json()["diff"]
 
 
+@pytest.mark.require_symlinks
 @pytest.mark.parametrize("route", _DIFF_ROUTES)
 def test_diff_route_serves_untracked_file_and_in_repo_symlink(client, repo, route):
     (repo / "a-link").symlink_to(repo / "a.txt")
@@ -570,6 +573,7 @@ def test_diff_route_off_a_repository_stays_in_the_directory(client, tmp_path, ou
     assert "OUTSIDE-REPO-BODY" not in resp.text
 
 
+@pytest.mark.require_symlinks
 @pytest.mark.parametrize("route", _DIFF_ROUTES)
 @pytest.mark.parametrize("spelling", ["in-repo", "through-store"])
 def test_diff_route_refuses_credential_store_relocated_into_repo(client, repo, tmp_path, monkeypatch, route, spelling):

@@ -1,6 +1,7 @@
 """Transactional contracts against exclusively owned temporary profile databases."""
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -171,13 +172,13 @@ def test_settlement_and_captured_recovery_sanitize_only_unpaired_surrogates(stor
     assert load_result(raw2)['note'] == 'truncated byte ' + chr(0xFFFD) + '; explicit pair 🎮'
 
 
-def test_a_stored_surrogate_payload_is_read_and_rewritten_by_every_later_step(store):
+def test_a_stored_surrogate_payload_is_read_and_rewritten_by_every_later_step(store, tmp_path):
     from persistence.authority.runtime import DeferredPick
     holder = _holder(store)
     epoch = begin_runtime_epoch(holder, instance_id='boot')
     # Media cleanup projects a live hosted prompt in SQL: json_extract decodes the stored escape.
-    root = '/media/native-inputs'
-    document = {'path': f"{root}/{'b' * 64}/report.pdf", 'sha256': 'b' * 64}
+    root = str(tmp_path / 'native-inputs')
+    document = {'path': str(Path(root) / ('b' * 64) / 'report.pdf'), 'sha256': 'b' * 64}
     admit_session_input(holder, epoch=epoch, principal_id='human', session_id='s', request_id='hosted:room:1',
                         payload={'text': f"{_SURROGATE_TEXT}\n[Shared attachment] file: {document['path']}\n"})
     assert store.admissions.unheld_media([document], after_id=0, retain_history=False,
@@ -194,14 +195,14 @@ def test_a_stored_surrogate_payload_is_read_and_rewritten_by_every_later_step(st
     assert store.runtime.deferred_pick('s').pick['request_id'] == 'pick \udcc3'
 
 
-def test_a_stored_surrogate_document_path_does_not_abort_the_prune_sweep(store):
+def test_a_stored_surrogate_document_path_does_not_abort_the_prune_sweep(store, tmp_path):
     from persistence.sqlite.authority._admission_media import retired_candidates
     from persistence.sqlite.conversation._store.retirement import retire_prunable
     holder = _holder(store)
     store.sessions.create(NewSession(session_id='s2', source='test'))
     epoch = begin_runtime_epoch(holder, instance_id='boot')
-    root = '/media/native-inputs'
-    path = f"{root}/{'c' * 64}/report \udcc3.pdf"
+    root = str(tmp_path / 'native-inputs')
+    path = str(Path(root) / ('c' * 64) / 'report \udcc3.pdf')
     for session_id, request_id, text in (('s', 'hosted:room:1', f"see\n[Shared attachment] file: {path}\n"),
                                          ('s2', 'plain', 'fine')):
         row, _ = admit_session_input(holder, epoch=epoch, principal_id='human', session_id=session_id,

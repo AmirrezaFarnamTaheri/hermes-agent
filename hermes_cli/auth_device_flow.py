@@ -10,6 +10,7 @@ import base64
 import hashlib
 import logging
 import os
+import select
 import socket
 import ssl
 import sys
@@ -185,6 +186,17 @@ class LoopbackHTTPServer(ThreadingMixIn, HTTPServer):
         with self._open_requests_lock:
             self._open_requests.discard(request)
         super().shutdown_request(request)
+
+    def finish_request(self, request, client_address) -> None:
+        # Winsock SHUT_RD does not wake a recv already waiting on a browser
+        # preconnect. Wait for the first byte before handing it to HTTPServer.
+        if sys.platform == "win32":
+            deadline = time.monotonic() + 60
+            while not select.select([request], [], [], 0.25)[0]:
+                with self._open_requests_lock:
+                    if request not in self._open_requests or time.monotonic() >= deadline:
+                        return
+        super().finish_request(request, client_address)
 
     def server_close(self) -> None:
         super().server_close()

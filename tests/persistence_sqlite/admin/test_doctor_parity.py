@@ -27,11 +27,12 @@ from tests.persistence_sqlite.admin._main_reference import _session_count, _writ
 from tui_gateway.change_watcher import _newest_mtime_ns
 
 _HOLD = """
+import os
 import sqlite3, sys
 conn = sqlite3.connect(sys.argv[1], isolation_level=None)
 conn.execute("BEGIN")
 conn.execute("SELECT COUNT(*) FROM sessions").fetchone()
-print("ready", flush=True)
+print(os.getpid(), flush=True)
 sys.stdin.read()
 """
 
@@ -126,13 +127,11 @@ def _held(*paths: Path):
     procs = [subprocess.Popen([sys.executable, "-c", _HOLD, str(path)], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) for path in paths]
     try:
-        for proc in procs:
-            assert proc.stdout.readline().strip() == "ready"
-        yield procs
+        # The Windows venv launcher is a different process from its Python child.
+        yield [int(proc.stdout.readline()) for proc in procs]
     finally:
         for proc in procs:
-            proc.kill()
-            proc.wait(timeout=10)
+            proc.communicate("", timeout=10)
 
 
 def _admin(path: Path, *, read_only: bool = True) -> SQLiteStoreAdmin:
@@ -157,14 +156,19 @@ def test_probes_on_a_quiet_file(store_pair):
 def test_probes_on_a_held_file(store_pair):
     path = store_pair[0]
     admin = _admin(path)
-    with _held(path) as (proc,):
+    with _held(path) as (holder_pid,):
         holders = foreign_state_db_holders(path)
-        assert holders and {pid for pid, _ in holders} == {proc.pid}
+        assert holders and {pid for pid, _ in holders} == {holder_pid}
         assert admin.foreign_holders() == holders
-        assert admin.holder_count() == count_db_holders(path) >= 1
+        count = admin.holder_count()
+        assert count == count_db_holders(path)
+        if sys.platform in ("linux", "darwin"):
+            assert count >= 1
+        else:
+            assert count is None
         for force_hint in ("--force", None):
             refusal = held_store_refusal(path, command="optimize-storage", force_hint=force_hint)
-            assert refusal is not None and str(proc.pid) in refusal
+            assert refusal is not None and str(holder_pid) in refusal
             assert admin.held_refusal(command="optimize-storage", force_hint=force_hint) == refusal
         assert admin.live_writer_holds() is _live_writer_holds_db(path) is True
 
@@ -173,11 +177,11 @@ def test_probes_on_a_held_file(store_pair):
 def test_deleted_sidecar_holders(store_pair):
     """A child keeps the WAL sidecars open while their paths are unlinked: a retired generation."""
     path = store_pair[0]
-    with _held(path) as (proc,):
+    with _held(path) as (holder_pid,):
         for suffix in ("-wal", "-shm"):
             Path(f"{path}{suffix}").unlink()
         expected = iter_deleted_sqlite_sidecar_holders(path)
-        assert expected and {pid for pid, _ in expected} == {proc.pid}
+        assert expected and {pid for pid, _ in expected} == {holder_pid}
         assert _admin(path).deleted_sidecar_holders() == expected
 
 

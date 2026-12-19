@@ -16,7 +16,8 @@ import {
   type ReactNode,
   useContext,
   useDeferredValue,
-  useMemo
+  useMemo,
+  useState
 } from 'react'
 import { defaultRemarkPlugins } from 'streamdown'
 
@@ -41,7 +42,7 @@ import { parseGithubPrUrl } from '@/lib/github-pr-links'
 import { createMemoizedMathPlugin } from '@/lib/katex-memo'
 import { parseLinearIssueUrl } from '@/lib/linear-issue-links'
 import { parseMarkdownIntoBlocksCached } from '@/lib/markdown-blocks'
-import { listedSources, preprocessMarkdown } from '@/lib/markdown-preprocess'
+import { citationContexts, listedSources, preprocessMarkdown } from '@/lib/markdown-preprocess'
 import {
   isBlockedRemoteFileMediaPath,
   isFileMediaPath,
@@ -687,6 +688,27 @@ function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlo
   )
 }
 
+function CitationDetails({ text, refs }: { text: string; refs: ReadonlySet<string> }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>Mentions in this answer</summary>
+      {open && <CitationUses refs={refs} text={text} />}
+    </details>
+  )
+}
+
+function CitationUses({ text, refs }: { text: string; refs: ReadonlySet<string> }) {
+  const uses = useMemo(() => citationContexts(text, refs), [text, refs])
+  return uses.length ? (
+    <ol className="max-h-44 overflow-auto">
+      {uses.map((use, index) => (
+        <li className="wrap-anywhere py-1" key={index}>Line {use.line} · {use.excerpt}</li>
+      ))}
+    </ol>
+  ) : <p>No inline references found.</p>
+}
+
 function AnswerSources({ text }: { text: string }) {
   const sources = useMemo(() => listedSources(text), [text])
   if (!sources.size) {
@@ -700,6 +722,7 @@ function AnswerSources({ text }: { text: string }) {
         {[...sources].map(([href, refs]) => (
           <li key={href}>
             [{[...refs].join(', ')}] <ExternalLink className="wrap-anywhere" href={href}>{href}</ExternalLink>
+            <CitationDetails refs={refs} text={text} />
           </li>
         ))}
       </ul>

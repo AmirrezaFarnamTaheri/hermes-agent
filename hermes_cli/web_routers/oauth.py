@@ -25,7 +25,9 @@ from hermes_cli.web_server_oauth import (  # session registry re-exported: tests
 )
 from hermes_cli.web_models import OAuthStartBody, OAuthSubmitBody
 from hermes_cli.web_routers import oauth_cli_login, oauth_pkce
-from hermes_cli.web_routers._common import config_scoped_to_thread, destructive_profile, scoped_to_thread
+from hermes_cli.web_routers._common import (
+    config_scoped_to_thread, config_write_allowed_or_409, config_write_scope, destructive_profile, scoped_to_thread,
+)
 
 _log = logging.getLogger("hermes_cli.web_server")
 router = APIRouter()
@@ -289,7 +291,7 @@ def _codex_full_login_worker(session_id: str) -> None:
         with _profile_scope(session_profile), _oauth_sessions_lock:
             if _codex_cancelled(sess, session_id, " before token save"):
                 return
-            _save_codex_tokens(tokens, set_active=False)
+            _save_codex_tokens(tokens, set_active=False, add_workspace=True)
             mark_provider_active_if_unset("openai-codex")
             sess["status"] = "approved"
         _log.info("oauth/device: openai-codex login completed (session=%s)", session_id)
@@ -1067,10 +1069,90 @@ async def remove_cli_login_account(provider_id: str, entry_id: str, request: Req
 
 class AccountOperation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    action: Literal["list", "refresh", "switch", "clear", "undo"]
+    action: Literal["list", "refresh", "switch", "clear", "undo", "routing", "limits", "remove_key"]
+    weight: int | None = Field(default=None, ge=1, le=100)
+    rpm_limit: int | None = Field(default=None, gt=0)
+    tpm_limit: int | None = Field(default=None, gt=0)
+    daily_budget_usd: float | None = Field(default=None, ge=0.000001, allow_inf_nan=False)
+    quota_group: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9._:@/-]+$")
+    role: Literal["provider", "planner", "executor"] = "provider"
+    strategy: str = Field(default="", max_length=64)
+    ids: list[str] = Field(default_factory=list, max_length=256)
     provider: str | None = Field(default=None, max_length=128)
     account_id: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
     expected_id: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
+
+
+def _update_account(body: AccountOperation, accounts):
+    from agent.account_health.identity import account_id
+    from agent.credential_pool import load_pool
+
+    if not any(row["provider"] == body.provider and row["id"] == body.account_id for row in accounts):
+        raise HTTPException(409, "Account changed. Refresh and select again.")
+    pool = load_pool(body.provider)
+    entry = next((row for row in pool.entries() if account_id(row) == body.account_id), None)
+    if entry is None:
+        raise HTTPException(409, "Account changed. Refresh and select again.")
+    if body.action == "remove_key":
+        if entry.source != "manual" or entry.auth_type != "api_key" or entry.extra.get("login_dir"):
+            raise HTTPException(400, "Only additional API keys can be removed here.")
+        index = next(i for i, row in enumerate(pool.entries(), 1) if row.id == entry.id)
+        if not pool.remove_index(index):
+            raise HTTPException(409, "Account changed. Refresh and select again.")
+        return
+    fields = body.model_dump(include={"rpm_limit", "tpm_limit", "daily_budget_usd", "quota_group"}, exclude_unset=True)
+    if fields and not pool.set_limits(entry.id, **fields):
+        raise HTTPException(409, "Account unavailable.")
+    if body.weight is not None and not pool.set_weight(entry.id, body.weight):
+        raise HTTPException(409, "Account unavailable.")
+
+
+def _account_inventory(body: AccountOperation):
+    from agent.account_health import snapshot
+    from agent.credential_pool.entries import SUPPORTED_POOL_STRATEGIES
+    from hermes_cli.auth_pool_commands import STRATEGY_DESCRIPTIONS
+    from hermes_cli.config import load_config, save_config
+
+    result = snapshot(refresh=body.action == "refresh")
+    if body.action in ("limits", "remove_key"):
+        config_write_allowed_or_409("manage provider keys")
+        _update_account(body, result["accounts"])
+        result = snapshot()
+    providers = {row["provider"] for row in result["accounts"]}
+    config = load_config()
+    strategies = config.get("credential_pool_strategies") or {}
+    roles = config.get("credential_pool_roles") or {}
+    # A role must remain resettable even after its last credential was removed.
+    providers.update(key for key, value in roles.items() if isinstance(value, dict) and value)
+    if body.action == "routing":
+        config_write_allowed_or_409("change account routing")
+        provider = body.provider
+        if provider not in providers or (body.strategy and body.strategy not in SUPPORTED_POOL_STRATEGIES):
+            raise HTTPException(400, "Invalid provider or rotation strategy.")
+        valid = {row["id"] for row in result["accounts"] if row["provider"] == provider}
+        if set(body.ids) - valid:
+            raise HTTPException(409, "Accounts changed. Refresh and select again.")
+        if body.role == "provider":
+            if body.ids or not body.strategy:
+                raise HTTPException(400, "Choose a provider strategy.")
+            strategies[provider] = body.strategy
+            config["credential_pool_strategies"] = strategies
+        else:
+            routes = roles.setdefault(provider, {})
+            if body.ids or body.strategy:
+                routes[body.role] = {"ids": sorted(set(body.ids)), "strategy": body.strategy}
+            else:
+                routes.pop(body.role, None)
+            config["credential_pool_roles"] = roles
+        save_config(config)
+    result["strategies"] = {key: STRATEGY_DESCRIPTIONS.get(key, key) for key in sorted(SUPPORTED_POOL_STRATEGIES)}
+    result["routing"] = {
+        key: {"provider": {"strategy": strategies.get(key, "fill_first"), "ids": []},
+              **{role: {"strategy": value.get("strategy", ""), "ids": value.get("ids", [])}
+                 for role, value in roles.get(key, {}).items() if role in ("planner", "executor")}}
+        for key in providers
+    }
+    return result
 
 
 @router.post("/api/providers/accounts")
@@ -1081,11 +1163,10 @@ async def manage_accounts(body: AccountOperation, request: Request, profile: Opt
     _validate_oauth_profile(profile)
 
     def perform():
-        from agent.account_health import snapshot
         from agent.account_routing import clear, switch, undo
 
         if body.action in ("list", "refresh"):
-            return snapshot(refresh=body.action == "refresh")
+            return _account_inventory(body)
         if not body.provider or "expected_id" not in body.model_fields_set:
             raise HTTPException(400, "Specify the provider and current preference.")
         try:
@@ -1097,4 +1178,10 @@ async def manage_accounts(body: AccountOperation, request: Request, profile: Opt
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
 
+    if body.action in ("routing", "limits", "remove_key"):
+        def save():
+            with config_write_scope(profile):
+                return _account_inventory(body)
+
+        return await asyncio.to_thread(save)
     return await scoped_to_thread(profile, perform)

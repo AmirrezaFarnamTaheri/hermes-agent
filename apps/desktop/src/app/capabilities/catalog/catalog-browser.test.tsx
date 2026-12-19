@@ -741,6 +741,20 @@ describe('redesigned toolbar (HADESK-624)', () => {
   })
 })
 
+it.each(['plugins', 'skills'] as const)('remembers the two-column %s layout across gallery visits', kind => {
+  $shellChoice.set(true)
+  setup(kind, false, true)
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  click('Compact')
+  click('Two columns')
+  click('Gallery')
+  expect(screen.queryByRole('button', { name: 'Two columns' })).toBeNull()
+  click('Compact')
+  expect(screen.getByRole('button', { name: 'Two columns', pressed: true })).toBeTruthy()
+  click('Two columns')
+  click('Gallery')
+})
+
 it('keeps favorites across hiding, restoring and reopening the compact plugin list', () => {
   $shellChoice.set(true)
   const { onInstall } = setup('plugins', false, true)

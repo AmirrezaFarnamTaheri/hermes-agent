@@ -69,6 +69,7 @@ def test_fs_stat_detects_edits_same_size_rewrites_and_atomic_swaps(client, tmp_p
     assert swapped.json()["stamp"] != rewritten.json()["stamp"]
 
 
+@pytest.mark.require_symlinks
 def test_fs_stat_enforces_missing_directory_sensitive_and_locked_root_guards(client, tmp_path, monkeypatch):
     missing = client.get("/api/fs/stat", params={"path": str(tmp_path / "gone.html")})
     assert missing.status_code == 404

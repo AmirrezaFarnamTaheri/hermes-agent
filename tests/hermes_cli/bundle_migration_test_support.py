@@ -64,6 +64,9 @@ def _seed_hermes_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[
     fake_sys_apps.mkdir(exist_ok=True)
     monkeypatch.setattr(Path, "home", lambda: fake_home)
     monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.setenv("LOCALAPPDATA", str(fake_home / "AppData" / "Local"))
+    monkeypatch.setenv("APPDATA", str(fake_home / "AppData" / "Roaming"))
     monkeypatch.setenv("HERMES_REAL_HOME", str(fake_home))
     monkeypatch.setenv("HERMES_HOME", str(hermes_home))
     if sys.platform != "win32":

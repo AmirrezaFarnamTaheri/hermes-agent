@@ -296,27 +296,19 @@ def test_run_job_no_agent_uses_configured_interpreter(hermes_env):
     Proves the override survives the no_agent branch of ``run_job`` →
     ``_run_job_script_with_claim_heartbeat`` → ``_run_job_script``.
     """
-    import stat as _stat
-    import sys
+    import venv
 
     from cron.jobs import create_job
     from cron.scheduler import run_job
 
-    # A wrapper that re-execs the real interpreter with an env marker.
-    wrapper = hermes_env / "venv" / "bin" / "python3"
-    wrapper.parent.mkdir(parents=True)
-    wrapper.write_text(
-        f"#!{sys.executable}\n"
-        "import os, sys\n"
-        "env = os.environ.copy()\n"
-        'env["CRON_WRAPPER_USED"] = "1"\n'
-        "os.execve(sys.executable, [sys.executable, *sys.argv[1:]], env)\n"
-    )
-    wrapper.chmod(wrapper.stat().st_mode | _stat.S_IXUSR)
-
+    # Use a real interpreter on both Windows and POSIX. The child reports its own prefix.
+    prefix = hermes_env / "venv"
+    builder = venv.EnvBuilder(with_pip=False)
+    builder.create(prefix)
+    wrapper = builder.ensure_directories(prefix).env_exe
     script_path = hermes_env / "scripts" / "marker.py"
     script_path.write_text(
-        'import os\nprint(os.environ.get("CRON_WRAPPER_USED", "0"))\n'
+        f"import sys, pathlib\nprint(int(pathlib.Path(sys.prefix) == pathlib.Path({str(prefix)!r})))\n"
     )
 
     job = create_job(
@@ -329,7 +321,7 @@ def test_run_job_no_agent_uses_configured_interpreter(hermes_env):
     )
 
     success, doc, final_response, error = run_job(job)
-    assert success is True
+    assert success is True, error
     assert error is None
     assert final_response == "1"
     assert "1" in doc

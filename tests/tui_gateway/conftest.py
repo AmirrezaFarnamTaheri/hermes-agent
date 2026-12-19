@@ -17,6 +17,7 @@ same pooled worker.
 import hermes_bootstrap
 import persistence.sqlite
 
+import subprocess
 import sys
 import threading
 import uuid
@@ -33,6 +34,14 @@ _SQLITE_BACKEND = persistence.sqlite.SQLiteBackend
 
 
 _TURN_WORKER_PREFIXES = ("prompt-submit-", "prompt-turn-")
+
+
+@pytest.fixture(autouse=True)
+def _keep_windows_pipe_threads_real(monkeypatch):
+    # Prompt tests stub server.threading.Thread to run the turn synchronously.
+    # Windows Popen.communicate needs real, joinable threads for its pipes.
+    if sys.platform == "win32":
+        monkeypatch.setattr(subprocess, "threading", SimpleNamespace(**vars(threading)))
 
 
 @pytest.fixture(autouse=True)

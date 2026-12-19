@@ -660,7 +660,7 @@ def manual_steps(old_host: Optional[str], old_port: Optional[int], item: Optiona
     copied into ``webapp.public_url`` when the gateway accepts it. Without an address (*old_host* None)
     the settings lines say to use the old backend's address instead of inventing one."""
     hermes = hermes_command(home)
-    env = f"{home}/.env" if home else "the Hermes .env"
+    env = os.path.join(home, ".env") if home else "the Hermes .env"
     if env_keys:
         copy = (f"# copy {', '.join(sorted(env_keys))} from the old launcher's environment into {env}, "
                 f"then: chmod 600 {env}  (values are never printed here)")

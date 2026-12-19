@@ -1,6 +1,7 @@
 """The packaged Linux app fails its build when any ELF file needs a newer glibc than the arch floor."""
 from __future__ import annotations
 
+import pytest
 import struct
 
 from scripts.bundles.glibc_floor import main, scan, version_needs
@@ -100,6 +101,7 @@ def test_x64_gpu_engines_have_their_own_ceiling_and_nothing_else_does(tmp_path):
     }
 
 
+@pytest.mark.require_symlinks
 def test_links_and_private_versions_are_not_requirements(tmp_path):
     app = tmp_path / "linux-arm64-unpacked"
     target = write_elf(tmp_path / "outside.so", {"libc.so.6": ["GLIBC_2.99"]})

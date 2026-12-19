@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Optional, TYPE_CHECKING, TypeVar
 
 from agent.account_routing.preferences import preferred_entry
+from agent.account_routing.roles import restrict
 from hermes_constants import get_hermes_home
 
 
@@ -424,7 +425,7 @@ class CredentialPoolSelectionMixin:
         """Filter *entries* by endpoint, open circuits/probes, and RPM/TPM/budget/group admission."""
         from agent.credential_pool_admission import get_pool_admission
         from agent.credential_pool_health import filter_circuit_open
-        scoped = _serving(entries, endpoint_url, as_called)
+        scoped = _serving(restrict(entries, self._role_ids), endpoint_url, as_called)
         usable = filter_circuit_open(
             scoped,
             allow_fail_open=bool(getattr(self, "_allow_circuit_fail_open", False)),
@@ -556,7 +557,7 @@ class CredentialPoolSelectionMixin:
     def _strategy_pick(self, available: list[PooledCredential]) -> PooledCredential:
         from agent.credential_pool_health import select_weighted_or_health
 
-        if preferred := preferred_entry(self.provider, available):
+        if not self._role_override and (preferred := preferred_entry(self.provider, available)):
             return preferred
         if (picked := select_weighted_or_health(
             self._strategy, available, self._swrr, self._active_leases, all_entries=self._entries,  # ty: ignore[missing-attribute]
@@ -617,7 +618,7 @@ class CredentialPoolSelectionMixin:
             if current is not None and model is None and self._eligible([current], endpoint_url):
                 return current
             available = self._eligible(self._available_entries(model=model)[0], endpoint_url)
-            if current is None and (preferred := preferred_entry(self.provider, available)):
+            if current is None and not self._role_override and (preferred := preferred_entry(self.provider, available)):
                 return preferred
             return next((e for e in available if current and e.id == current.id), next(iter(available), None))
 

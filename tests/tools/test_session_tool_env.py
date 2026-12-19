@@ -10,12 +10,12 @@ import pytest
 
 from tests.tools._child_env_fixtures import child_env, run_code
 
-CLIENT = {'PATH': '/client/venv/bin:/usr/bin:/bin', 'VIRTUAL_ENV': '/client/venv', 'NVM_DIR': '/client/.nvm'}
+CLIENT = {'PATH': os.pathsep.join(['/client/venv/bin', '/usr/bin', '/bin']), 'VIRTUAL_ENV': '/client/venv', 'NVM_DIR': '/client/.nvm'}
 
 
 @pytest.fixture
 def daemon_env(monkeypatch):
-    monkeypatch.setenv('PATH', '/daemon/bin:/usr/bin:/bin')
+    monkeypatch.setenv('PATH', os.pathsep.join(['/daemon/bin', '/usr/bin', '/bin']))
     monkeypatch.delenv('VIRTUAL_ENV', raising=False)
     monkeypatch.delenv('NVM_DIR', raising=False)
 

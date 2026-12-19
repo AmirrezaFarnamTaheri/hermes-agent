@@ -69,6 +69,7 @@ def test_semver_version_comparison() -> None:
 
 
 
+@pytest.mark.require_symlinks
 def test_clean_official_source_full_migration_preserves_data_and_local_bin_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -121,7 +122,7 @@ def test_clean_official_source_full_migration_preserves_data_and_local_bin_path(
     unit_dir = fake_home / ".config" / "systemd" / "user"
     unit_dir.mkdir(parents=True)
     unit_file = unit_dir / "hermes-gateway.service"
-    unit_file.write_text(f"[Service]\nExecStart={source_root}/.hermes/bin/hermes gateway run\n", encoding="utf-8")
+    unit_file.write_text(f"[Service]\nExecStart={source_root.as_posix()}/.hermes/bin/hermes gateway run\n", encoding="utf-8")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(fake_home / ".config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(fake_home / ".local" / "share"))
 
@@ -775,6 +776,7 @@ def test_shell_path_cleanup_preserves_sibling_dirs_and_unrelated_hermes_agent_na
 
 
 
+@pytest.mark.require_symlinks
 def test_symlinked_managed_checkout_cannot_be_deleted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

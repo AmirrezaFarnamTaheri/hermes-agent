@@ -29,7 +29,8 @@ def gateway(tmp_path):
     root = tmp_path / "hermes-e2e-reuse"
     (root / "hermes").mkdir(parents=True)
     since = time.time() - 5.0
-    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(root / "gateway"), "run"],
+    # A Windows venv launcher spawns a second owned process for the same script.
+    proc = subprocess.Popen([sys._base_executable, "-c", "import time; time.sleep(60)", str(root / "gateway"), "run"],
                             cwd=root, stdin=subprocess.DEVNULL)
     try:
         yield SimpleNamespace(root=root, hermes_home=root / "hermes"), since, proc

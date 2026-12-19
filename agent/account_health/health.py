@@ -90,8 +90,19 @@ def _row(entry: PooledCredential, preferred_id: str | None, now: float,
         state = "limited"
     else:
         state = "ready" if windows and not stale else "unknown"
+    from agent.credential_pool_admission import entry_daily_budget_usd, entry_limit_int, entry_quota_group
+    from agent.credential_pool_health import entry_weight
+
+    performance = {
+        key: value for key in ("ewma_ttft_ms", "ewma_latency_ms", "ewma_tps")
+        if type(value := entry.extra.get(key)) in (int, float) and 0 <= value < math.inf
+    }
     models = entry.model_cooldowns
     return dict(
+        removable_key=entry.source == "manual" and entry.auth_type == "api_key" and not entry.extra.get("login_dir"),
+        performance=performance, weight=entry_weight(entry), rpm_limit=entry_limit_int(entry, "rpm_limit"),
+        tpm_limit=entry_limit_int(entry, "tpm_limit"), daily_budget_usd=entry_daily_budget_usd(entry),
+        quota_group=_safe(entry_quota_group(entry) or "", entry) or None,
         provider=entry.provider, id=key, label=_safe(entry.label, entry) or f"Account {key[:6]}",
         preferred=key == preferred_id, active=key == preferred_id and state in ("unknown", "ready"),
         state=state, expires_at=expires, plan=_safe(reading.plan, entry) or None if reading else None,

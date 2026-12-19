@@ -129,7 +129,7 @@ async def start_codex(profile: Optional[str]) -> dict[str, Any]:
         return tokens
 
     def save(_normalized):
-        _save_codex_tokens(tokens, set_active=False)
+        _save_codex_tokens(tokens, set_active=False, add_workspace=True)
 
     cfg = OAuthPKCEConfig(
         client_id=codex.CODEX_OAUTH_CLIENT_ID, authorize_url=codex.CODEX_OAUTH_AUTHORIZE_URL,

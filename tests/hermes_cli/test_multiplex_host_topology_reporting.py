@@ -115,6 +115,7 @@ def test_doctor_checks_host_unit_linger_under_a_served_profile(served_host, tmp_
     else:
         monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.setattr("hermes_cli.gateway.is_linux", lambda: True)
+    monkeypatch.setattr("hermes_cli.gateway.os.geteuid", lambda: 1000, raising=False)
     monkeypatch.setattr("hermes_cli.service_manager.detect_service_manager", lambda: "systemd")
     monkeypatch.setattr("hermes_cli.gateway.get_systemd_linger_status", lambda *a, **k: (False, "off"))
 

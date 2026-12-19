@@ -54,14 +54,12 @@ def _within(path: str, prefix: str) -> bool:
     """``Path(path).is_relative_to(prefix)`` for two normalized, case-folded absolute strings."""
     if path == prefix:
         return True
-    return path.startswith(prefix) if prefix == os.sep else path.startswith(prefix + os.sep)
+    return path.startswith(prefix if prefix.endswith(os.sep) else prefix + os.sep)
 
 
 def _contains(path: str, prefix: str) -> bool:
     """``Path(prefix).is_relative_to(path)``: *path* is *prefix* or one of its ancestors."""
-    if path == prefix:
-        return True
-    return prefix.startswith(path) if path == os.sep else prefix.startswith(path + os.sep)
+    return _within(prefix, path)
 
 
 class HomeIOGuard:

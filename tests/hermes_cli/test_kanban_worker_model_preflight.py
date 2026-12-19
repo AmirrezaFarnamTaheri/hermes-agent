@@ -26,7 +26,8 @@ def dispatch_profile(tmp_path, monkeypatch):
     monkeypatch.setattr(dispatch, "_memory_pressure_level", lambda: "normal")
     monkeypatch.setattr(dispatch, "_restart_safe_worker_argv", lambda task, command: command)
     spawned = []
-    monkeypatch.setattr("subprocess.Popen", lambda command, **kw: spawned.append(command) or SimpleNamespace(pid=424242))
+    monkeypatch.setattr(dispatch, "_live_worker_procs", {})
+    monkeypatch.setattr("subprocess.Popen", lambda command, **kw: spawned.append(command) or SimpleNamespace(pid=424242, poll=lambda: None))
     kb.create_board("work")
     return profile, spawned
 

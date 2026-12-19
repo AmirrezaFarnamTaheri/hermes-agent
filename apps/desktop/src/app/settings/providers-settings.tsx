@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button'
 import { RowButton } from '@/components/ui/row-button'
 import { SearchField } from '@/components/ui/search-field'
 import { Tip } from '@/components/ui/tooltip'
-import { disconnectOAuthProvider, listOAuthProviders, manageAccounts, type ProfileScope } from '@/hermes'
+import { addProviderKey, disconnectOAuthProvider, listOAuthProviders, manageAccounts, type ProfileScope } from '@/hermes'
 import { useI18n } from '@/i18n'
 import {
   handleExternalAnchorAuxClick,
@@ -648,6 +648,8 @@ function ConnectedProviderRow({
     t.onboarding,
     title
   )
+  const [accountsOpen, setAccountsOpen] = useState(false)
+  const request = useCallback((body: AccountRequest) => manageAccounts(body, profile), [profile])
   const open = () => {
     if (terminalDisconnect) {
       onTerminalDisconnect(provider)
@@ -691,6 +693,21 @@ function ConnectedProviderRow({
           {showHint && <p className="mt-0.5 text-[0.68rem] leading-5 text-muted-foreground/70">{hint}</p>}
         </RowButton>
         <div className="flex items-center gap-1 pr-2">
+          {!keyConfigured && (
+            <Button aria-expanded={accountsOpen} onClick={() => setAccountsOpen(value => !value)} size="sm" type="button" variant="outline">
+              Switch account
+            </Button>
+          )}
+          {provider.id.startsWith('antigravity-acp') && provider.cli_login && (
+            <Button onClick={open} size="sm" type="button" variant="outline">
+              Sign in with Google
+            </Button>
+          )}
+          {provider.id === 'openai-codex' && (
+            <Button onClick={open} size="sm" type="button" variant="outline">
+              Add account or workspace
+            </Button>
+          )}
           {terminalDisconnect ? (
             <Button
               aria-label={`${copy.disconnect} ${title} in terminal`}
@@ -733,6 +750,9 @@ function ConnectedProviderRow({
           )}
         </div>
       </div>
+      {accountsOpen && !keyConfigured && (
+        <AccountPanel key={JSON.stringify([provider.id, profile])} providerId={provider.id} request={request} />
+      )}
       <ProviderAccountFooter
         canDisconnect={canDisconnect}
         disconnecting={disconnecting}
@@ -1141,6 +1161,7 @@ export function ProvidersSettings({
                       onToggle={() => setOpenProvider(prev => (prev === group.name ? null : group.name))}
                       rowProps={rowProps}
                     />
+                    <AdditionalKey group={group} />
                   </div>
                 ))}
               </div>
@@ -1242,6 +1263,7 @@ function RedesignProviderKeys({
           onToggle={() => onToggle(group.name)}
           rowProps={rowProps}
         />
+        <AdditionalKey group={group} />
       </div>
     ))
 
@@ -1275,6 +1297,68 @@ function RedesignProviderKeys({
         )}
       </SettingsOverview>
     </SettingsContent>
+  )
+}
+
+function AdditionalKey({ group }: { group: ProviderKeyGroup }) {
+  const { connectionId, profile } = useSettingsMachine()
+  const [name, info] = group.primary
+  const provider = info.provider
+  if (!provider || !info.is_set || !name.endsWith('_API_KEY')) {
+    return null
+  }
+
+  return <ProviderPool connectionId={connectionId} group={group} key={JSON.stringify([connectionId, profile, provider])} profile={profile} provider={provider} />
+}
+
+interface ProviderPoolProps {
+  connectionId?: string | null
+  group: ProviderKeyGroup
+  profile?: string | null
+  provider: string
+}
+
+function ProviderPool({ connectionId, profile, provider, group }: ProviderPoolProps) {
+  const [state, setState] = useState<'closed' | 'open' | 'saving' | 'saved' | 'error'>('closed')
+  const [expanded, setExpanded] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const request = useCallback((body: AccountRequest) => manageAccounts(body, { connectionId, profile }), [connectionId, profile])
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
+      {state === 'closed' || state === 'saved' ? (
+        <>
+          <Button onClick={() => setState('open')} size="sm" type="button" variant="outline">Add another key</Button>
+          {state === 'saved' && <span role="status">Added to the {group.name} key pool.</span>}
+        </>
+      ) : (
+        <form className="flex flex-wrap items-center gap-2" key={JSON.stringify([connectionId, profile, provider])} onSubmit={async event => {
+          event.preventDefault()
+          const input = event.currentTarget.elements.namedItem('secret') as HTMLInputElement
+          const key = input.value.trim()
+          if (!key || state === 'saving') {
+            return
+          }
+          setState('saving')
+          try {
+            await addProviderKey(provider, key, { connectionId, profile })
+            setRevision(value => value + 1)
+            setExpanded(true)
+            setState('saved')
+          } catch {
+            setState('error')
+          }
+        }}>
+          <input aria-label={`Additional ${group.name} API key`} autoComplete="off" disabled={state === 'saving'} name="secret" placeholder="Additional API key" required type="password" />
+          <Button disabled={state === 'saving'} size="sm" type="submit">Add key</Button>
+          <Button disabled={state === 'saving'} onClick={() => setState('closed')} size="sm" type="button" variant="outline">Cancel</Button>
+          {state === 'error' && <span role="alert">Could not add key. Check your connection and try again.</span>}
+        </form>
+      )}
+      <Button aria-expanded={expanded} onClick={() => setExpanded(value => !value)} size="sm" type="button" variant="outline">
+        Manage keys and rotation
+      </Button>
+      {expanded && <div className="w-full"><AccountPanel key={revision} providerId={provider} request={request} /></div>}
+    </div>
   )
 }
 

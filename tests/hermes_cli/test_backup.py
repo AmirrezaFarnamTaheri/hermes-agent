@@ -1415,8 +1415,9 @@ class TestProfileRestoration:
         run_import(args)
 
         # Only valid profile should get a wrapper
-        assert (wrapper_dir / "valid").exists()
-        assert not (wrapper_dir / "empty").exists()
+        suffix = ".bat" if os.name == "nt" else ""
+        assert (wrapper_dir / f"valid{suffix}").exists()
+        assert not (wrapper_dir / f"empty{suffix}").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -1484,11 +1485,12 @@ class TestSafeCopyDb:
             connect_calls.append((args, kwargs))
             return next(connections)
 
-        monkeypatch.setattr(sqlite3, "connect", fake_connect)
-        monkeypatch.setattr(backup_mod.time, "monotonic", lambda: next(clock))
-        monkeypatch.setattr(Path, "unlink", assert_closed_before_unlink)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(sqlite3, "connect", fake_connect)
+            scoped.setattr(backup_mod.time, "monotonic", lambda: next(clock))
+            scoped.setattr(Path, "unlink", assert_closed_before_unlink)
 
-        assert backup_mod._safe_copy_db(src, dst, timeout_seconds=1.0) is False
+            assert backup_mod._safe_copy_db(src, dst, timeout_seconds=1.0) is False
         assert connect_calls[0][1]["timeout"] == 0.0
         assert not dst.exists()
 
@@ -1800,7 +1802,7 @@ class TestQuickSnapshotProjectsKanban:
         monkeypatch.setattr(bk, "_safe_copy_db", _spy)
         snap_id = create_quick_snapshot(hermes_home=hermes_home)
         # The board db was copied via _safe_copy_db (not raw copy).
-        assert any(s.endswith("boards/work/kanban.db") for s in called["db"]), called["db"]
+        assert any(Path(s).as_posix().endswith("boards/work/kanban.db") for s in called["db"]), called["db"]
         copy = hermes_home / "state-snapshots" / snap_id / "kanban" / "boards" / "work" / "kanban.db"
         rows = sqlite3.connect(str(copy)).execute("SELECT * FROM tasks").fetchall()
         assert rows == [("w1", "ship")]

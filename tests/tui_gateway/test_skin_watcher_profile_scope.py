@@ -7,6 +7,7 @@ outside the TUI (``hermes -p work config set display.skin …``) must still repa
 """
 from __future__ import annotations
 
+from tests.fixtures.directory_link import link_directory
 import os
 
 import pytest
@@ -626,7 +627,7 @@ def test_skin_baseline_matches_across_symlinked_and_resolved_profile_paths(homes
     server, default, work = homes
     _write_skin(work, "mono")
     link = tmp_path / "home_link"
-    link.symlink_to(default)
+    link_directory(link, default)
     work_via_link = link / "profiles" / "work"
     work_resolved = work.resolve()
     _cold_multiplexed_gateway(server, monkeypatch, default, work_resolved)

@@ -146,7 +146,7 @@ def test_setup_menu_shows_what_was_found_with_the_question(homes, monkeypatch):
     [(title, items, description)] = menus
     assert (title, items) == ("Import your setup from any of them?", ["Yes", "No"])
     assert ("Found on this computer: OpenClaw (~/.openclaw), Claude Code (~/.claude), Codex CLI (~/.codex)."
-            in " ".join(description.split()))
+            in " ".join(description.replace("\\", "/").split()))
     assert calls == [] and not (hermes_home / "plugins").exists()
 
 

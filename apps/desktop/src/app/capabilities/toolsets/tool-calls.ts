@@ -35,7 +35,10 @@ async function loadToolCalls(
 
   const analytics = await getUsageAnalytics(365, scopeProfile)
 
-  const value = Object.fromEntries((analytics.tools ?? []).map(e => [e.tool, e.count]))
+  if (!Array.isArray(analytics.tools)) {
+    throw new Error('Tool usage unavailable')
+  }
+  const value = Object.fromEntries(analytics.tools.map(e => [e.tool, e.count]))
 
   toolCallsCache.set(scopeKey, { at: Date.now(), value })
 
@@ -57,28 +60,31 @@ export async function refreshToolCalls(profile: ProfileScope): Promise<void> {
 
 /**
  * tool name -> call count over the analytics window. `null` = still loading
- * (badges show skeletons); `{}` = loaded empty / unavailable backend.
+ * (badges show skeletons); `{}` = loaded empty, undefined = unavailable.
  *
  * Mounting the Toolsets tab is what asks for the scan, so Skills and MCP never
  * pay for it and it can't starve the MCP tab's config load. A scope change
  * remounts the tab, so a slow load from the previous scope can never land on
  * the new one's badges.
  */
-export function useToolCalls(profile: ProfileScope): null | Record<string, number> {
+export function useToolCalls(profile: ProfileScope, enabled = true): undefined | null | Record<string, number> {
   const refreshed = useStore($toolCallsRefreshed)
   const scopeKey = profileScopeKey(profile)
   // A revisit within the TTL paints its counts (and the order they rank) in the first frame.
-  const [toolCalls, setToolCalls] = useState<null | Record<string, number>>(() => freshToolCalls(scopeKey))
+  const [reading, setReading] = useState<{ scope: string; calls?: Record<string, number> | null }>(
+    () => ({ scope: scopeKey, calls: freshToolCalls(scopeKey) })
+  )
 
   useEffect(() => {
+    if (!enabled) {return}
     let cancelled = false
 
     loadToolCalls(scopeKey, profile)
-      .then(value => !cancelled && setToolCalls(value))
-      .catch(() => !cancelled && setToolCalls({}))
+      .then(value => !cancelled && setReading({ scope: scopeKey, calls: value }))
+      .catch(() => !cancelled && setReading({ scope: scopeKey }))
 
     return () => void (cancelled = true)
-  }, [profile, refreshed, scopeKey])
+  }, [enabled, profile, refreshed, scopeKey])
 
-  return toolCalls
+  return reading.scope === scopeKey ? reading.calls : null
 }
