@@ -95,9 +95,9 @@ def card_extras(provider_id: str) -> dict[str, Any]:
     # Core's own availability verdict: a resolving binary or an acp+tcp:// endpoint (incl. one from base_url_env_var).
     if not get_external_process_provider_status(provider_id).get("configured"):
         extras["cli_missing"] = missing_command_message(prof, provider_id)
-    if cli_login_profile(provider_id) is not None:
-        shared = provider_id in agy.PROVIDERS and agy.unified_session()
-        extras["cli_login"] = {"accounts": bool(getattr(prof, "login_dir_env_var", "")) and not shared}
+    login = cli_login_profile(provider_id)
+    if login is not None:
+        extras["cli_login"] = {"accounts": bool(login.login_dir_env_var)}
     return extras
 
 
@@ -138,8 +138,6 @@ def _target(prof, provider_id: str, account: str) -> tuple[Optional[str], bool]:
     """``(login_dir, created)`` for the account being signed in, under the caller's profile scope."""
     if account == PRIMARY:
         return None, False
-    if provider_id in agy.PROVIDERS and agy.unified_session():
-        raise HTTPException(400, "Antigravity shares one Google sign-in across apps on this device.")
     if not prof.login_dir_env_var:
         raise HTTPException(400, f"{provider_id} keeps one login per profile; it cannot add accounts")
     if account == NEW:
@@ -175,6 +173,8 @@ def _spawn(prof, provider_id: str, account: str) -> dict[str, Any]:
     if not IS_WINDOWS:
         env["BROWSER"], record = _browser_recorder(workdir)
     argv = [binary, *(str(part) for part in prof.login_args)]
+    if login_dir and provider_id in agy.PROVIDERS:
+        argv = [*agy.acp_command(binary, login_dir), "--login"]
     try:
         # Owned: a gateway that dies mid sign-in takes the waiting CLI (and its loopback listener) with it,
         # instead of leaving it orphaned until its own timeout. Its own group, so a cancel stops what it started.
@@ -367,8 +367,8 @@ def _add_account_locked(provider: str, login_dir: str) -> dict[str, Any]:
             return pool.add_entry(row).id
 
         if not pool.entries():
-            add("Default CLI account", "")
-        return {"status": "approved", "entry_id": add("Google · " + Path(login_dir).name[-6:], login_dir)}
+            add(agy.account_label("") or "Default CLI account", "")
+        return {"status": "approved", "entry_id": add(agy.account_label(login_dir) or "Google · " + Path(login_dir).name[-6:], login_dir)}
 
     before = {e.id for e in load_pool(provider).entries()}
     # ``keep_profile_login``: this adds ANOTHER account, so a handler whose first row would replace the profile's

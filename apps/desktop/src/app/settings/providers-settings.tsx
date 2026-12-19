@@ -619,14 +619,16 @@ function connectedRowModel(
   return { canDisconnect, hint, keyConfigured, showHint, subtitle, terminalDisconnect, Trail }
 }
 
+function canSwitchAccounts(provider: OAuthProvider) {
+  return !provider.cli_login || (provider.id.startsWith('antigravity-acp') && provider.cli_login.accounts)
+}
+
 function AntigravityLogin({ onOpen, provider }: { onOpen: () => void, provider: OAuthProvider }) {
   if (!provider.id.startsWith('antigravity-acp') || !provider.cli_login) {return null}
   return (
     <div className="grid justify-items-start gap-1">
       <Button onClick={onOpen} size="sm" type="button" variant="outline">Sign in with Google</Button>
-      {!provider.cli_login.accounts && (
-        <small>Signing in changes the Google account across Antigravity apps on this device.</small>
-      )}
+      <small>Changes the default Google account across Antigravity apps. Use Add account for a separate login.</small>
     </div>
   )
 }
@@ -705,7 +707,7 @@ function ConnectedProviderRow({
           {showHint && <p className="mt-0.5 text-[0.68rem] leading-5 text-muted-foreground/70">{hint}</p>}
         </RowButton>
         <div className="flex flex-wrap items-center gap-2 pr-2">
-          {!keyConfigured && !provider.cli_login && (
+          {!keyConfigured && canSwitchAccounts(provider) && (
             <Button aria-expanded={accountsOpen} onClick={() => setAccountsOpen(value => !value)} size="sm" type="button" variant="outline">
               Switch account
             </Button>

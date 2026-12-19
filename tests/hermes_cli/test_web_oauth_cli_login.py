@@ -39,6 +39,7 @@ def test_legacy_agy_accounts_select_distinct_acp_homes(tmp_path, monkeypatch):
     monkeypatch.setattr(auth_external_process, "resolve_external_process_command", lambda _: sys.executable)
     prof = login.cli_login_profile(name)
     assert prof.login_args == ("login",)
+    monkeypatch.setattr(login.agy, "account_label", lambda directory: Path(directory).name)
     previous = None
     for suffix in ("one", "two"):
         home = tmp_path / "cli-logins" / name / f"account-{suffix}"
@@ -356,9 +357,26 @@ def test_unified_agy_login_cannot_be_routed_as_an_independent_account(tmp_path, 
     (gemini / "antigravity-unified-session").touch()
     monkeypatch.setenv("GEMINI_HOME", str(gemini))
     assert login._target(None, "antigravity-acp", login.PRIMARY) == (None, False)
-    with pytest.raises(login.HTTPException, match="shares one Google sign-in"):
-        login._target(None, "antigravity-acp", login.NEW)
+    from types import SimpleNamespace
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    folder, created = login._target(SimpleNamespace(login_dir_env_var="HOME"), "antigravity-acp", login.NEW)
+    assert created and not agy.unified_session(Path(folder))
     result = login._add_account_locked("antigravity-acp", str(home))
     assert result["status"] == "error"
     with pytest.raises(ValueError, match="shares this sign-in"):
         agy.launch(str(home), tmp_path, "agy")
+
+
+def test_agy_label_uses_private_gmail_name(tmp_path, monkeypatch):
+    from hermes_cli import auth_external_process
+    from hermes_cli.local_runtime import agy
+
+    import subprocess
+
+    def status(cmd, **kwargs):
+        assert kwargs["env"]["USERPROFILE"] == str(tmp_path.resolve())
+        return subprocess.CompletedProcess(cmd, 0, "Signed in as example@gmail.com (Google OAuth).", "")
+
+    monkeypatch.setattr(auth_external_process, "resolve_external_process_command", lambda _: "agy")
+    monkeypatch.setattr(agy.subprocess, "run", status)
+    assert agy.account_label(str(tmp_path)) == "example"

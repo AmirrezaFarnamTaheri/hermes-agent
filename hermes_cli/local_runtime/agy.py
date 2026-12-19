@@ -1,6 +1,7 @@
 """Use the same private CLI home for Google sign-in and the ACP process."""
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -44,6 +45,35 @@ def account_env(directory: str) -> dict[str, str]:
     return {"HOME": str(home), "USERPROFILE": str(home), "GEMINI_HOME": str(home / ".gemini")}
 
 
+def acp_command(binary: str, directory: str) -> list[str]:
+    return [binary, "acp", "--gemini-dir", ".gemini", "--app-data-dir", Path(directory).name]
+
+
+def account_label(directory: str) -> str:
+    """Ask the CLI for the signed-in identity only when registering a new account."""
+    from hermes_cli.auth_external_process import resolve_external_process_command
+
+    binary = resolve_external_process_command("agy")
+    if not binary:
+        return ""
+    env = os.environ.copy()
+    if directory:
+        env.update(account_env(directory))
+    try:
+        status = subprocess.run(
+            [binary, "login", "--status"], env=env, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=5, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    match = re.search(r"Signed in as ([^@\s]+)@([\w.-]+)", status.stdout + status.stderr)
+    if not match:
+        return ""
+    name, domain = match.groups()
+    return name if domain.lower() == "gmail.com" else f"{name}@{domain}"
+
+
 def launch(directory: str, root: Path, binary: str) -> tuple[str, list[str]]:
     home = Path(directory).resolve(strict=True)
     if not home.is_dir() or home.parent != root.resolve() or not home.name.startswith("account-"):
@@ -57,7 +87,7 @@ def launch(directory: str, root: Path, binary: str) -> tuple[str, list[str]]:
 
 if __name__ == "__main__":
     os.environ.update(account_env(sys.argv[1]))
-    command = [sys.argv[2], "acp"]
+    command = acp_command(sys.argv[2], sys.argv[1])
     if os.name == "nt":
         raise SystemExit(subprocess.Popen(command).wait())  # ACP lifetime follows the client stream.
     os.execv(command[0], command)

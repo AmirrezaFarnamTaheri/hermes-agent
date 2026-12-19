@@ -267,10 +267,12 @@ function CliSignInPanel({ ctx, flow, title }: { ctx: OnboardingContext; flow: Cl
         <label className="grid gap-1.5 text-xs text-muted-foreground">
           {c.codeLabel}
           <Input
+            autoComplete="one-time-code"
             disabled={flow.submitting}
             onChange={e => setCliSignInCode(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && !e.nativeEvent.isComposing && submit()}
             placeholder={c.codePlaceholder}
+            type="password"
             value={flow.code}
           />
         </label>

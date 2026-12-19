@@ -48,6 +48,10 @@ const PILL = cn(
  * Display follows THIS surface's SessionView (primary or tile) — never the
  * primary-only globals — so side-by-side panes each show their own model.
  */
+function familyName(provider: string, model: string) {
+  return acpVariant(provider, model)?.base ?? model
+}
+
 export function ModelPill({
   compact = false,
   disabled,
@@ -157,7 +161,7 @@ export function ModelPill({
   const label = (
     <ModelPillLabel
       compact={compact}
-      currentModel={acpVariant(currentProvider, currentModel || '')?.base ?? currentModel}
+      currentModel={familyName(currentProvider, currentModel)}
       fastMode={fastMode}
       model={model}
       pillLabel={pillLabel}
