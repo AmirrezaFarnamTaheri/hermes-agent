@@ -250,7 +250,8 @@ interface ProviderGroup {
   provider: ModelOptionProvider
 }
 
-function queryErrorMessage(error: unknown): null | string {
+function queryErrorMessage(error: unknown, hasList: boolean, hasCustomSlug: boolean): null | string {
+  if (hasList || hasCustomSlug) {return null}
   return error ? (error instanceof Error ? error.message : String(error)) : null
 }
 
@@ -410,7 +411,6 @@ export function ModelCatalogMenu({
   // starts or ends. Each row selects its own percent scalar.
   const downloads = useDownloadRows(owner, localModelsEnabled)
 
-  const error = queryErrorMessage(modelOptions.error)
 
   const providers = usePickerUsage(modelOptions.data?.providers, { gateway, ownerConnectionId, profile, request, sessionId })
 
@@ -502,6 +502,7 @@ export function ModelCatalogMenu({
   const customSlug =
     slugEntry || !hasList ? customModelCandidate(search, pickerProviders) : null
 
+  const error = queryErrorMessage(modelOptions.error, hasList, Boolean(customSlug))
   const customProviders = useCustomSlugProviders({ currentProvider: current.provider, customSlug, providers: displayedProviders })
 
   const selectFamily = useSelectModelFamily({ controller, defaultEffort, recordRecent: portal, trackSelection })
@@ -799,7 +800,7 @@ export function ModelCatalogMenu({
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>
-      ) : error && !hasList && !customSlug ? (
+      ) : error ? (
         <DropdownMenuItem className={dropdownMenuRow} disabled>
           {error}
         </DropdownMenuItem>
