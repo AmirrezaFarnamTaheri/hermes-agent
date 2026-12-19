@@ -16,6 +16,7 @@ import threading
 import time
 from typing import Any, Optional
 
+from hermes_cli.config_backend import config_cache_version
 from hermes_cli.nous_account import schema_account_probes
 from terminal_backends.hosted_scope import hosted_scope
 from tools import context as tool_context, schema_sanitizer
@@ -162,7 +163,6 @@ def _tool_defs_cache_key(
         return None
     try:
         from hermes_cli.config import get_config_path
-        from hermes_cli.config_backend import config_cache_version
         cfg_fp = config_cache_version(get_config_path())
     except (FileNotFoundError, OSError, ImportError):
         cfg_fp = None
