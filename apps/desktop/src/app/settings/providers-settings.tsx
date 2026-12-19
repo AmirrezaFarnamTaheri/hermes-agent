@@ -619,6 +619,18 @@ function connectedRowModel(
   return { canDisconnect, hint, keyConfigured, showHint, subtitle, terminalDisconnect, Trail }
 }
 
+function AntigravityLogin({ onOpen, provider }: { onOpen: () => void, provider: OAuthProvider }) {
+  if (!provider.id.startsWith('antigravity-acp') || !provider.cli_login) {return null}
+  return (
+    <div className="grid justify-items-start gap-1">
+      <Button onClick={onOpen} size="sm" type="button" variant="outline">Sign in with Google</Button>
+      {!provider.cli_login.accounts && (
+        <small>Signing in changes the Google account across Antigravity apps on this device.</small>
+      )}
+    </div>
+  )
+}
+
 function ConnectedProviderRow({
   disconnecting,
   onOpenKeys,
@@ -698,14 +710,7 @@ function ConnectedProviderRow({
               Switch account
             </Button>
           )}
-          {provider.id.startsWith('antigravity-acp') && provider.cli_login && (
-            <Button onClick={open} size="sm" type="button" variant="outline">
-              Sign in with Google
-            </Button>
-          )}
-          {provider.id.startsWith('antigravity-acp') && provider.cli_login?.accounts === false && (
-            <small>Signing in changes the Google account across Antigravity apps on this device.</small>
-          )}
+          <AntigravityLogin onOpen={open} provider={provider} />
           {provider.id === 'openai-codex' && (
             <Button onClick={open} size="sm" type="button" variant="outline">
               Add account or workspace
