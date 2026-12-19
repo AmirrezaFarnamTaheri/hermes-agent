@@ -9,6 +9,29 @@ from pathlib import Path
 PROVIDERS = {"antigravity-acp", "antigravity-acp-replay"}
 
 
+def available_models() -> list[str]:
+    """Read the official CLI's tab-separated catalog if the ACP probe returned nothing."""
+    from hermes_cli.auth_external_process import resolve_external_process_command
+
+    binary = resolve_external_process_command("agy")
+    if not binary:
+        return []
+    try:
+        result = subprocess.run(
+            [binary, "models"], stdin=subprocess.DEVNULL, capture_output=True,
+            encoding="utf-8", errors="replace", timeout=20, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    models = []
+    for line in result.stdout.splitlines():
+        model, sep, title = line.partition("\t")
+        if sep and title.strip() and model and all(c.isalnum() or c in "._-" for c in model):
+            models.append(model)
+    return list(dict.fromkeys(models))
+
+
 def unified_session(home: Path | None = None) -> bool:
     root = home / ".gemini" if home else Path(os.environ.get("GEMINI_HOME") or Path.home() / ".gemini")
     return (root / "antigravity-unified-session").is_file()

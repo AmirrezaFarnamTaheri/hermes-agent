@@ -71,3 +71,22 @@ def test_retargeting_an_override_symlink_invalidates(process_provider, monkeypat
     link.symlink_to(process_provider / "versions" / "2" / "fp")
 
     assert _credential_fingerprint("fp-process") != before
+
+
+def test_empty_antigravity_probe_uses_cli_model_ids(monkeypatch):
+    from types import SimpleNamespace
+
+    from hermes_cli import auth_external_process, models
+    from hermes_cli.local_runtime import agy
+
+    profile = SimpleNamespace(auth_type="external_process", fetch_models=list, fallback_models=[], static_models=[])
+    monkeypatch.setattr(_providers, "get_provider_profile", lambda name: profile)
+    monkeypatch.setattr(auth_external_process, "resolve_external_process_command", lambda name: "agy")
+
+    def catalog(command, **kwargs):
+        assert command == ["agy", "models"]
+        return SimpleNamespace(stdout="Fetching...\nmodel-a\tA\nmodel-a\tA\nmodel-b\tB\n")
+
+    monkeypatch.setattr(agy.subprocess, "run", catalog)
+    assert models._profile_live_catalog("antigravity-acp") == ["model-a", "model-b"]
+    assert models._profile_live_catalog("antigravity-acp-replay") is None

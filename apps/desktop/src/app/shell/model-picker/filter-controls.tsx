@@ -167,7 +167,7 @@ export function ModelPickerFilterBar({
   const providerMenuRef = useRef<HTMLDivElement>(null)
   const lastLayerRef = useRef<'filter' | 'provider' | null>(null)
   const selectedProvider = providers.find(provider => provider.slug === state.providerId) ?? null
-  const effectivePlaceholder = compact && placeholder === searchLabel ? copy.compactSearchPlaceholder : placeholder
+  const effectivePlaceholder = (compact || selectedProvider) && placeholder === searchLabel ? copy.compactSearchPlaceholder : placeholder
   const closeFilter = (restoreFocus: boolean) => {
     setFilterOpen(false)
     setHelpOpen(false)
