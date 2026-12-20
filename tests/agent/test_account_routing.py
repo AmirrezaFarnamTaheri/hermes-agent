@@ -12,12 +12,17 @@ from agent.credential_pool import CredentialPool, PooledCredential
 
 @pytest.fixture
 def accounts(tmp_path, monkeypatch):
+    return _seed_accounts(tmp_path, monkeypatch, ("first", "second", "dead"))
+
+
+def _seed_accounts(tmp_path, monkeypatch, names):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     rows = [
         dict(id=name, label=name, source="manual", auth_type="api_key", priority=i, access_token=f"private-{name}")
-        for i, name in enumerate(("first", "second", "dead"))
+        for i, name in enumerate(names)
     ]
-    rows[2]["last_status"] = "dead"
+    if "dead" in names:
+        rows[names.index("dead")]["last_status"] = "dead"
     (tmp_path / "auth.json").write_text(json.dumps({"credential_pool": {"openai": rows}}))
     return [account_id(PooledCredential.from_dict("openai", row)) for row in rows]
 
@@ -147,18 +152,19 @@ def test_add_workspace_keeps_original_and_updates_repeat_login(tmp_path, monkeyp
     assert [row["refresh_token"] for row in store["credential_pool"]["openai-codex"]] == ["three"]
 
 
-def test_planner_rotation_does_not_reuse_the_executor_client(accounts, monkeypatch):
+def test_planner_rotation_does_not_reuse_the_executor_client(tmp_path, monkeypatch):
     from agent import auxiliary_client as aux
     from agent.account_routing.roles import routing_role
     from hermes_cli.web_routers.oauth import AccountOperation, _account_inventory
 
+    accounts = _seed_accounts(tmp_path, monkeypatch, ("first", "second", "third", "executor"))
     _account_inventory(AccountOperation(action="routing", provider="openai", role="planner",
-                                        ids=accounts[:2], strategy="round_robin"))
+                                        ids=accounts[:3], strategy="round_robin"))
     monkeypatch.setattr(aux, "_client_cache", {})
     monkeypatch.setattr(aux, "resolve_provider_client", lambda *args, **kw: (kw["explicit_api_key"], "model"))
     with routing_role("planner"):
-        picked = [aux._get_cached_client("openai", "model")[0] for _ in range(3)]
-    assert picked == ["private-first", "private-second", "private-first"]
+        picked = [aux._get_cached_client("openai", "model")[0] for _ in range(4)]
+    assert picked == ["private-first", "private-second", "private-third", "private-first"]
 
 
 def test_removed_planner_login_never_falls_through_to_singleton(monkeypatch):

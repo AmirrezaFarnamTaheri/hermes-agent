@@ -83,6 +83,24 @@ const providerNames: Record<string, string> = {
   'antigravity-acp-replay': 'Antigravity Replay', anthropic: 'Anthropic', 'xai-oauth': 'Grok'
 }
 
+function displayAccounts(accounts: Account[]) {
+  const rows = accounts.map(row => ({ ...row, label: accountName(row) }))
+  const groups = new Map<string, Account[]>()
+  for (const row of rows) {
+    const key = JSON.stringify([row.provider, row.label])
+    const group = groups.get(key)
+    if (group) {group.push(row)}
+    else {groups.set(key, [row])}
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) {continue}
+    const prefixes = new Set(group.map(row => row.id.slice(0, 6)))
+    for (const row of group) {
+      row.label += ' · ' + (prefixes.size === group.length ? row.id.slice(0, 6) : row.id)
+    }
+  }
+  return rows
+}
 function accountName(row: Account) {
   if (row.label === 'device_code') {return 'Device sign-in'}
   if (row.label.endsWith('_API_KEY')) {return 'Environment key'}
@@ -126,8 +144,7 @@ function Routing({ provider, rows, routes, strategies, busy, save }: RoutingProp
   const available = new Set(rows.map(row => row.id))
   const broken = (['planner', 'executor'] as const).filter(key =>
     routes[key]?.ids.some(id => !available.has(id)))
-  const [selected, setRole] = useState<Role>()
-  const role = selected ?? broken[0] ?? 'provider'
+  const [role, setRole] = useState<Role>(() => broken[0] ?? 'provider')
   const [draft, setDraft] = useState<Policy>()
   const { strategy, ids } = draft ?? routes[role] ?? { strategy: '', ids: [] }
   const missing = ids.some(id => !available.has(id))
@@ -135,7 +152,7 @@ function Routing({ provider, rows, routes, strategies, busy, save }: RoutingProp
     const policy = routes[key]
     const names = policy?.ids.map(id => {
       const row = rows.find(item => item.id === id)
-      return row ? accountName(row) : 'Unavailable account'
+      return row ? row.label : 'Unavailable account'
     })
     const method = policy?.strategy || routes.provider?.strategy || 'fill_first'
     return [names?.length ? names.join(', ') : 'All accounts', method.replaceAll('_', ' ')].join(' · ')
@@ -176,7 +193,7 @@ function Routing({ provider, rows, routes, strategies, busy, save }: RoutingProp
           {rows.map(row => <label key={row.id} style={{ display: 'block' }}>
             <input checked={ids.includes(row.id)} onChange={event => setDraft({
               strategy, ids: event.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id)
-            })} type="checkbox" /> {accountName(row)} · {row.state}
+            })} type="checkbox" /> {row.label} · {row.state}
           </label>)}
           {missing && <button onClick={() => setDraft({ strategy, ids: ids.filter(id => available.has(id)) })}
             type="button">Remove unavailable accounts</button>}
@@ -232,7 +249,7 @@ export function AccountPanel({ request, providerId }: Props) {
       setNeedsReload(false)
       setRouting(result)
       setHistory(result.history?.filter(event => !providerId || event.provider === providerId))
-      setAccounts(result.accounts.filter(row => !providerId || row.provider === providerId))
+      setAccounts(displayAccounts(result.accounts.filter(row => !providerId || row.provider === providerId)))
       if (polls > 0 && (body.action === 'list' || result.refresh_started)) {
         timer.current = setTimeout(() => void execute({ action: 'list' }, polls - 1), 3000)
       }
@@ -305,17 +322,19 @@ export function AccountPanel({ request, providerId }: Props) {
         .filter(provider => !providerId || providerId === provider).map(provider => {
         const rows = accounts.filter(row => row.provider === provider)
         const routes = routing?.routing?.[provider]
+        const missingPreference = rows[0]?.preferred_id && !rows.some(row => row.preferred)
         return <section className="account-provider" id={providerId ? undefined : 'account-routing-' + provider}
           key={provider} tabIndex={-1}>
           {!providerId && <div className="account-provider-heading">
             <strong>{providerNames[provider] ?? provider}</strong>
             <small>{rows.length === 1 ? '1 account' : rows.length + ' accounts'}</small>
           </div>}
+          {missingPreference && <p role="alert">The preferred account is missing. Clear the preference or choose another account.</p>}
           <div className="account-health-grid">
           {rows.map(row => (
           <article key={row.provider + ':' + row.id}>
             <div className="account-health-line">
-              <strong>{accountName(row)}{row.plan && ' · ' + row.plan}</strong>
+              <strong>{row.label}{row.plan && ' · ' + row.plan}</strong>
               <span className="account-state" data-state={row.state}>{row.state === 'unknown' ? 'Usage unknown' : row.state}</span>
             </div>
             {row.preferred && <strong>{row.active ? 'Preferred' : 'Preference unavailable'}</strong>}
@@ -354,6 +373,7 @@ export function AccountPanel({ request, providerId }: Props) {
               </details>
             )}
             <div className={confirm?.row === row ? undefined : 'account-health-line'} hidden={confirm?.row === row}>
+              {missingPreference && row === rows[0] && preferenceButton(row, 'clear')}
               {row.can_undo && (row.preferred || !row.preferred_id) && preferenceButton(row, 'undo')}
               {preferenceButton(row, row.preferred ? 'clear' : 'switch')}
             </div>
@@ -364,7 +384,7 @@ export function AccountPanel({ request, providerId }: Props) {
                   setConfirm(undefined)
                 }
               }}>
-                <p>{{ switch: `Use ${accountName(row)} for new chats when available?`, undo: 'Restore the previous preference?', clear: 'Return to automatic selection?' }[confirm.action]}</p>
+                <p>{{ switch: `Use ${row.label} for new chats when available?`, undo: 'Restore the previous preference?', clear: 'Return to automatic selection?' }[confirm.action]}</p>
                 <div className="account-health-line">
                   <button aria-label={'Confirm preference for ' + row.label} disabled={busy} onClick={() => void perform({
                     action: confirm.action,

@@ -4,6 +4,25 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 afterEach(cleanup)
 
+it('distinguishes matching names and saves more than two executor accounts by ID', async () => {
+  const base = inventory(false).accounts![0]!
+  const accounts = ['alpha1', 'bravo2', 'charl3', 'delta4'].map(id => ({ ...base, id }))
+  const result = { accounts, strategies: { random: 'Random' },
+    routing: { 'openai-codex': { provider: { ids: [], strategy: 'random' } } } }
+  const request = vi.fn(async (_body: AccountRequest) => result)
+  render(<AccountPanel request={request} />)
+  fireEvent.click(await screen.findByText('Rotation and load balancing'))
+  fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'executor' } })
+  for (const id of ['bravo2', 'charl3', 'delta4']) {
+    fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(id) }))
+  }
+  fireEvent.click(screen.getByText('Save routing'))
+  expect(request).toHaveBeenLastCalledWith(expect.objectContaining({
+    action: 'routing', role: 'executor', ids: ['bravo2', 'charl3', 'delta4']
+  }))
+  await screen.findByText(/Routing saved/)
+})
+
 function inventory(preferred: boolean): AccountResponse {
   return {
     accounts: [{
@@ -111,6 +130,34 @@ it('surfaces broken routes before expansion and repairs only the missing selecti
   fireEvent.click(screen.getByText('Save routing'))
   expect(request).toHaveBeenLastCalledWith({ action: 'routing', provider: 'openai-codex',
     role: 'planner', strategy: 'fill_first', ids: ['target'], expected_policy: planner })
+})
+
+it('allows clearing a vanished preference against its last observed identity', async () => {
+  const result = inventory(false)
+  result.accounts![0]!.preferred_id = 'removed'
+  const request = vi.fn(async (body: AccountRequest) => body.action === 'list' ? result : { verified: true })
+  render(<AccountPanel request={request} />)
+  await screen.findByText(/preferred account is missing/)
+  fireEvent.click(screen.getByText('Clear preference'))
+  fireEvent.click(screen.getByText('Confirm'))
+  await waitFor(() => expect(request).toHaveBeenCalledWith({
+    action: 'clear', provider: 'openai-codex', expected_id: 'removed'
+  }))
+})
+
+it('keeps a provider edit scoped to the provider when a planner account disappears', async () => {
+  const result = { ...inventory(false), strategies: { fill_first: 'First available', random: 'Random' },
+    routing: { 'openai-codex': { provider: { ids: [], strategy: 'fill_first' },
+      planner: { ids: ['target'], strategy: '' } } } }
+  const request = vi.fn(async (body: AccountRequest) =>
+    body.action === 'refresh' ? { ...result, accounts: [] } : result)
+  render(<AccountPanel request={request} />)
+  fireEvent.click(await screen.findByText('Rotation and load balancing'))
+  fireEvent.change(screen.getByLabelText('Strategy'), { target: { value: 'random' } })
+  fireEvent.click(screen.getByText('Refresh usage'))
+  await screen.findByRole('alert')
+  fireEvent.click(screen.getByText('Save routing'))
+  expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'routing', role: 'provider', strategy: 'random' }))
 })
 
 it('keeps unsaved limits after an error and groups the controls with their provider', async () => {
