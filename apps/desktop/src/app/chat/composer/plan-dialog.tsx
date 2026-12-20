@@ -65,6 +65,32 @@ async function savePlanner(
   )
 }
 
+interface PlanSourceProps {
+  loading: boolean
+  missing: boolean
+  retry: () => void
+  source: string
+}
+
+function PlanSource({ loading, missing, retry, source }: PlanSourceProps) {
+  return (
+    <>
+      {loading && missing && <p role="status">Loading planner settings…</p>}
+      {!loading && missing && (
+        <p role="alert">
+          Planner unavailable. Check your profile connection.{' '}
+          <button className="underline" onClick={retry} type="button">Retry</button>
+        </p>
+      )}
+      {source.trim() ? (
+        <p className="max-h-28 overflow-auto whitespace-pre-wrap">{source}</p>
+      ) : (
+        <p>Type your task in the chat box first.</p>
+      )}
+    </>
+  )
+}
+
 function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: PlanProps) {
   const routes = useQuery({
     queryKey: ['orchestrator', profileScopeKey(profile)],
@@ -237,18 +263,7 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
           Accounts and rotation · Profile
         </button>
         {showRouting && <div className="max-h-80 overflow-auto px-1"><AccountPanel request={request} /></div>}
-        {routes.isFetching && !planner && <p role="status">Loading planner settings…</p>}
-        {!routes.isFetching && !planner && (
-          <p role="alert">
-            Planner unavailable. Check your profile connection.{' '}
-            <button className="underline" onClick={() => void routes.refetch()} type="button">Retry</button>
-          </p>
-        )}
-        {source.trim() ? (
-          <p className="max-h-28 overflow-auto whitespace-pre-wrap">{source}</p>
-        ) : (
-          <p>Type your task in the chat box first.</p>
-        )}
+        <PlanSource loading={routes.isFetching} missing={!planner} retry={() => void routes.refetch()} source={source} />
         {plan !== null && (
           <textarea
             aria-label="Execution plan"

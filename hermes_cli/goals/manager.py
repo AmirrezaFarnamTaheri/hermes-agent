@@ -1773,6 +1773,16 @@ class GoalManager:
         self._save()
         return _decision("paused", False, None, "needs_user", reason, "")
 
+    @staticmethod
+    def _record_completed_turn(
+        state: GoalState, turn_cost_usd: Optional[float], failure_signature: Optional[str],
+    ) -> None:
+        state.turns_used += 1
+        state.last_turn_at = time.time()
+
+        if turn_cost_usd is not None or failure_signature:
+            state.record_turn_outcome(cost_usd=turn_cost_usd or 0.0, failure_signature=failure_signature)
+
     def evaluate_after_turn(
         self, last_response: str, *, user_initiated: bool = True,
         background_processes: Optional[list[dict[str, Any]]] = None,
@@ -1810,11 +1820,7 @@ class GoalManager:
         if live > 0:
             return self._subagents_decision(live)
 
-        state.turns_used += 1
-        state.last_turn_at = time.time()
-
-        if turn_cost_usd is not None or failure_signature:
-            state.record_turn_outcome(cost_usd=turn_cost_usd or 0.0, failure_signature=failure_signature)
+        self._record_completed_turn(state, turn_cost_usd, failure_signature)
         if limit := state.autonomous_budget_exceeded(now=state.last_turn_at):
             return self._pause_decision(limit, "budget_exhausted", limit, f"Goal paused because {limit}.")
 
