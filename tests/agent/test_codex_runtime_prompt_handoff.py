@@ -154,7 +154,7 @@ def test_only_the_spoken_reply_note_rides_the_codex_turn_input(monkeypatch):
         return {"final_response": "ok", "completed": True}
 
     monkeypatch.setattr(turn_recovery, "activate_codex_app_server_fallback", lambda agent, result: False)
-    agent = SimpleNamespace(_run_codex_app_server_turn=_run)
+    agent = SimpleNamespace(_run_codex_app_server_turn=_run, _run_budget=None)
     turns = (("[Recalled memory]\n\n[Voice: reply briefly]", "[Voice: reply briefly]"), ("[Recalled memory]", ""), ("", ""))
     for context, spoken in turns:
         state = SimpleNamespace(user_message="hi", original_user_message="hi", _plugin_user_context=context,

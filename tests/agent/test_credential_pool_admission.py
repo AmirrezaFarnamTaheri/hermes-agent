@@ -317,8 +317,9 @@ def test_turn_usage_feeds_credential_pool_record_usage():
         session_estimated_cost_usd=0.0,
         _credential_pool=pool,
         _credential_pool_entry_id="c1",
+        _credential_pool_reservation_id=None,
         _rate_limit_state=rl_state,
-        _last_api_ttft_ms=320.0,
+        _api_timing={"send": 1.0, "first_delta": 1.32},
         _vprint=lambda *a, **k: None,
         _safe_print=lambda *a, **k: None,
     )
