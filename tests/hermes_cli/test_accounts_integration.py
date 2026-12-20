@@ -92,3 +92,18 @@ def test_add_key_retry_and_remove_by_identity(local_accounts):
     remaining = client.post(path, json=remove).json()["accounts"]
     assert {row["id"] for row in remaining} == {row["id"] for row in rows} - {added[0]["id"]}
     assert client.post(path, json=remove).status_code == 409
+
+
+@pytest.mark.parametrize("directory", ["", "account-secondary"])
+def test_cli_login_is_never_an_additional_key(local_accounts, tmp_path, directory):
+    provider = "antigravity-acp"
+    row = dict(id="google", label="Google", source="manual", auth_type="api_key",
+               access_token="agy-local-test", priority=0, login_dir=directory)
+    (tmp_path / "auth.json").write_text(json.dumps({"credential_pool": {provider: [row]}}))
+    local_accounts.headers["authorization"] = "Bearer isolated-test-token"
+    path = "/api/providers/accounts"
+    accounts = local_accounts.post(path, json={"action": "list"}).json()["accounts"]
+    google = next(item for item in accounts if item["provider"] == provider)
+    assert not google["removable_key"]
+    remove = dict(action="remove_key", provider=provider, account_id=google["id"])
+    assert local_accounts.post(path, json=remove).status_code == 400

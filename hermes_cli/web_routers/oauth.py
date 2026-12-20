@@ -1094,7 +1094,7 @@ def _update_account(body: AccountOperation, accounts):
     if entry is None:
         raise HTTPException(409, "Account changed. Refresh and select again.")
     if body.action == "remove_key":
-        if entry.source != "manual" or entry.auth_type != "api_key" or entry.extra.get("login_dir"):
+        if not entry.removable_key:
             raise HTTPException(400, "Only additional API keys can be removed here.")
         index = next(i for i, row in enumerate(pool.entries(), 1) if row.id == entry.id)
         if not pool.remove_index(index):

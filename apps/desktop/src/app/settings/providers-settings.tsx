@@ -620,7 +620,25 @@ function connectedRowModel(
 }
 
 function canSwitchAccounts(provider: OAuthProvider) {
-  return !provider.cli_login || (provider.id.startsWith('antigravity-acp') && provider.cli_login.accounts)
+  return !provider.cli_login || provider.cli_login.accounts
+}
+
+async function requestAccounts(body: AccountRequest, profile: ProfileScope) {
+  const result = await manageAccounts(body, profile)
+  if (result.verified && body.provider) {
+    void queryClient.invalidateQueries({ queryKey: ['cli-login-accounts', body.provider] })
+  }
+  return result
+}
+
+function showAccountRouting(id: string, toggle: () => void) {
+  const section = document.getElementById('account-routing-' + id)
+  if (!section) {
+    toggle()
+    return
+  }
+  section.focus({ preventScroll: true })
+  section.scrollIntoView({ block: 'center' })
 }
 
 function AntigravityLogin({ onOpen, provider }: { onOpen: () => void, provider: OAuthProvider }) {
@@ -663,7 +681,7 @@ function ConnectedProviderRow({
     title
   )
   const [accountsOpen, setAccountsOpen] = useState(false)
-  const request = useCallback((body: AccountRequest) => manageAccounts(body, profile), [profile])
+  const request = useCallback((body: AccountRequest) => requestAccounts(body, profile), [profile])
   const open = () => {
     if (terminalDisconnect) {
       onTerminalDisconnect(provider)
@@ -708,7 +726,7 @@ function ConnectedProviderRow({
         </RowButton>
         <div className="flex flex-wrap items-center gap-2 pr-2">
           {!keyConfigured && canSwitchAccounts(provider) && (
-            <Button aria-expanded={accountsOpen} onClick={() => setAccountsOpen(value => !value)} size="sm" type="button" variant="outline">
+            <Button onClick={() => showAccountRouting(provider.id, () => setAccountsOpen(value => !value))} size="sm" type="button" variant="outline">
               Switch account
             </Button>
           )}
@@ -897,7 +915,7 @@ function ProviderAccounts({ view }: Pick<ProvidersSettingsProps, 'view'>) {
   const epoch = useGatewayActivationEpoch()
   const { connectionId, profile } = useSettingsMachine()
   const request = useCallback((body: AccountRequest) =>
-    manageAccounts(body, { connectionId, profile }), [connectionId, profile])
+    requestAccounts(body, { connectionId, profile }), [connectionId, profile])
 
   return view === 'accounts'
     ? <AccountPanel key={JSON.stringify([epoch, connectionId, profile])} request={request} />

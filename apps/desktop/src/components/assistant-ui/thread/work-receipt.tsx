@@ -47,7 +47,7 @@ function receiptRow(call: Call) {
   return { evidence, group, name, outcome, seconds }
 }
 
-export function workReceipt(parts: readonly Call[]) {
+function uniqueCalls(parts: readonly Call[]) {
   const calls = new Map<string | number, Call>()
   for (const part of parts) {
     if (part.type === 'tool-call' && part.toolName && !isSilentTool(part.toolName)) {
@@ -56,12 +56,37 @@ export function workReceipt(parts: readonly Call[]) {
     }
   }
 
-  return Array.from(calls.values(), receiptRow)
+  return Array.from(calls.values())
+}
+
+export function workReceipt(parts: readonly Call[]) {
+  return uniqueCalls(parts).map(receiptRow)
+}
+
+function ToolTiming({ calls }: { calls: Call[] }) {
+  const spans = calls.flatMap(call => {
+    const start = finiteSeconds(call.timestamp)
+    const end = finiteSeconds(call.completedAt)
+    return start !== undefined && end !== undefined && end >= start ? [{ start, end }] : []
+  }).sort((a, b) => a.start - b.start)
+  if (!spans.length) {
+    return <p>Start and finish times unavailable.</p>
+  }
+  let through = spans[0].start
+  let elapsed = 0
+  for (const { start, end } of spans) {
+    elapsed += Math.max(0, end - Math.max(start, through))
+    through = Math.max(through, end)
+  }
+  return <p className="py-1 tabular-nums">
+    {elapsed.toFixed(1)}s in tools · {spans.length} of {calls.length} timed · Overlap counted once
+  </p>
 }
 
 export function WorkReceipt({ parts }: { parts: readonly Call[] }) {
   const [view, setView] = useState('grouped')
-  const rows = workReceipt(parts)
+  const calls = uniqueCalls(parts)
+  const rows = calls.map(receiptRow)
   if (!rows.length) {
     return null
   }
@@ -79,6 +104,7 @@ export function WorkReceipt({ parts }: { parts: readonly Call[] }) {
         <option value="timeline">In call order</option>
         <option value="review">Needs review ({errors + uncertain})</option>
       </select>
+      {view === 'timeline' && <ToolTiming calls={calls} />}
       {view === 'review' && !shown.length && <p>No reported errors or missing results.</p>}
       <div className="max-h-48 overflow-auto">
         {groups.map(group => (

@@ -3,6 +3,19 @@ import { expect, it } from 'vitest'
 
 import { WorkReceipt, workReceipt } from './work-receipt'
 
+it('counts parallel time once and excludes gaps and incomplete timings', () => {
+  const call = { type: 'tool-call', toolName: 'terminal' }
+  render(<WorkReceipt parts={[
+    { ...call, timestamp: 5, completedAt: 9 },
+    { ...call, timestamp: 1, completedAt: 6 },
+    { ...call, timestamp: 2, completedAt: 3 },
+    { ...call, timestamp: 12, completedAt: 14 },
+    { ...call, timestamp: 16 }
+  ]} />)
+  fireEvent.change(screen.getByLabelText('Tool activity view'), { target: { value: 'timeline' } })
+  expect(screen.getByText(/10.0s in tools · 4 of 5 timed/)).toBeTruthy()
+})
+
 it('merges updates without equating a missing result with success', () => {
   const call = { type: 'tool-call', toolName: 'terminal', timestamp: 5 }
   expect(workReceipt([

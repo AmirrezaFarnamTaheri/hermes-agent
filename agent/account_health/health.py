@@ -99,7 +99,7 @@ def _row(entry: PooledCredential, preferred_id: str | None, now: float,
     }
     models = entry.model_cooldowns
     return dict(
-        removable_key=entry.source == "manual" and entry.auth_type == "api_key" and not entry.extra.get("login_dir"),
+        removable_key=entry.removable_key,
         performance=performance, weight=entry_weight(entry), rpm_limit=entry_limit_int(entry, "rpm_limit"),
         tpm_limit=entry_limit_int(entry, "tpm_limit"), daily_budget_usd=entry_daily_budget_usd(entry),
         quota_group=_safe(entry_quota_group(entry) or "", entry) or None,

@@ -234,6 +234,11 @@ class PooledCredential:
         return sanitize_borrowed_credential_payload(result, self.provider)
 
     @property
+    def removable_key(self) -> bool:
+        # The primary CLI login uses an empty directory to select the system default.
+        return self.source == SOURCE_MANUAL and self.auth_type == AUTH_TYPE_API_KEY and "login_dir" not in self.extra
+
+    @property
     def runtime_api_key(self) -> str:
         if self.provider == "nous":
             # Nous stores the runtime inference credential in agent_key for

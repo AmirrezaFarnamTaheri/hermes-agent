@@ -286,7 +286,8 @@ export function AccountPanel({ request, providerId }: Props) {
         .filter(provider => !providerId || providerId === provider).map(provider => {
         const rows = accounts.filter(row => row.provider === provider)
         const routes = routing?.routing?.[provider]
-        return <section className="account-provider" key={provider}>
+        return <section className="account-provider" id={providerId ? undefined : 'account-routing-' + provider}
+          key={provider} tabIndex={-1}>
           {!providerId && <div className="account-provider-heading">
             <strong>{providerNames[provider] ?? provider}</strong>
             <small>{rows.length === 1 ? '1 account' : rows.length + ' accounts'}</small>
@@ -344,7 +345,7 @@ export function AccountPanel({ request, providerId }: Props) {
                   setConfirm(undefined)
                 }
               }}>
-                <p>{{ switch: 'Prefer this account when eligible?', undo: 'Restore the previous preference?', clear: 'Return to automatic selection?' }[confirm.action]}</p>
+                <p>{{ switch: `Use ${accountName(row)} for new chats when available?`, undo: 'Restore the previous preference?', clear: 'Return to automatic selection?' }[confirm.action]}</p>
                 <div className="account-health-line">
                   <button aria-label={'Confirm preference for ' + row.label} disabled={busy} onClick={() => void perform({
                     action: confirm.action,
