@@ -1790,8 +1790,9 @@ class GoalManager:
         ``background_processes`` is accepted for old callers and ignored: background terminal
         processes never hold or wake the goal; an explicit ``/goal wait`` is the only process wait."""
         state = self._state
+        status = state.status if state else None
         if verify_at and not self.awaiting_user():
-            return _decision(state.status if state else None, False, None, "superseded",
+            return _decision(status, False, None, "superseded",
                              "external check no longer current", "")
         if self.awaiting_user():
             # A reply (or a queued verify turn) is a blocker check; ``count_reply_misses`` is False on a
@@ -1799,7 +1800,7 @@ class GoalManager:
             return self.check_blocker(last_response, count_miss=count_reply_misses,
                                       user_message=user_message if user_initiated else "", verify_at=verify_at)
         if state is None or state.status != "active":
-            return _decision(state.status if state else None, False, None, "inactive", "no active goal", "")
+            return _decision(status, False, None, "inactive", "no active goal", "")
 
         # Parked on a live process or an unexpired deadline: quiesce without burning a turn.
         if self.is_waiting():

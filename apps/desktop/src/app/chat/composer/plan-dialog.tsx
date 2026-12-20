@@ -111,6 +111,9 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
     }, chosenRoute.provider, chosenRoute.model)
     return REASONING_EFFORT_VALUES.filter(value => !declared || declared.includes(value))
   }
+  function invalidEffort() {
+    return effort && !supportedEfforts().some(value => value === effort)
+  }
   const efforts = supportedEfforts()
 
   async function persistPlanner() {
@@ -133,7 +136,7 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
     setBusy(true)
     setFailed(false)
     try {
-      if (effort && !supportedEfforts().some(value => value === effort)) {
+      if (invalidEffort()) {
         throw new Error('Unsupported planner effort')
       }
       const selected = changesPlanner && canOverrideEffort ? chosenRoute : null
@@ -143,7 +146,7 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
       if (changesPlanner && !useOverride) {
         await persistPlanner()
       }
-      if (!current.current || (effort && !supportedEfforts().some(value => value === effort))) {
+      if (!current.current || invalidEffort()) {
         throw new Error('Planner selection changed')
       }
       const result = await requestOneShot({

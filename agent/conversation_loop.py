@@ -27,10 +27,8 @@ from agent.process_bootstrap import _install_safe_stdio
 from agent.prompt_builder import RUNTIME_ENVIRONMENT_END, RUNTIME_ENVIRONMENT_HEADING
 from agent.prompt_refresh import rebuild_for_refresh, requested_epoch, stamp_prompt_epoch, stored_prompt_refresh_epoch
 from agent.prompt_caching import (
-    build_prompt_cache_plan,
-    effective_cache_ttl,
-    strip_anthropic_cache_control,
-    strip_anthropic_tool_cache_control,
+    build_prompt_cache_plan, effective_cache_ttl,
+    strip_anthropic_cache_control, strip_anthropic_tool_cache_control,
 )
 from agent.repetition_guard import REPETITION_LOOP_INTERRUPTED, is_runaway_repetition
 from agent.runtime_cwd import resolve_agent_cwd
@@ -51,10 +49,7 @@ from agent.turn_failure_copy import failed_turn_notice, site_copy
 from agent.turn_final_response import finish_text_response
 from agent.turn_finalizer import finalize_turn
 from agent.turn_iteration_prep import (
-    announce_api_call,
-    apply_retry_restarts,
-    begin_iteration,
-    prepare_iteration,
+    announce_api_call, apply_retry_restarts, begin_iteration, prepare_iteration,
 )
 from agent.turn_loop_errors import handle_outer_loop_error
 from agent.turn_preflight_gate import run_preflight_gate
