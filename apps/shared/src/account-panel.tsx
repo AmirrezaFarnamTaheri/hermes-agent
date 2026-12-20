@@ -38,6 +38,7 @@ interface Policy {
 type Routes = Partial<Record<Role, Policy>>
 
 export interface AccountRequest extends Limits {
+  expected_policy?: Policy | null
   role?: Role
   strategy?: string
   ids?: string[]
@@ -122,10 +123,14 @@ interface RoutingProps {
 }
 
 function Routing({ provider, rows, routes, strategies, busy, save }: RoutingProps) {
-  const [role, setRole] = useState<Role>('provider')
+  const available = new Set(rows.map(row => row.id))
+  const broken = (['planner', 'executor'] as const).filter(key =>
+    routes[key]?.ids.some(id => !available.has(id)))
+  const [selected, setRole] = useState<Role>()
+  const role = selected ?? broken[0] ?? 'provider'
   const [draft, setDraft] = useState<Policy>()
   const { strategy, ids } = draft ?? routes[role] ?? { strategy: '', ids: [] }
-  const missing = ids.some(id => !rows.some(row => row.id === id))
+  const missing = ids.some(id => !available.has(id))
   const summary = (key: Role) => {
     const policy = routes[key]
     const names = policy?.ids.map(id => {
@@ -136,9 +141,14 @@ function Routing({ provider, rows, routes, strategies, busy, save }: RoutingProp
     return [names?.length ? names.join(', ') : 'All accounts', method.replaceAll('_', ' ')].join(' · ')
   }
   return (
+    <>
+    {broken.map(key => <p key={key} role="alert">
+      {key === 'planner' ? 'Planner' : 'Executor'} routing includes an unavailable account. Review rotation and load balancing.
+    </p>)}
     <details className="account-routing">
       <summary>Rotation and load balancing</summary>
       <div aria-label="Saved routing" className="account-routes" role="group">
+        <p><strong>Provider default</strong> {summary('provider')}</p>
         <p><strong>Planner</strong> {summary('planner')}</p>
         <p><strong>Executor</strong> {summary('executor')}</p>
       </div>
@@ -162,19 +172,24 @@ function Routing({ provider, rows, routes, strategies, busy, save }: RoutingProp
         <p>{strategies[strategy || routes.provider?.strategy || '']}</p>
         {role === 'provider' && rows.some(row => row.preferred) && <p>A preferred account takes priority over rotation.</p>}
         {role !== 'provider' && <>
-          <p>Select accounts for this role, or leave all unchecked to use any account. This overrides the preferred account.</p>
+          <p>Leave all unchecked to allow any account. A custom strategy or account selection overrides the preferred account.</p>
           {rows.map(row => <label key={row.id} style={{ display: 'block' }}>
             <input checked={ids.includes(row.id)} onChange={event => setDraft({
               strategy, ids: event.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id)
             })} type="checkbox" /> {accountName(row)} · {row.state}
           </label>)}
-          {missing && <p role="alert">A selected account changed. Reset and select again.</p>}
+          {missing && <button onClick={() => setDraft({ strategy, ids: ids.filter(id => available.has(id)) })}
+            type="button">Remove unavailable accounts</button>}
           <button onClick={() => setDraft({ strategy: '', ids: [] })} type="button">Reset to provider</button>
         </>}
-        {draft && <button disabled={missing} onClick={() => save({ action: 'routing', provider, role, strategy, ids })}
-          type="button">Save routing</button>}
+        {draft && <>
+          <button disabled={missing} onClick={() => save({ action: 'routing', provider, role, strategy, ids,
+            expected_policy: routes[role] ?? null })} type="button">Save routing</button>
+          <button onClick={() => setDraft(undefined)} type="button">Discard changes</button>
+        </>}
       </fieldset>
     </details>
+    </>
   )
 }
 
@@ -184,6 +199,7 @@ export function AccountPanel({ request, providerId }: Props) {
   const [accounts, setAccounts] = useState<Account[]>()
   const [busy, setBusy] = useState(true)
   const [notice, setNotice] = useState('')
+  const [needsReload, setNeedsReload] = useState(false)
   const [confirm, setConfirm] = useState<{ row: Account; action: 'switch' | 'undo' | 'clear' }>()
   const trigger = useRef<HTMLButtonElement | null>(null)
   const cancelButton = useRef<HTMLButtonElement | null>(null)
@@ -213,6 +229,7 @@ export function AccountPanel({ request, providerId }: Props) {
         setNotice('')
       }
       if (!Array.isArray(result.accounts)) {throw new Error('Missing inventory')}
+      setNeedsReload(false)
       setRouting(result)
       setHistory(result.history?.filter(event => !providerId || event.provider === providerId))
       setAccounts(result.accounts.filter(row => !providerId || row.provider === providerId))
@@ -225,7 +242,8 @@ export function AccountPanel({ request, providerId }: Props) {
           setHistory(undefined)
           setAccounts(undefined)
         }
-        setNotice('Account status could not be confirmed. Reload before making changes.')
+        setNeedsReload(true)
+        setNotice('Account status could not be confirmed. Reload to check the latest settings.')
       }
     } finally {
       if (token === sequence.current) {setBusy(false)}
@@ -276,8 +294,9 @@ export function AccountPanel({ request, providerId }: Props) {
     <section aria-label="Account health" className="account-health">
       <div className="account-health-line">
         <span>Changes apply to new chats.</span>
-        <button disabled={busy} onClick={() => void perform(accounts ? { action: 'refresh' } : { action: 'list' }, accounts ? 4 : 0)} type="button">
-          {busy ? 'Checking…' : accounts ? 'Refresh usage' : 'Reload'}
+        <button disabled={busy} onClick={() => void (accounts && !needsReload
+          ? perform({ action: 'refresh' }, 4) : perform({ action: 'list' }))} type="button">
+          {busy ? 'Checking…' : accounts && !needsReload ? 'Refresh usage' : 'Reload'}
         </button>
       </div>
       <p role="status">{busy && !accounts ? 'Loading accounts…' : notice}</p>

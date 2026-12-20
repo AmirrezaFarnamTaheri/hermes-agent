@@ -19,6 +19,7 @@ from agent.model_metadata import (
     estimate_messages_tokens_rough,
 )
 from agent.model_metadata_token_memo import _MSG_TOKENS_CACHE
+from providers import bound_registry_key
 
 
 def _ref_window_count_dominated(text: str) -> bool:
@@ -171,7 +172,7 @@ def test_token_memo_batch_consistency():
         {"role": "assistant", "content": "Answer", "message_uid": "uid-1"},
     ]
     batched = estimate_messages_tokens_rough(msgs)
-    single_sum = sum(_estimate_message_tokens_cached(m, 0) for m in msgs)
+    single_sum = sum(_estimate_message_tokens_cached(m, 0, bound_registry_key()) for m in msgs)
     # _estimate_message_tokens_cached checks cached image count * current_image_token_cost when cached directly;
     # run batched again and verify idempotence + exact equality across both warm calls
     assert estimate_messages_tokens_rough(msgs) == batched
@@ -190,17 +191,17 @@ def test_long_history_bounds_fingerprint_batches(monkeypatch):
 
     monkeypatch.setattr(memo, "lookup_message_tokens_batch", observe)
     messages = [{"role": "user", "content": f"message {i}"} for i in range(2051)]
-    expected = sum(_estimate_message_tokens_cached(msg, 0) for msg in messages)
+    expected = sum(_estimate_message_tokens_cached(msg, 0, bound_registry_key()) for msg in messages)
     assert estimate_messages_tokens_rough(messages) == expected
     assert sum(sizes) == len(messages)
     assert max(sizes) <= 128
 
 def test_deep_nonwire_details_fall_back_to_uncached_estimates():
     msg = {"role": "assistant", "content": "hello"}
-    expected = _estimate_message_tokens_cached(msg, 0)
+    expected = _estimate_message_tokens_cached(msg, 0, bound_registry_key())
     details = []
     for _ in range(sys.getrecursionlimit() + 10):
         details = [details]
     msg["reasoning_details"] = details
-    assert _estimate_message_tokens_cached(msg, 0) == expected
+    assert _estimate_message_tokens_cached(msg, 0, bound_registry_key()) == expected
     assert estimate_messages_tokens_rough([msg]) == expected

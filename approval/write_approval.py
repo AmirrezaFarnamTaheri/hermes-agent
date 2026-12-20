@@ -67,12 +67,18 @@ def _normalize_enabled(value: Any) -> bool:
 
 # --- Pending store (file-backed) ---
 
+def _pending_dir(subsystem: str) -> Path:
+    return get_hermes_home() / "pending" / subsystem
+
+
 def _pending_path(subsystem: str, pending_id: str) -> Path:
-    return get_hermes_home() / "pending" / subsystem / f"{pending_id}.json"
+    if not isinstance(pending_id, str) or not re.fullmatch(r"[0-9a-f]{8}", pending_id):
+        raise ValueError("Invalid pending write id")
+    return _pending_dir(subsystem) / f"{pending_id}.json"
 
 
 def _pending_files(subsystem: str) -> list:
-    d = _pending_path(subsystem, "").parent
+    d = _pending_dir(subsystem)
     return list(d.glob("*.json")) if d.exists() else []
 
 
@@ -98,14 +104,10 @@ def list_pending(subsystem: str) -> list[dict[str, Any]]:
     """Return all pending records for ``subsystem``, oldest first."""
     records: list[dict[str, Any]] = []
     for p in _pending_files(subsystem):
-        try:
-            record = json.loads(p.read_text(encoding="utf-8-sig"))
-            if not isinstance(record, dict):
-                raise ValueError(f"expected a JSON object, got {type(record).__name__}")
-            if record.get("id") != p.stem or record.get("subsystem") != subsystem:
-                continue
+        record = get_pending(subsystem, p.stem)
+        if record is not None:
             records.append(record)
-        except Exception:
+        else:
             logger.warning("Skipping unreadable pending record: %s", p)
     records.sort(key=lambda r: r.get("created_at", 0))
     return records
@@ -113,7 +115,7 @@ def list_pending(subsystem: str) -> list[dict[str, Any]]:
 
 def get_pending(subsystem: str, pending_id: str) -> Optional[dict[str, Any]]:
     """Return a single pending record by id, or None."""
-    if subsystem not in _SUBSYSTEMS or not re.fullmatch(r"[a-f0-9]{8}", pending_id):
+    if subsystem not in _SUBSYSTEMS or not isinstance(pending_id, str) or not re.fullmatch(r"[a-f0-9]{8}", pending_id):
         return None
     path = _pending_path(subsystem, pending_id)
     if not path.exists():
@@ -128,7 +130,7 @@ def get_pending(subsystem: str, pending_id: str) -> Optional[dict[str, Any]]:
 
 
 def pending_lock(subsystem: str):
-    return skill_file_lock(_pending_path(subsystem, "").parent / ".review.lock")
+    return skill_file_lock(_pending_dir(subsystem) / ".review.lock")
 
 
 def skill_candidate_digest(record: dict) -> str:
@@ -172,14 +174,13 @@ def record_skill_trial(pending_id: str, digest: str, verified: int, total: int, 
 
 
 def discard_pending(subsystem: str, pending_id: str) -> bool:
-    """Delete a pending record. Returns True if it existed."""
+    """Delete a matching pending record. Return True on success."""
     try:
-        path = _pending_path(subsystem, pending_id)
-        if subsystem not in _SUBSYSTEMS or not re.fullmatch(r"[a-f0-9]{8}", pending_id):
+        if subsystem not in _SUBSYSTEMS or not isinstance(pending_id, str) or not re.fullmatch(r"[a-f0-9]{8}", pending_id):
             return False
         with pending_lock(subsystem):
-            if path.exists():
-                path.unlink()
+            if get_pending(subsystem, pending_id) is not None:
+                _pending_path(subsystem, pending_id).unlink()
                 return True
     except Exception as e:  # pragma: no cover
         logger.error("Failed to discard pending %s/%s: %s", subsystem, pending_id, e)
@@ -188,7 +189,7 @@ def discard_pending(subsystem: str, pending_id: str) -> bool:
 
 def pending_count(subsystem: str) -> int:
     """Cheap count of pending records (for notification badges)."""
-    d = _pending_path(subsystem, "").parent
+    d = _pending_dir(subsystem)
     if not d.exists():
         return 0
     with suppress(Exception):
@@ -250,7 +251,7 @@ def _staged(subsystem: str) -> GateDecision:
     if _slash_review_surface():
         where = f"review with {command}"
     else:
-        where = (f"pending records live in {_pending_path(subsystem, '').parent} "
+        where = (f"pending records live in {_pending_dir(subsystem)} "
                  f"(review from an interactive CLI session with {command})")
     return GateDecision(stage=True, message=(f"Staged for approval ({subsystem}.write_approval is on). "
                                              f"Not yet saved — {where}."))

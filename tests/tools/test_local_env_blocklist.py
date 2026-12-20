@@ -6,7 +6,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -1576,9 +1576,8 @@ class TestSanePathIncludesHomebrew:
         from terminal_backends import local as local_mod
         from terminal_backends.local import _SANE_PATH, _make_run_env
         monkeypatch.setattr(local_mod, "_git_bash_bin_dirs", list)
-        minimal_env = {"PATH": "/some/custom/bin"}
-        with patch.dict(os.environ, minimal_env, clear=True):
-            result = _make_run_env({})
+        monkeypatch.setenv("PATH", "/some/custom/bin")
+        result = _make_run_env({})
         path_entries = result["PATH"].split(os.pathsep)
         assert path_entries[0] == "/some/custom/bin"
         if sys.platform == "win32":

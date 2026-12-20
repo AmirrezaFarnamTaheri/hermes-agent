@@ -58,6 +58,25 @@ it('routes planning to the selected profile and waits for review before handing 
   expect(insert).toHaveBeenCalledWith(expect.stringContaining('Run the regression tests'))
 })
 
+it('does not claim a save or send a draft when the planner readback disagrees', async () => {
+  vi.clearAllMocks()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PlanDialog draft="Review" model={{ provider: 'worker', model: 'fast', canSwitch: true,
+        quickModels: [{ provider: 'other', providerName: 'Other', model: 'deep' }] }}
+        onClose={vi.fn()} onInsert={vi.fn()} profile="dev" sessionId="s" />
+    </QueryClientProvider>
+  )
+  const select = screen.getByLabelText('Planner model') as HTMLSelectElement
+  await waitFor(() => expect(select.disabled).toBe(false))
+  fireEvent.change(select, { target: { value: select.options[1].value } })
+  fireEvent.click(screen.getByLabelText(/Save as profile default/))
+  fireEvent.click(screen.getByText('Save planner and generate'))
+  await screen.findByText(/Couldn’t generate a plan/)
+  expect(screen.queryByText(/settings were saved/)).toBeNull()
+  expect(requestOneShot).not.toHaveBeenCalled()
+})
+
 it('hides the old draft and disables handoff when the profile changes', () => {
   const client = new QueryClient()
   const view = (profile: string) => (

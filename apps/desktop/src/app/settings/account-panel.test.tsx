@@ -95,8 +95,22 @@ it('uses advertised strategies and scopes a saved selection to the planner', asy
   fireEvent.click(screen.getByRole('checkbox'))
   fireEvent.click(screen.getByText('Save routing'))
   expect(request).toHaveBeenLastCalledWith({ action: 'routing', provider: 'openai-codex',
-    ids: ['target'], role: 'planner', strategy: 'least_inflight' })
+    ids: ['target'], role: 'planner', strategy: 'least_inflight', expected_policy: null })
   await screen.findByText(/Routing saved/)
+})
+
+it('surfaces broken routes before expansion and repairs only the missing selection', async () => {
+  const planner = { ids: ['removed', 'target'], strategy: 'fill_first' }
+  const result = { ...inventory(false), strategies: { fill_first: 'First available' },
+    routing: { 'openai-codex': { planner } } }
+  const request = vi.fn(async (_body: AccountRequest) => result)
+  render(<AccountPanel request={request} />)
+  expect((await screen.findByRole('alert')).textContent).toContain('Planner')
+  fireEvent.click(screen.getByText('Rotation and load balancing'))
+  fireEvent.click(screen.getByText('Remove unavailable accounts'))
+  fireEvent.click(screen.getByText('Save routing'))
+  expect(request).toHaveBeenLastCalledWith({ action: 'routing', provider: 'openai-codex',
+    role: 'planner', strategy: 'fill_first', ids: ['target'], expected_policy: planner })
 })
 
 it('keeps unsaved limits after an error and groups the controls with their provider', async () => {

@@ -13,6 +13,7 @@ import {
   STALE_NOTE_TICK_MS,
   staleAllowanceNote
 } from '@/lib/route-allowance'
+import { contextUsagePercent, usageContextLabel } from '@/lib/statusbar'
 import { formatPercentUsed, formatResetsIn } from '@/lib/usage-percent'
 import { cn } from '@/lib/utils'
 import type { ContextBreakdown, ContextUsageCategory, UsageStats } from '@/types/hermes'
@@ -39,9 +40,7 @@ export function ContextUsagePanel({ breakdown, compact, loading, routeCatalog, u
   const { allowance, nowMs } = useLiveRouteAllowance(routeCatalog)
   const { t } = useI18n()
   const copy = t.shell.statusbar.contextUsagePanel
-  const contextMax = usage.context_max ?? 0
-  const contextUsed = usage.context_used ?? 0
-  const contextPercent = Math.max(0, Math.min(100, Math.round(usage.context_percent ?? 0)))
+  const contextPercent = contextUsagePercent(usage)
 
   const segments = useMemo(
     () =>
@@ -59,7 +58,7 @@ export function ContextUsagePanel({ breakdown, compact, loading, routeCatalog, u
     const categories = segments.length && remainder > 0
       ? [...segments, { id: 'unattributed', label: 'Unattributed', tokens: remainder, color: 'var(--muted-foreground)' }]
       : segments
-    const segmentTotal = Math.max(attributed, breakdown?.estimated_total ?? 0) || contextUsed || 1
+    const segmentTotal = Math.max(attributed, breakdown?.estimated_total ?? 0) || usage.context_used || 1
 
     return { categories, segmentTotal }
   }
@@ -70,20 +69,16 @@ export function ContextUsagePanel({ breakdown, compact, loading, routeCatalog, u
       <div className="flex items-baseline justify-between gap-2">
         <p className="font-medium text-foreground">{copy.title}</p>
 
-        <span className="text-[0.6875rem] text-muted-foreground">
-          {copy.tokenSummary(
-            usage.context_used == null ? '—' : `${usage.context_estimated ? '~' : ''}${compactNumber(contextUsed)}`,
-            contextMax > 0 ? compactNumber(contextMax) : '—'
-          )}
-        </span>
+        <span className="text-[0.6875rem] text-muted-foreground">{usageContextLabel(usage, copy.tokenSummary)}</span>
       </div>
 
-      <p className="flex items-center justify-between gap-2 text-[0.6875rem] text-foreground">
-        <span>
-          {contextMax > 0 && usage.context_percent != null && (
-            <>{usage.context_estimated ? '~' : ''}{copy.percentFull(contextPercent)}</>
-          )}
-        </span>
+      <p className="flex items-center justify-between gap-2 text-[0.6875rem] text-foreground empty:hidden">
+        {contextPercent !== null && (
+          <span>
+            {usage.context_estimated ? '~' : ''}
+            {copy.percentFull(contextPercent)}
+          </span>
+        )}
 
         {usage.compressions !== undefined && (
           <span

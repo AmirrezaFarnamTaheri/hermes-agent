@@ -77,6 +77,21 @@ def test_account_load_balancing_settings(local_accounts):
     assert client.post(path, json={**payload, "account_id": "0" * 32}).status_code == 409
 
 
+def test_stale_routing_editor_cannot_replace_another_selection(local_accounts):
+    client = local_accounts
+    client.headers["authorization"] = "Bearer isolated-test-token"
+    path = "/api/providers/accounts"
+    first, second = client.post(path, json={"action": "list"}).json()["accounts"]
+    edit = dict(action="routing", provider="openai", role="planner", expected_policy=None)
+    saved = client.post(path, json={**edit, "ids": [first["id"]]})
+    assert saved.status_code == 200
+    assert client.post(path, json={**edit, "ids": [second["id"]]}).status_code == 409
+    policy = saved.json()["routing"]["openai"]["planner"]
+    assert policy["ids"] == [first["id"]]
+    reset = client.post(path, json={**edit, "expected_policy": policy})
+    assert "planner" not in reset.json()["routing"]["openai"]
+
+
 def test_add_key_retry_and_remove_by_identity(local_accounts):
     client = local_accounts
     path = "/api/providers/accounts"

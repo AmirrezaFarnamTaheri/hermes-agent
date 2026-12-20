@@ -6,6 +6,11 @@ from hermes_cli.goals.manager import GoalState
 def test_goal_state_autonomous_budgets_roundtrip_and_escalate():
     state = GoalState(
         goal="Ship clean fix",
+        blocker_since=87.0,
+        blocker_seq=7,
+        blocker_verify_pending=True,
+        criteria_initialized=True,
+        evidence={"check": ["done", "passed"]},
         created_at=100.0,
         max_cost_usd=0.50,
         max_elapsed_seconds=600,
@@ -27,6 +32,7 @@ def test_goal_state_autonomous_budgets_roundtrip_and_escalate():
     from session_rules.automation import GoalState as CompressionGoalState
     compressed = CompressionGoalState.from_json(state.to_json())
     restored = GoalState.from_json(compressed.to_json())
+    assert restored == state
     assert restored.max_cost_usd == 0.50
     assert restored.spent_cost_usd == 0.35
     assert restored.max_elapsed_seconds == 600

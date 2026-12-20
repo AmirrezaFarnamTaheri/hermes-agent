@@ -6,11 +6,22 @@ Each state class carries its fields and its JSON codec up to ``from_json`` (``Go
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Optional
 
 
 DEFAULT_MAX_TURNS = 250
+
+
+def goal_round_key(state: Any) -> str:
+    """The goal round a continuation serves (the goal's identity and its round), as a digest so no
+    goal text lands in an admission id."""
+    import hashlib
+    if key := getattr(state, "edited_round_key", ""):
+        return key
+    ident = [getattr(state, "created_at", None), getattr(state, "goal", None), getattr(state, "round", None)]
+    return hashlib.sha256(json.dumps(ident, default=str).encode()).hexdigest()[:16]
 
 
 # Quality gates: deterministic shell commands that must pass before the judge may declare DONE. A
@@ -88,24 +99,37 @@ class GoalGate:
         )
 
 
+def _restore_limits(data: dict[str, Any]) -> dict[str, Any]:
+    """Read old goals without enabling any new budget constraints."""
+    return dict(
+        max_delegate_cost_usd=float(data.get("max_delegate_cost_usd") or 0.0),
+        delegate_cost_usd=float(data.get("delegate_cost_usd") or 0.0),
+        reserve_cost_usd=float(data.get("reserve_cost_usd") or 0.0),
+        forecast_cost_usd=float(data.get("forecast_cost_usd") or 0.0),
+        max_cost_usd=(float(data["max_cost_usd"]) if data.get("max_cost_usd") is not None else None),
+        max_elapsed_seconds=(int(data["max_elapsed_seconds"]) if data.get("max_elapsed_seconds") is not None else None),
+        max_repeated_failures=(int(data["max_repeated_failures"]) if data.get("max_repeated_failures") is not None else None),
+        last_failure_fingerprint=(str(data["last_failure_fingerprint"]) if data.get("last_failure_fingerprint") else None),
+    )
+
+
 @dataclass
 class GoalState:
     """Serializable goal state stored per session."""
     goal: str
     status: str = "active"          # active | paused | done | cleared
     turns_used: int = 0
-    round: int = 0
     max_turns: int = DEFAULT_MAX_TURNS
     created_at: float = 0.0
     last_turn_at: float = 0.0
-    last_verdict: Optional[str] = None        # "done" | "blocked" | "continue" | "wait" | "skipped" | "gate_failed"
+    last_verdict: Optional[str] = None        # "done" | "blocked" | "needs_user" | "continue" | "wait" | "skipped" | "gate_failed"
     last_reason: Optional[str] = None
     paused_reason: Optional[str] = None       # why we auto-paused (budget, etc.)
     consecutive_parse_failures: int = 0       # judge-output parse failures in a row
     # Tracked separately from parse failures: a broken API key returns 401 every call and must
     # auto-pause instead of burning the budget on an unreachable judge.
     consecutive_transport_failures: int = 0   # judge API/transport errors in a row
-    # User-added criteria (/goal add). Both the judge and continuation prompts include them.
+    # Manual criteria and verbatim goal excerpts, in stable display/removal order.
     subgoals: list[str] = field(default_factory=list)
     # Wait barrier (judge ``wait`` verdict or ``/goal wait``): parks the loop instead of re-poking the
     # agent into busy-work. pid → until exit; session → until that process_registry session's OWN
@@ -124,6 +148,18 @@ class GoalState:
     contract: GoalContract = field(default_factory=GoalContract)
     # /goal gate add <cmd>: ALL must pass before the judge may declare done.
     gates: list[GoalGate] = field(default_factory=list)
+    # Needs-user pause: automatic blocker checks spent (MAX_BLOCKER_CHECKS, then a plain hold), when the
+    # next idle verify turn is due, and whether the turn just queued is that verify turn.
+    blocker_checks: int = 0
+    next_blocker_check_at: float = 0.0
+    blocker_verify_pending: bool = False
+    # Captured when the blocker is saved, not when its turn or slow judge began.
+    blocker_since: float = 0.0
+    blocker_seq: int | None = None
+    # Bumped by each fresh round (/goal resume|continue): a judge that read the previous round must not
+    # save over it (``GoalManager._save``'s compare-and-set keys on it with created_at + goal).
+    round: int = 0
+    # Optional autonomous execution / recovery budget limits (§7B). Zero/None disables a dimension.
     max_cost_usd: Optional[float] = None
     spent_cost_usd: float = 0.0
     max_delegate_cost_usd: float = 0.0
@@ -134,16 +170,33 @@ class GoalState:
     max_repeated_failures: Optional[int] = None
     repeated_failure_count: int = 0
     last_failure_fingerprint: Optional[str] = None
+    resumed_at: float = 0.0
+    # A queued wake belongs to this round even after an in-place change of objective.
+    edited_round_key: str = ""
+    criteria_initialized: bool = False
+    evidence: dict[str, list[str]] = field(default_factory=dict)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
 
     @classmethod
     def from_json(cls, raw: str) -> GoalState:
+        return cls.decode(raw, GoalContract, GoalGate)
+
+    @classmethod
+    def decode(cls, raw: str, contract_type, gate_type):
         data = json.loads(raw)
         raw_subgoals = data.get("subgoals") or []
-        ints = {k: int(data.get(k) or 0) for k in ("turns_used", "round", "consecutive_parse_failures", "consecutive_transport_failures", "waiting_on_delegations")}
-        floats = {k: float(data.get(k) or 0.0) for k in ("created_at", "last_turn_at", "waiting_until", "waiting_since")}
+        ints = {
+            k: int(data.get(k) or 0)
+            for k in ("turns_used", "consecutive_parse_failures", "consecutive_transport_failures",
+                      "waiting_on_delegations", "blocker_checks", "round", "repeated_failure_count")
+        }
+        floats = {
+            k: float(data.get(k) or 0.0)
+            for k in ("created_at", "last_turn_at", "waiting_until", "waiting_since",
+                      "next_blocker_check_at", "spent_cost_usd")
+        }
         return cls(
             goal=data.get("goal", ""),
             status=data.get("status", "active"),
@@ -151,28 +204,25 @@ class GoalState:
             last_verdict=data.get("last_verdict"),
             last_reason=data.get("last_reason"),
             paused_reason=data.get("paused_reason"),
+            resumed_at=float(data.get("resumed_at") or 0),
+            edited_round_key=str(data.get("edited_round_key") or ""),
+            blocker_since=float(data.get("blocker_since") or 0),
+            blocker_seq=data.get("blocker_seq"),
+            criteria_initialized=bool(data.get("criteria_initialized")),
+            evidence=data.get("evidence") or {},
             subgoals=[str(s).strip() for s in raw_subgoals if str(s).strip()] if isinstance(raw_subgoals, list) else [],
             waiting_on_pid=(int(data["waiting_on_pid"]) if data.get("waiting_on_pid") else None),
             waiting_on_session=(str(data["waiting_on_session"]) if data.get("waiting_on_session") else None),
             waiting_reason=data.get("waiting_reason"),
-            contract=GoalContract.from_dict(data.get("contract")),
+            blocker_verify_pending=bool(data.get("blocker_verify_pending")),
+            contract=contract_type.from_dict(data.get("contract")),
             gates=[
-                GoalGate.from_dict(g) for g in (data.get("gates") or [])
+                gate_type.from_dict(g) for g in (data.get("gates") or [])
                 if isinstance(g, dict) and str(g.get("command") or "").strip()
             ],
-            max_delegate_cost_usd=float(data.get("max_delegate_cost_usd") or 0.0),
-            delegate_cost_usd=float(data.get("delegate_cost_usd") or 0.0),
-            reserve_cost_usd=float(data.get("reserve_cost_usd") or 0.0),
-            forecast_cost_usd=float(data.get("forecast_cost_usd") or 0.0),
-            max_cost_usd=float(data["max_cost_usd"]) if data.get("max_cost_usd") is not None else None,
-            spent_cost_usd=float(data.get("spent_cost_usd") or 0.0),
-            max_elapsed_seconds=int(data["max_elapsed_seconds"]) if data.get("max_elapsed_seconds") is not None else None,
-            max_repeated_failures=int(data["max_repeated_failures"]) if data.get("max_repeated_failures") is not None else None,
-            repeated_failure_count=int(data.get("repeated_failure_count") or 0),
-            last_failure_fingerprint=data.get("last_failure_fingerprint"),
+            **_restore_limits(data),
             **ints, **floats,
         )
-
 
 # field -> (coercer, default used when the stored value is missing/falsy)
 _STATE_FIELDS = {
@@ -264,9 +314,35 @@ class LoopState:
 FOLDED_COMPLETION_TEXT = '[folded into a later completion batch]'
 
 
-def automation_descriptor(payload: dict) -> dict:
-    """The automation descriptor an admission payload carries (local or native-text), ``{}`` for none."""
-    return payload.get('local_automation_v1') or (payload.get('native_text_v1') or {}).get('automation') or {}
+def automation_descriptor(payload: Mapping[str, Any]) -> dict:
+    """The automation descriptor an admission payload carries (local or native-text), ``{}`` for none.
+
+    Rows are stored JSON, so a malformed envelope (one row of many on a route) must read as no descriptor."""
+    if not isinstance(payload, Mapping):
+        return {}
+    native = payload.get('native_text_v1')
+    return payload.get('local_automation_v1') or (native.get('automation') if isinstance(native, Mapping) else None) or {}
+
+
+def process_completion_identity(process_id: str, started_at: object) -> tuple[str, str, object] | None:
+    if process_id and started_at is not None:
+        return ('completion', process_id, started_at)
+    return None
+
+
+def encode_completion_identity(identity: tuple) -> str:
+    """The ``request_id`` and batch-member form of a completion identity; readers compare it byte for byte."""
+    return json.dumps(identity, separators=(',', ':'))
+
+
+def admits_identity(payload: Mapping[str, Any], identity: str) -> bool:
+    descriptor = automation_descriptor(payload)
+    if not isinstance(descriptor, Mapping):
+        return False
+    if 'identities' not in descriptor:
+        return descriptor.get('identity') == identity
+    identities = descriptor['identities']
+    return isinstance(identities, list) and identity in identities
 
 
 def folded_payload(payload: dict) -> dict:

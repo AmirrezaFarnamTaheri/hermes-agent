@@ -129,11 +129,6 @@ def _browser_recorder(workdir: Path) -> tuple[str, Path]:
     return str(script), record
 
 
-def _pool_entry(provider_id: str, entry_id: str):
-    from agent.credential_pool import load_pool
-    return next((e for e in load_pool(provider_id).entries() if e.id == entry_id), None)
-
-
 def _target(prof, provider_id: str, account: str) -> tuple[Optional[str], bool]:
     """``(login_dir, created)`` for the account being signed in, under the caller's profile scope."""
     if account == PRIMARY:
@@ -145,8 +140,10 @@ def _target(prof, provider_id: str, account: str) -> tuple[Optional[str], bool]:
         root.mkdir(parents=True, exist_ok=True)
         # Atomic: two adds started together each get their own folder.
         return tempfile.mkdtemp(prefix="account-", dir=root), True
-    entry = _pool_entry(provider_id, account)
-    login_dir = str((entry.extra or {}).get("login_dir") or "") if entry is not None else ""
+    from agent.credential_pool.logins import ExternalLogins
+
+    login = ExternalLogins(provider_id).find(account)
+    login_dir = login.login_dir if login is not None else ""
     if not login_dir or not os.path.isdir(login_dir):
         raise HTTPException(404, "That account has no sign-in folder Hermes can use")
     return login_dir, False
@@ -324,7 +321,7 @@ def _wait_for_exit(session_id: str) -> None:
 
 def _finish(sess: dict[str, Any]) -> dict[str, Any]:
     """The CLI exited 0: a new directory joins the pool, a signed-out row rejoins rotation."""
-    from agent.credential_pool import STATUS_DEAD, load_pool
+    from agent.credential_pool.logins import ExternalLogins
 
     provider, account = sess["provider"], sess["account"]
     with _profile_scope(sess.get("profile")):
@@ -334,10 +331,10 @@ def _finish(sess: dict[str, Any]) -> dict[str, Any]:
         if account == NEW:
             return _add_account(provider, sess["_login_dir"])
         if account != PRIMARY:
-            pool = load_pool(provider)
-            entry = next((e for e in pool.entries() if e.id == account), None)
-            if entry is not None and entry.last_status == STATUS_DEAD:
-                pool.reset_status(entry.id)
+            logins = ExternalLogins(provider)
+            login = logins.find(account)
+            if login is not None and login.state == "signed_out":
+                logins.reinstate(login.id)
     return {"status": "approved"}
 
 
@@ -348,29 +345,24 @@ def _add_account(provider: str, login_dir: str) -> dict[str, Any]:
 
 
 def _add_account_locked(provider: str, login_dir: str) -> dict[str, Any]:
-    from agent.credential_pool import load_pool
+    from agent.credential_pool.logins import ExternalLogins
     from hermes_cli.auth_plugin_providers import dispatch_plugin_auth
 
+    if provider in agy.PROVIDERS and agy.unified_session(Path(login_dir)):
+        return {"status": "error", "error_message": "Google sign-in is shared. Use the primary Antigravity account."}
+    logins = ExternalLogins(provider)
     if provider in agy.PROVIDERS:
-        if agy.unified_session(Path(login_dir)):
-            return {"status": "error", "error_message": "Google sign-in is shared. Use the primary Antigravity account."}
         import uuid
-        from agent.credential_pool import AUTH_TYPE_API_KEY, SOURCE_MANUAL, PooledCredential
 
-        pool = load_pool(provider)
-        # Only opaque handles enter the pool. Google credentials stay with agy.
-        def add(label: str, directory: str) -> str:
-            key = uuid.uuid4().hex
-            row = PooledCredential(provider=provider, id=key[:12], label=label, priority=0,
-                                   auth_type=AUTH_TYPE_API_KEY, source=SOURCE_MANUAL,
-                                   access_token="agy-local-" + key, extra={"login_dir": directory})
-            return pool.add_entry(row).id
+        def add(directory: str, fallback: str) -> str:
+            return logins.add("agy-local-" + uuid.uuid4().hex, label=agy.account_label(directory) or fallback,
+                              kind="agy", login_dir=directory).id
 
-        if not pool.entries():
-            add(agy.account_label("") or "Default CLI account", "")
-        return {"status": "approved", "entry_id": add(agy.account_label(login_dir) or "Google · " + Path(login_dir).name[-6:], login_dir)}
+        if not logins.logins():
+            add("", "Default CLI account")
+        return {"status": "approved", "entry_id": add(login_dir, "Google · " + Path(login_dir).name[-6:])}
 
-    before = {e.id for e in load_pool(provider).entries()}
+    before = {login.id for login in logins.logins()}
     # ``keep_profile_login``: this adds ANOTHER account, so a handler whose first row would replace the profile's
     # own login keeps that login in the pool too.
     args = argparse.Namespace(provider=provider, api_key=login_dir, label=None, priority=None, auth_type=None,
@@ -380,14 +372,13 @@ def _add_account_locked(provider: str, login_dir: str) -> dict[str, Any]:
             return {"status": "error", "error_message": f"{provider} cannot add accounts (no auth_handler)"}
     except SystemExit as exc:
         return {"status": "error", "error_message": str(exc.code or "The account was not added.")}
-    pool = load_pool(provider)
-    new = [e for e in pool.entries() if e.id not in before]
+    new = [login for login in logins.logins() if login.id not in before]
     # The handler may pool the profile's own login first (``keep_profile_login``): the added account is the row
     # that records this folder, else the only new row.
-    added = next((e for e in new if (e.extra or {}).get("login_dir") == login_dir), None)
+    added = next((login for login in new if login.login_dir == login_dir), None)
     if added is None and len(new) == 1:
         added = new[0]
-        pool.set_extra(added.id, login_dir=login_dir)
+        logins.record_login_dir(added.id, login_dir)
     if added is None:
         return {"status": "error", "error_message": "The account was not added."}
     return {"status": "approved", "entry_id": added.id}
@@ -395,25 +386,11 @@ def _add_account_locked(provider: str, login_dir: str) -> dict[str, Any]:
 
 def account_rows(provider_id: str) -> list[dict[str, Any]]:
     """The profile's pooled accounts for ``provider_id`` with their state, under the caller's scope."""
-    from agent.credential_pool import STATUS_DEAD, STATUS_EXHAUSTED, load_pool
+    from agent.credential_pool.logins import ExternalLogins
 
-    pool = load_pool(provider_id)
-    current = pool.peek()
-    now = time.time()
-    rows = []
-    for entry in pool.entries():
-        reset = float(entry.last_error_reset_at or 0)
-        if entry.last_status == STATUS_DEAD:
-            state = "signed_out"
-        elif entry.last_status == STATUS_EXHAUSTED and reset > now:
-            state = "rate_limited"
-        else:
-            state = "active" if current is not None and current.id == entry.id else "ready"
-        login_dir = str((entry.extra or {}).get("login_dir") or "")
-        rows.append({"id": entry.id, "label": entry.label, "state": state,
-                     "reset_at": reset if state == "rate_limited" else None,
-                     "can_sign_in": bool(login_dir) and os.path.isdir(login_dir)})
-    return rows
+    return [{"id": login.id, "label": login.label, "state": login.state, "reset_at": login.reset_at,
+             "can_sign_in": bool(login.login_dir) and os.path.isdir(login.login_dir)}
+            for login in ExternalLogins(provider_id).logins()]
 
 
 def remove_account(provider_id: str, entry_id: str) -> bool:

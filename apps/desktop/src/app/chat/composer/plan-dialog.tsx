@@ -116,19 +116,20 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
   async function persistPlanner() {
     await savePlanner(model, planner, choice, effort, profile)
     if (!current.current) {return}
-    setSaved(true)
     const refreshed = await routes.refetch()
     if (!current.current) {return}
     const actual = refreshed.data?.tasks.find(row => row.task === 'planner')
     if (refreshed.isError || !actual || actual.model !== chosenRoute?.model || actual.provider !== chosenRoute.provider ||
-      (effort && actual.reasoning_effort !== effort)) {
+      (effort !== undefined && (actual.reasoning_effort ?? '') !== effort)) {
       throw new Error('Planner changed during save')
     }
+    setSaved(true)
     setChoice('')
     setEffort(undefined)
   }
 
   async function generate() {
+    if (busy || !current.current) {return}
     setBusy(true)
     setFailed(false)
     try {
@@ -157,6 +158,7 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
         }),
         maxTokens: 2000
       })
+      if (!current.current) {return}
       setPlan(result.trim() || null)
       setFailed(!result.trim())
     } catch {
@@ -211,7 +213,10 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
             aria-label="Planner effort"
             className="min-w-0 cursor-pointer rounded-md border bg-background px-2 py-1.5 focus-visible:outline-2 disabled:cursor-not-allowed"
             disabled={plannerLocked || !canOverrideEffort || !efforts.length}
-            onChange={event => setEffort(event.target.value)}
+            onChange={event => {
+              setSaved(false)
+              setEffort(event.target.value)
+            }}
             value={effort ?? planner?.reasoning_effort ?? ''}
           >
             <option value="">Default effort</option>
@@ -229,8 +234,12 @@ function PlanEditor({ model, sessionId, profile, draft, onClose, onInsert }: Pla
           Accounts and rotation · Profile
         </button>
         {showRouting && <div className="max-h-80 overflow-auto px-1"><AccountPanel request={request} /></div>}
-        {!routes.isPending && !planner && (
-          <p role="alert">Planner unavailable. Check your backend version and profile connection.</p>
+        {routes.isFetching && !planner && <p role="status">Loading planner settings…</p>}
+        {!routes.isFetching && !planner && (
+          <p role="alert">
+            Planner unavailable. Check your profile connection.{' '}
+            <button className="underline" onClick={() => void routes.refetch()} type="button">Retry</button>
+          </p>
         )}
         {source.trim() ? (
           <p className="max-h-28 overflow-auto whitespace-pre-wrap">{source}</p>

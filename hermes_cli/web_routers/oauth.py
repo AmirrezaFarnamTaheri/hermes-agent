@@ -1067,6 +1067,12 @@ async def remove_cli_login_account(provider_id: str, entry_id: str, request: Req
     return await scoped_to_thread(profile, _run)
 
 
+class RoutingPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    strategy: str
+    ids: list[str]
+
+
 class AccountOperation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     action: Literal["list", "refresh", "switch", "clear", "undo", "routing", "limits", "remove_key"]
@@ -1081,6 +1087,7 @@ class AccountOperation(BaseModel):
     provider: str | None = Field(default=None, max_length=128)
     account_id: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
     expected_id: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
+    expected_policy: RoutingPolicy | None = None
 
 
 def _update_account(body: AccountOperation, accounts):
@@ -1107,6 +1114,14 @@ def _update_account(body: AccountOperation, accounts):
         raise HTTPException(409, "Account unavailable.")
 
 
+def _provider_routes(provider, strategies, roles):
+    return {
+        "provider": {"strategy": strategies.get(provider, "fill_first"), "ids": []},
+        **{role: {"strategy": value.get("strategy", ""), "ids": value.get("ids", [])}
+           for role, value in roles.get(provider, {}).items() if role in ("planner", "executor")},
+    }
+
+
 def _account_inventory(body: AccountOperation):
     from agent.account_health import snapshot
     from agent.credential_pool.entries import SUPPORTED_POOL_STRATEGIES
@@ -1129,6 +1144,10 @@ def _account_inventory(body: AccountOperation):
         provider = body.provider
         if provider not in providers or (body.strategy and body.strategy not in SUPPORTED_POOL_STRATEGIES):
             raise HTTPException(400, "Invalid provider or rotation strategy.")
+        if "expected_policy" in body.model_fields_set:
+            expected = body.expected_policy.model_dump() if body.expected_policy else None
+            if expected != _provider_routes(provider, strategies, roles).get(body.role):
+                raise HTTPException(409, "Routing changed. Reload before saving.")
         valid = {row["id"] for row in result["accounts"] if row["provider"] == provider}
         if set(body.ids) - valid:
             raise HTTPException(409, "Accounts changed. Refresh and select again.")
@@ -1146,12 +1165,7 @@ def _account_inventory(body: AccountOperation):
             config["credential_pool_roles"] = roles
         save_config(config)
     result["strategies"] = {key: STRATEGY_DESCRIPTIONS.get(key, key) for key in sorted(SUPPORTED_POOL_STRATEGIES)}
-    result["routing"] = {
-        key: {"provider": {"strategy": strategies.get(key, "fill_first"), "ids": []},
-              **{role: {"strategy": value.get("strategy", ""), "ids": value.get("ids", [])}
-                 for role, value in roles.get(key, {}).items() if role in ("planner", "executor")}}
-        for key in providers
-    }
+    result["routing"] = {key: _provider_routes(key, strategies, roles) for key in providers}
     return result
 
 
