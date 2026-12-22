@@ -838,7 +838,7 @@ class ConnectorClient:
         attempts.check_guard()
         try:
             response = self._transport.request(method, url, headers=headers, json=body, timeout=timeout)
-        except Exception as exc:
+        except Exception as exc:  # health: allow BLE001 -- custom transport errors can contain credentials, preserve status only
             log_connector_outcome(_route_key(url.split("/", 3)[-1]), None, code="TRANSPORT_ERROR", call=self._call)
             retryable = attempts.failed(exc)
             if retryable and retry_transport:
