@@ -256,7 +256,6 @@ def _ungated_submit(job, **kwargs):
 
 def test_stalled_suppressed_end_releases_dispatch_guard(owner, monkeypatch):
     import threading
-    import time
     from cron import scheduler, scheduler_pregate
     # The admitted-then-suppressed path an owner without the pre-admission gate still takes (#140222).
     monkeypatch.setattr(scheduler_pregate, 'pregate_and_submit', _ungated_submit)
@@ -281,9 +280,10 @@ def test_stalled_suppressed_end_releases_dispatch_guard(owner, monkeypatch):
         monkeypatch.setattr(scheduler, '_cron_cleanup_timeout_seconds', lambda: 0.02)
         try:
             _make_due(jobs['gate']['id'])
-            start = time.monotonic()
-            assert await asyncio.to_thread(scheduler.tick, verbose=False) == 1
-            assert time.monotonic() - start < 2
+            tick = asyncio.create_task(asyncio.to_thread(scheduler.tick, verbose=False))
+            # Measure the cleanup deadline after admission, excluding plugin discovery.
+            assert await asyncio.to_thread(entered.wait, 30)
+            assert await asyncio.wait_for(tick, timeout=2) == 1
             await _settled(authority)
             assert entered.is_set() and len(calls) == 1
             assert jobs['gate']['id'] not in scheduler.get_running_job_ids()

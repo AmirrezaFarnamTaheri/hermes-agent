@@ -56,9 +56,10 @@ def account_label(directory: str) -> str:
     binary = resolve_external_process_command("agy")
     if not binary:
         return ""
-    env = os.environ.copy()
-    if directory:
-        env.update(account_env(directory))
+    from terminal_backends.local import build_subprocess_env  # health: allow PLC0415 -- this file also launches ACP as a standalone script
+
+    env = build_subprocess_env(scrub_secrets=False, inherit_profile_home=False,
+                               extra=account_env(directory) if directory else None)
     try:
         status = subprocess.run(
             [binary, "login", "--status"], env=env, stdin=subprocess.DEVNULL,

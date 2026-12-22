@@ -1162,7 +1162,7 @@ def test_hub_install_strips_catalog_markers_from_the_bundle(spelling):
     bundle = fetched()
     scan = type('Scan', (), {'verdict': 'safe', 'scan_provenance': None})()
     install_dir = install_from_quarantine(quarantine_bundle(bundle), 'managed', '', bundle, scan)
-    landed = sorted(str(p.relative_to(install_dir)) for p in install_dir.rglob('*') if p.is_file())
+    landed = sorted(p.relative_to(install_dir).as_posix() for p in install_dir.rglob('*') if p.is_file())
     assert landed == ['SKILL.md', 'references/ok.md'], landed
     assert (install_dir / 'references/ok.md').read_text() == 'ok'
     entry = HubLockFile().get_installed('managed')

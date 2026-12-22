@@ -147,7 +147,7 @@ def test_register_self_writes_and_prunes_dead(tmp_path):
 def test_register_self_survives_non_utf8_argv(tmp_path):
     ledger = tmp_path / "spawn-ledger.json"
     fake = _fake_psutil({999: 50.0})
-    bad_argv = ["hermes", "serve", os.fsdecode(b"/tmp/project-\xff")]  # surrogate-escaped path
+    bad_argv = ["hermes", "serve", b"/tmp/project-\xff".decode("utf-8", "surrogateescape")]
     with patch.dict(sys.modules, {"psutil": fake}), \
          patch.object(pi, "_ledger_path", return_value=ledger), \
          patch.object(pi.os, "getpid", return_value=999), \
@@ -462,7 +462,9 @@ def test_reclaim_ignores_unknown_pid_and_never_raises():
 _CONCURRENT_WRITER = r"""
 import os, subprocess, sys, time
 sys.path.insert(0, sys.argv[1])
+from hermes_cli import process_identity as pi
 from hermes_cli.process_identity import register_child
+pi._LEDGER_LOCK_TIMEOUT_S = 15.0
 start_at, n = float(sys.argv[2]), int(sys.argv[3])
 kids = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], stdin=subprocess.DEVNULL)
         for _ in range(n)]

@@ -26,6 +26,11 @@ def _inbound(adapter, platform, chat_id):
     return event
 
 
+@pytest.fixture(autouse=True)
+def reply_metrics_clock(monkeypatch):
+    monkeypatch.setattr(smg, "time", SimpleNamespace(monotonic=lambda: 1.0))
+
+
 def test_multiplatform_relay_replies_are_labelled_by_the_inbound_platform(rows):
     relay = _relay()
     discord = _inbound(relay, Platform.DISCORD, "c1")

@@ -56,7 +56,7 @@ def prefer_dotenv_proxy_env(environ: MutableMapping[str, str] | None = None) -> 
     variant, keeping the entries the Desktop added; a ``*`` in it bypasses every proxy.
     """
     from agent.proxy_bypass import no_proxy_entries
-    from hermes_cli.env_loader import dotenv_published_values
+    from hermes_cli.env_loader import dotenv_lookup_from, dotenv_publication_record, dotenv_published_values
 
     env = os.environ if environ is None else environ
     if MARKER not in env:
@@ -72,8 +72,10 @@ def prefer_dotenv_proxy_env(environ: MutableMapping[str, str] | None = None) -> 
         restore_user_proxy_env(env)
         return
     own = {e for key in _NO_PROXY_KEYS for e in no_proxy_entries(env.get(SAVED_PREFIX + key, ""))}
-    added = [e for key in _NO_PROXY_KEYS if env.get(key, users) != users
-             for e in no_proxy_entries(env[key]) if e not in own]
+    # Windows folds both spellings into one variable, so recover what dotenv replaced.
+    inherited = dotenv_lookup_from(dict(env), dotenv_publication_record())
+    added = [e for key in _NO_PROXY_KEYS for e in no_proxy_entries(inherited.get(key, ""))
+             if e not in own]
     merged = ",".join(dict.fromkeys([*no_proxy_entries(users), *added]))
     for key in _NO_PROXY_KEYS:
         if key in env:

@@ -137,7 +137,8 @@ def test_import_and_startup_exclude_each_other_before_publication(tmp_path, monk
         assert arrived.wait(20)
         root = Path(__file__).resolve().parents[2]
         env = hermes_child_env(('PATH', 'LANG', 'TZ', 'TIRITH_ENABLED'))
-        env.update(HOME=str(tmp_path / 'user'), HERMES_HOME=str(home), PYTHONPATH=str(root))
+        env.update(HOME=str(tmp_path / 'user'), USERPROFILE=str(tmp_path / 'user'),
+                   HERMES_HOME=str(home), PYTHONPATH=str(root))
         contender = subprocess.run([sys.executable, '-c',
             "import logging, runpy; logging.basicConfig(level=logging.INFO); runpy.run_module('gateway.run', run_name='__main__')"], cwd=root, env=env,
                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25, check=False)

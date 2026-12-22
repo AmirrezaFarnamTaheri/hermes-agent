@@ -91,7 +91,7 @@ def _import(tmp_path: Path, kinds, extra=None) -> Path:
     _write_source(src, kinds)
     for rel, text in (extra or {}).items():
         (src / rel).parent.mkdir(parents=True, exist_ok=True)
-        (src / rel).write_text(text, encoding="utf-8")
+        (src / rel).write_text(text, encoding="utf-8", newline="\n")
     archive = tmp_path / "shared.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
         tar.add(src, arcname="shared")
@@ -269,7 +269,7 @@ def test_redacted_copy_refuses_saved_decisions_before_publication(profile_env, t
     def publish(text):
         if mode == "install":
             src = _dist_source(tmp_path, [])
-            (src / "config.yaml").write_text(text, encoding="utf-8")
+            (src / "config.yaml").write_text(text, encoding="utf-8", newline="\n")
             return install_distribution(str(src)).target_dir
         return _import(tmp_path, [], {"config.yaml": text})
 

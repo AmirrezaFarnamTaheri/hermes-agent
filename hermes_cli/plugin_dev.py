@@ -205,24 +205,17 @@ def _load_model_provider(plugin_dir: Path, manifest):
     # startup discovery; import the copy fresh and put the live module/profiles back afterwards.
     module_name = providers._user_module_name(plugin_dir, "")
     prior_module = sys.modules.pop(module_name, None)
-    before = dict(providers._REGISTRY)
-    before_aliases = dict(providers._ALIASES)
+    collected = []
+    token = providers._COLLECT.set(collected)
     try:
         providers._import_plugin_dir(plugin_dir, "user")
-        registered = tuple(sorted(
-            name for name, profile in providers._REGISTRY.items() if before.get(name) is not profile))
+        registered = tuple(sorted({profile.name for profile in collected}))
         if not registered:
             raise _DoctorLoadError(
                 "model-provider plugin registered no ProviderProfile at import (see the warning above)")
         yield registered
     finally:
-        for name in [n for n, p in providers._REGISTRY.items() if before.get(n) is not p]:
-            providers._REGISTRY.pop(name)
-            providers._SOURCES.pop(name, None)
-        providers._REGISTRY.update(before)
-        providers._ALIASES.clear()
-        providers._ALIASES.update(before_aliases)
-        providers._PROVIDER_LIST_CACHE = None
+        providers._COLLECT.reset(token)
         sys.modules.pop(module_name, None)
         if prior_module is not None:
             sys.modules[module_name] = prior_module

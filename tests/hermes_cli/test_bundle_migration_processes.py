@@ -211,6 +211,7 @@ def test_linux_process_argv_preserves_spaces_and_windows_normcase_matches_descen
 
 
 
+@pytest.mark.platforms("posix")
 def test_find_running_source_gateway_pids_excludes_foreign_and_unverifiable_homes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

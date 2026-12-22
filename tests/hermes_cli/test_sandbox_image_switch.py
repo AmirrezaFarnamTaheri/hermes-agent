@@ -117,6 +117,7 @@ def _fake_docker(tmp_path, monkeypatch, ps_output: str) -> Path:
     return exe
 
 
+@pytest.mark.platforms("posix")
 def test_pending_needs_docker_backend_unpinned_and_a_stale_container(home, tmp_path, monkeypatch):
     from hermes_cli import sandbox_image_switch as sw
     from hermes_cli.config_defaults import DEFAULT_SANDBOX_IMAGE, LEGACY_SANDBOX_IMAGE
@@ -138,6 +139,7 @@ def test_pending_needs_docker_backend_unpinned_and_a_stale_container(home, tmp_p
     assert sw.pending() is None, "every container already on the target: nothing to ask"
 
 
+@pytest.mark.platforms("posix")
 def test_decide_pins_and_either_answer_ends_the_offer(home, tmp_path, monkeypatch):
     from hermes_cli import sandbox_image_switch as sw
     from hermes_cli.config_defaults import DEFAULT_SANDBOX_IMAGE, LEGACY_SANDBOX_IMAGE
@@ -169,6 +171,7 @@ def test_decide_pins_and_either_answer_ends_the_offer(home, tmp_path, monkeypatc
     assert sw.pending() is None
 
 
+@pytest.mark.platforms("posix")
 def test_interactive_offer_writes_only_on_a_yes_or_no(home, tmp_path, monkeypatch):
     from hermes_cli import sandbox_image_switch as sw
     from hermes_cli.config_defaults import DEFAULT_SANDBOX_IMAGE, LEGACY_SANDBOX_IMAGE
@@ -188,6 +191,7 @@ def test_interactive_offer_writes_only_on_a_yes_or_no(home, tmp_path, monkeypatc
     assert sw.offer_interactive(cprint=printed.append, ask=lambda _p: "y") is None, "pinned: never asked again"
 
 
+@pytest.mark.platforms("posix")
 def test_pending_reads_a_bound_terminal_scope_not_the_launch_env(home, tmp_path, monkeypatch):
     from hermes_cli import sandbox_image_switch as sw
     from hermes_cli.config_defaults import LEGACY_SANDBOX_IMAGE

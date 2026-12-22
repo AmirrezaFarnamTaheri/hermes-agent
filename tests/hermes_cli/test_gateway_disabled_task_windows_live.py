@@ -24,11 +24,18 @@ def test_a_disabled_gateway_task_names_itself_and_the_way_back(tmp_path, monkeyp
     definition = tmp_path / "task.xml"
     definition.write_text(_build_scheduled_task_xml(name, _installed_vbs(home, str(home)), user), encoding="utf-16")
     schtasks = shutil.which("schtasks") or "schtasks"
-    for argv in ([schtasks, "/Create", "/F", "/TN", name, "/XML", str(definition)],
-                 [schtasks, "/Change", "/TN", name, "/DISABLE"]):
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
-        assert done.returncode == 0, (argv, done.stdout, done.stderr)
+    created = subprocess.run(
+        [schtasks, "/Create", "/F", "/TN", name, "/XML", str(definition)],
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    if created.returncode and "access is denied" in created.stderr.lower():
+        pytest.skip("This Windows account cannot register a scheduled task")
+    assert created.returncode == 0, (created.stdout, created.stderr)
     try:
+        subprocess.run(
+            [schtasks, "/Change", "/TN", name, "/DISABLE"],
+            capture_output=True, text=True, timeout=60, check=True,
+        )
         with pytest.raises(RuntimeStartError) as caught:
             service._windows(home, time.monotonic() + 60)
     finally:

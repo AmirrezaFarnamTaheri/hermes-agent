@@ -196,17 +196,14 @@ async def test_drain_task_cancellation_releases_session():
             return "ok"
         # M1 is the drained follow-up — hang so we can cancel the drain task.
         drain_hit_handler.set()
-        try:
-            await asyncio.sleep(0.2)
-        except asyncio.CancelledError:
-            raise
+        await asyncio.Event().wait()  # cancelled by the test after the handoff
 
     adapter._message_handler = handler
 
     await adapter.handle_message(_make_event(text="M0"))
 
     # Wait for the drain task to actually start running M1.
-    await asyncio.wait_for(drain_hit_handler.wait(), timeout=2)
+    await asyncio.wait_for(drain_hit_handler.wait(), timeout=30)
 
     # Cancel the drain task mid-handler.
     drain_task = adapter._session_tasks.get(sk)

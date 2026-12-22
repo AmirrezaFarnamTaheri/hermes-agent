@@ -152,9 +152,11 @@ def test_working_tree_mode_judges_stored_size_and_disk_only_for_blobs_the_store_
     assert (repo / "tools/x.ps1").read_bytes() == crlf
     assert int(_git(repo, "cat-file", "-s", "HEAD:tools/x.ps1")) < LIMIT < len(crlf)
     blob = _git(repo, "rev-parse", "HEAD:docs/shot.png")
-    (repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
     os.utime(repo / "docs/shot.png", (1_000_000_000, 1_000_000_000))  # not racily clean: diff reads the file
     _git(repo, "update-index", "-q", "--refresh")
+    loose = repo / ".git" / "objects" / blob[:2] / blob[2:]
+    loose.chmod(0o600)  # Git writes read-only objects, which Windows cannot unlink.
+    loose.unlink()
     assert _offenders(repo, base, None) == [("docs/shot.png", "binary", "A")]
 
 

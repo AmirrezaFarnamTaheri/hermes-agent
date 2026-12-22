@@ -336,12 +336,14 @@ async def test_bare_path_history_lookup_timeout_fails_open(tmp_path, monkeypatch
         type(adapter), "filter_local_delivery_paths", staticmethod(lambda paths, session_key="": list(paths))
     )
 
+    release = threading.Event()
+
     class _WedgedStore:
         def peek_session_id(self, _session_key):
             return "sess-wedged"
 
         def load_transcript(self, _session_id):
-            time.sleep(0.2)
+            release.wait(60)
             return []
 
     adapter.set_session_store(_WedgedStore())
@@ -351,15 +353,13 @@ async def test_bare_path_history_lookup_timeout_fails_open(tmp_path, monkeypatch
 
     adapter.set_message_handler(handler)
     event = _make_event()
-    started = time.monotonic()
-    await adapter._process_message_background(event, build_session_key(event.source))
-
-    # The lookup times out after 0.02s and fails open; the bound only guards
-    # against delivery hanging on the wedged read indefinitely. 1.0s still
-    # flaked on loaded CI runners (observed 1.55s on main run 33455779041),
-    # so keep it >= 5s per the flake policy. Delivery of the document below
-    # is the real fail-open assertion.
-    assert time.monotonic() - started < 5.0
+    try:
+        # Keep the read blocked until delivery, even on a slow runner.
+        await asyncio.wait_for(
+            adapter._process_message_background(event, build_session_key(event.source)), timeout=30
+        )
+    finally:
+        release.set()
     assert adapter.documents == [str(pdf)]
 
 

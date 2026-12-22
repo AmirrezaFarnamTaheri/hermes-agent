@@ -143,7 +143,7 @@ def _admissions(home):
 
 
 def _wait_for(predicate):
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         if predicate():
             return

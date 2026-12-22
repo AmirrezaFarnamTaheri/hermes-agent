@@ -27,8 +27,8 @@ class RollBack(Exception):
 def readers(conn):
     conn.execute("UPDATE sessions SET title='UNCOMMITTED_SENTINEL' WHERE id='committed-fixture'")
     for command in (['sessions','list'], ['sessions','stats'], ['sessions','pinned','--json'], ['insights']):
-        result = subprocess.run([sys.executable, '-m', 'hermes_cli.main', *command],
-                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+        result = subprocess.run([sys.executable, '-X', 'utf8', '-m', 'hermes_cli.main', *command],
+                                stdin=subprocess.DEVNULL, capture_output=True, encoding='utf-8', timeout=30)
         assert result.returncode == 0, result.stdout + result.stderr
         assert 'Error:' not in result.stdout and 'Error generating' not in result.stdout, result.stdout
         assert 'UNCOMMITTED_SENTINEL' not in result.stdout, result.stdout
@@ -54,6 +54,6 @@ with open_persistence(profile_scope(home=Path(os.environ['HERMES_HOME']))) as ow
         pass
     assert owner.sessions.get_title('committed-fixture') == 'Committed title'
 '''
-    result = subprocess.run([sys.executable, '-c', code], cwd=repo, env=env, stdin=subprocess.DEVNULL,
-                            capture_output=True, text=True, timeout=60, check=False)
+    result = subprocess.run([sys.executable, '-X', 'utf8', '-c', code], cwd=repo, env=env, stdin=subprocess.DEVNULL,
+                            capture_output=True, encoding='utf-8', timeout=150, check=False)
     assert result.returncode == 0, result.stdout + result.stderr

@@ -353,7 +353,11 @@ def _repair_posix(home: Path, payload_bin: Path, fn=_available):
     )
 
 
-@pytest.mark.parametrize("suffix", [".ps1", ".cmd", ""], ids=["powershell", "cmd", "posix"])
+@pytest.mark.parametrize(
+    "suffix",
+    [".ps1", ".cmd", pytest.param("", marks=pytest.mark.platforms("posix"))],
+    ids=["powershell", "cmd", "posix"],
+)
 def test_custom_wrapper_mentioning_managed_command_survives_inspection_and_repair(env, monkeypatch, suffix):
     tmp_path, fake_home, home = env
     platform = "win32" if suffix else "linux"

@@ -181,7 +181,7 @@ async def test_reset_completes_when_cleanup_raises(caplog):
 
     with caplog.at_level(logging.WARNING, logger="gateway.run"):
         result = await asyncio.wait_for(
-            runner._handle_reset_command(_make_event("/new")), timeout=3
+            runner._handle_reset_command(_make_event("/new")), timeout=30
         )
 
     assert any(

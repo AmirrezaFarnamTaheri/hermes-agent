@@ -6,6 +6,8 @@ a per-profile fleet's unit into one that can never start (#119467). Refresh reti
 and only that file: a drop-in the operator wrote is theirs.
 """
 
+import pytest
+
 import hermes_cli.gateway as gateway_cli
 
 HERMES_DROPIN = (
@@ -33,6 +35,7 @@ def _current_unit_with_dropin(tmp_path, monkeypatch, dropin_text: str):
     return unit, dropin, calls
 
 
+@pytest.mark.platforms("linux")
 def test_refresh_retires_the_hermes_replace_dropin_even_when_the_unit_text_is_current(tmp_path, monkeypatch, capsys):
     """The base unit already matches the generator, so the old gate said "nothing to do" and the
     drop-in kept re-arming ``--replace`` on every restart."""

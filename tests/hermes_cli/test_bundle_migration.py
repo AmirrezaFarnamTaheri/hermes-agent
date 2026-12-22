@@ -437,6 +437,7 @@ def test_windows_dangling_source_shims_detected_and_cleaned(
 
 
 
+@pytest.mark.platforms("posix")
 def test_cli_migrate_from_source_bypasses_bundled_steward_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -741,6 +742,7 @@ def test_switch_only_retains_node_and_user_tools_in_shell_paths(
         assert fish.read_text(encoding="utf-8") == f"fish_add_path {node} {tools}\n"
 
 
+@pytest.mark.platforms("posix")
 def test_shell_path_cleanup_preserves_sibling_dirs_and_unrelated_hermes_agent_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

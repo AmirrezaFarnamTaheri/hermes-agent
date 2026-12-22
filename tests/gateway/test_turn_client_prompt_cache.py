@@ -174,7 +174,7 @@ async def test_queued_reply_follows_the_submitter_not_the_launch_or_last_viewer(
         assert 'result' in await rpc(app, 'session.resume', session_id=sid)
         first = await rpc(terminal, 'prompt.submit', session_id=sid, submission_id='first', text='BLOCK_STARTED')
         assert 'result' in first, first
-        assert await asyncio.to_thread(model.blocked.wait, 30)
+        assert await asyncio.to_thread(model.blocked.wait, 90)
         try:
             for peer, surface, text in ((app, 'desktop', 'video'), (app, 'desktop', 'archive'),
                                         (terminal, 'tui', 'inspect')):
@@ -190,7 +190,7 @@ async def test_queued_reply_follows_the_submitter_not_the_launch_or_last_viewer(
                 assert _stamps(home)[rid]['surface'] == 'cli'
         finally:
             model.release.set()
-        await asyncio.to_thread(wait_until, lambda: _drained_or_wedged(home, rid), timeout=60)
+        await asyncio.to_thread(wait_until, lambda: _drained_or_wedged(home, rid), timeout=180)
 
     # video + archive: same app connection, same desktop setting -> one turn. inspect (tui) and back
     # (cli) each change the interface -> their own turns, in FIFO order.

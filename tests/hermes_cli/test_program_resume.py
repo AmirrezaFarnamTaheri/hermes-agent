@@ -25,13 +25,17 @@ def _no_claimed_token(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _stock_hermes_root(monkeypatch):
-    """The profiles live under ~/.hermes (no custom root): the tests' HERMES_HOME is a temp dir."""
-    from pathlib import Path
-
+def _stock_hermes_root(monkeypatch, tmp_path):
+    """Use the host's default path layout within a temporary account home."""
     import hermes_constants
 
-    monkeypatch.setattr(hermes_constants, "get_default_hermes_root", lambda: Path.home() / ".hermes")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "AppData" / "Local"))
+    default = hermes_constants.hermes_root_for_environment(
+        {k: v for k, v in os.environ.items() if k != "HERMES_HOME"}
+    )
+    monkeypatch.setattr(hermes_constants, "get_default_hermes_root", lambda: default)
 
 
 @pytest.fixture

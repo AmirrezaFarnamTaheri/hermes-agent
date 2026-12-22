@@ -68,7 +68,7 @@ def test_a_file_git_cannot_make_clean_no_longer_stops_the_fast_forward(tmp_path,
     assert _git(repo, "stash", "list") == ""
 
 
-@pytest.mark.parametrize("name", [_TRACKED, _QUOTED, _CR])
+@pytest.mark.parametrize("name", [_TRACKED, _QUOTED, pytest.param(_CR, marks=pytest.mark.platforms("posix"))])
 def test_a_write_after_the_park_stash_is_never_reset(tmp_path, monkeypatch, name):
     """A stash holding the same filename must not license resetting bytes written after it, also
     for a name git quotes in its plain output or one holding a carriage return."""

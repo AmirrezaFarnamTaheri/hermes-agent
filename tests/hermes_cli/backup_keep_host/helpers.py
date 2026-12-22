@@ -6,17 +6,18 @@ import subprocess
 import sys
 import zipfile
 from argparse import Namespace
+from contextlib import closing
 from pathlib import Path
 
 
 def _db(path: Path, sessions: list[str]) -> None:
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY)")
         conn.executemany("INSERT INTO sessions VALUES (?)", [(s,) for s in sessions])
 
 
 def _ids(path: Path) -> list[str]:
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         return sorted(r[0] for r in conn.execute("SELECT id FROM sessions"))
 
 

@@ -206,6 +206,8 @@ def test_first_dashboard_import_after_update_can_hand_off_a_restart(tmp_path):
     assert _run_replacement(tmp_path / "later.json")["restart"] == {"pid": pid, "running": False, "exit_code": 0}
 
 
+# The Windows venv launcher stays alive as a separate supervisor for Python.
+@pytest.mark.platforms("posix")
 def test_the_restart_child_that_became_the_gateway_reports_the_restart_finished(
         client, old_gateway, restart_child, tmp_path):
     handover, out = Handover(), tmp_path / "replacement.json"

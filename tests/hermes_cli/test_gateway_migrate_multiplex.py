@@ -542,6 +542,7 @@ def test_a_pending_restart_keeps_the_service_domain_warning_on_screen_and_receip
     assert fleet.ops == [] and _config_flag(fleet.root) is None
 
 
+@pytest.mark.platforms("linux")
 def test_a_pending_restart_keeps_the_masked_unit_guidance(fleet, capsys, monkeypatch, tmp_path):
     from hermes_cli import gateway as gw
     unit = tmp_path / "systemd/user/hermes-gateway.service"
@@ -584,6 +585,7 @@ def test_update_hook_never_touches_single_profile_or_already_multiplexed(fleet, 
     assert capsys.readouterr().out == "" and _config_flag(fleet.root) is None
 
 
+@pytest.mark.platforms("linux")
 def test_update_hook_reads_a_masked_default_unit_as_an_opt_out(fleet, capsys, monkeypatch, tmp_path):
     """`systemctl mask hermes-gateway` is the operator's "never start this": no refusal, no change (#139324)."""
     from hermes_cli import gateway as gw
@@ -889,6 +891,7 @@ def test_every_installed_unit_of_a_secondary_is_removed_and_recorded(fleet, caps
     assert "more than one installed service" in capsys.readouterr().out and fleet.ops == []
 
 
+@pytest.mark.platforms("linux")
 def test_unresolvable_system_unit_user_is_unknown_principal_not_directory_owner(fleet, tmp_path, monkeypatch, capsys):
     """A system unit pinned to a User= this host cannot resolve: the principal is unknown, never the
     profile directory's owner, and unknown blocks the unattended path."""
@@ -1023,6 +1026,7 @@ def test_known_bringup_refusal_is_rejected_before_any_secondary_is_touched(fleet
     assert fleet.ops == [] and _config_flag(fleet.root) is None and not (fleet.root / gm.MANIFEST_NAME).exists()
 
 
+@pytest.mark.platforms("linux")
 def test_unknown_default_system_principal_blocks_the_update_hook(fleet, tmp_path, monkeypatch, capsys):
     """Mirror of the unknown-secondary case: the default's system unit names a User= this host cannot
     resolve while both secondaries are known root system units. Folding INTO an unidentifiable
@@ -1264,6 +1268,7 @@ def test_a_default_unit_whose_account_has_no_group_entry_is_refused_before_any_s
 
 
 @pytest.mark.parametrize("unit", ["continued", "no-user"])
+@pytest.mark.platforms("linux")
 def test_a_secondary_unit_whose_user_cannot_be_read_is_refused_before_any_removal(fleet, tmp_path, monkeypatch,
                                                                                   capsys, unit):
     """No default unit, so the multiplexer's unit is installed for the secondaries' ``User=``. A ``User=``

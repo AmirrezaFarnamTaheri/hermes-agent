@@ -4,6 +4,7 @@ git walks up from a damaged ``.git`` to the nearest parent repository, so an ins
 directory that is itself a git repo would otherwise stash, reset and clean the user's home (#146032).
 """
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -26,7 +27,7 @@ def _wrap_in_enclosing_repo(t):
     secret.parent.mkdir()
     secret.write_text('PRIVATE KEY\n', encoding='utf-8')
     (t.clone / '.git' / 'HEAD').unlink()  # git now resolves the checkout to the enclosing repo
-    assert git(t.clone, 'rev-parse', '--show-toplevel') == str(home.resolve())
+    assert Path(git(t.clone, 'rev-parse', '--show-toplevel')) == home.resolve()
     return home, secret
 
 
@@ -65,8 +66,9 @@ def test_plugin_pull_refuses_a_plugin_dir_git_resolves_to_an_enclosing_repo(tmp_
     secret.parent.mkdir()
     secret.write_text('PRIVATE KEY\n', encoding='utf-8')
     (plugin / '.git').mkdir()  # an empty/broken plugin .git: git walks up to the home repo
-    assert subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=plugin, capture_output=True,
-                          text=True, check=True).stdout.strip() == str(home.resolve())
+    top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=plugin, capture_output=True,
+                         text=True, check=True).stdout.strip()
+    assert Path(top) == home.resolve()
 
     ok, message = pc._git_pull_plugin_dir(plugin)
 
@@ -90,7 +92,7 @@ def test_update_git_ignores_an_inherited_git_dir(tmp_path, monkeypatch):
 
     top = run_git(['git'], ['rev-parse', '--show-toplevel'], cwd=str(checkout), capture_output=True, text=True)
 
-    assert top.stdout.strip() == str(checkout.resolve())
+    assert Path(top.stdout.strip()) == checkout.resolve()
 
 
 def test_pinned_feed_update_refuses_a_plugin_dir_git_resolves_to_an_enclosing_repo(tmp_path):

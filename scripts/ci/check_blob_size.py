@@ -107,8 +107,11 @@ def _parse_raw(out: str) -> list[Change]:
     return changes
 
 
-def _binary_paths(repo: Path, base: str, head: str | None) -> set[str]:
+def _binary_paths(repo: Path, base: str, head: str | None, missing: list[str]) -> set[str]:
     args = ["diff", "--numstat", "-z", "-M", "-C", base] + ([head] if head else [])
+    # Git for Windows may try to read even a clean index blob for --numstat.
+    if missing:
+        args.extend(["--", *(f":(exclude,literal){path}" for path in missing)])
     fields = _git(repo, *args).split("\0")
     paths: set[str] = set()
     i = 0
@@ -207,7 +210,6 @@ def find_offenders(repo: Path, base: str, head: str | None, limit: int = MAX_BYT
     args = ["diff", "--raw", "-z", "-M", "-C", "--no-abbrev", base] + ([head] if head else [])
     known = _tree_blobs(repo, base)
     changes = [c for c in _parse_raw(_git(repo, *args)) if c.blob not in known and c.path not in allowlist]
-    binary = _binary_paths(repo, base, head)
     blobs = sorted({c.blob for c in changes if c.blob})
     if head:
         sizes = _sizes(repo, blobs)
@@ -216,6 +218,10 @@ def find_offenders(repo: Path, base: str, head: str | None, limit: int = MAX_BYT
         # its index blob, which a blobless partial clone may lack: never fetch it (serially, one round
         # trip each), judge the bytes on disk instead, like an unstaged edit.
         sizes = _sizes(repo, sorted(_local_blobs(repo, blobs)), fetch=False)
+    missing = [c.path for c in changes if not head and c.blob and c.blob not in sizes]
+    binary = _binary_paths(repo, base, head, missing)
+    binary.update(path for path in missing if (repo / path).is_file()
+                  and not (repo / path).is_symlink() and _sniff_binary(repo / path))
     offenders: list[Offender] = []
     for change in changes:
         if change.blob in sizes:

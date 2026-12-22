@@ -1884,7 +1884,7 @@ def run_conversation(
         result["user_intervened"] = bool(getattr(agent, "_turn_user_intervened", False))
         if agent._run_budget is not None:
             snapshot = agent._run_budget.snapshot()
-            if result.get("completed") and not getattr(agent, "_inherited_run_budget", None):
+            if result.get("completed") and agent._inherited_run_budget is None:
                 snapshot["cost_per_task_usd"] = snapshot["estimated_usd"]
             result["run_budget"] = snapshot
     turn_tool_tally.export(agent, result)

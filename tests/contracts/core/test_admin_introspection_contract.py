@@ -97,6 +97,7 @@ def test_missing_and_unreadable_files_raise_the_store_errors(backend, tmp_path):
 
 
 @pytest.mark.parametrize("resolve_raises", [False, True], ids=["real-loop", "resolve-raises"])
+@pytest.mark.require_symlinks
 def test_a_symlink_loop_raises_the_store_errors(backend, tmp_path, monkeypatch, resolve_raises):
     loop = tmp_path / "state.db"
     loop.symlink_to(loop)

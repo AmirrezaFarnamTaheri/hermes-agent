@@ -59,7 +59,15 @@ def test_historical_payload_maps_to_takeover_request_schema(tmp_path, desktop, r
     (root / "hermes_constants.py").write_text(
         "import os\nfrom pathlib import Path\n"
         "def get_hermes_home():\n    return Path(os.environ['HERMES_HOME'])\n"
-        "get_default_hermes_root = get_hermes_home\n", encoding="utf-8",
+        "get_default_hermes_root = get_hermes_home\n"
+        "def project_venv_dir(root):\n    return None\n", encoding="utf-8",
+    )
+    (package / "_launchers.py").write_text("def _is_windows(): return True\n", encoding="utf-8")
+    pm = root / "pm"
+    pm.mkdir()
+    (pm / "__init__.py").touch()
+    (pm / "environments.py").write_text(
+        "def venv_python(*args, **kwargs): raise AssertionError('no project venv')\n", encoding="utf-8",
     )
     program = root / "historical.py"
     program.write_text(
@@ -337,7 +345,10 @@ def test_serve_resume_child_reuses_respawn_without_updater_or_supervisors(tmp_pa
         "def forbidden(*args, **kwargs):\n    raise AssertionError('updater/process control ran')\n"
         "class _Proc:\n    def poll(self):\n        return None\n"
         "def spawn(command, **kwargs):\n"
-        "    assert kwargs['start_new_session'] is True\n"
+        "    if sys.platform == 'win32':\n"
+        "        assert kwargs['creationflags'] & subprocess.CREATE_NEW_PROCESS_GROUP\n"
+        "    else:\n"
+        "        assert kwargs['start_new_session'] is True\n"
         "    assert kwargs['stdin'] == subprocess.DEVNULL\n"
         "    calls.append(command)\n"
         f"    if {spawn_fails!r}:\n        raise OSError('probe spawn failed')\n"
@@ -616,6 +627,7 @@ def test_the_takeover_breadcrumb_is_written_temp_fsync_rename(tmp_path, monkeypa
 
 
 @pytest.mark.skipif(getattr(os, "geteuid", lambda: 1)() == 0, reason="root ignores directory permissions")
+@pytest.mark.platforms("posix")
 def test_a_takeover_debt_another_profile_cannot_see_is_never_silent(tmp_path, monkeypatch, capsys):
     """The takeover arms after the historical updater already moved the tree, through the same
     fallback as the commit point: with the host record unwritable on a two-profile install, the

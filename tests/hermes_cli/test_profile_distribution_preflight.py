@@ -47,6 +47,7 @@ def _break_step(mp, failure):
     if failure in ("staged", "readback"):
         mp.setattr(config, "atomic_config_replace", stop if failure == "staged" else lambda *args: None)
     copy = shutil.copyfile
+    copy_with_metadata = shutil.copy2
     fail_copy = {"copied": "config.yaml", "croncopy": "jobs.json"}
 
     def copying(src, dst, *args, **kwargs):
@@ -55,6 +56,13 @@ def _break_step(mp, failure):
         return copy(src, dst, *args, **kwargs)
 
     mp.setattr(shutil, "copyfile", copying)
+    if failure == "croncopy":
+        def copy_cron(src, dst, *args, **kwargs):
+            if Path(src).name == "jobs.json":
+                stop()
+            return copy_with_metadata(src, dst, *args, **kwargs)
+
+        mp.setattr(shutil, "copy2", copy_cron)
 
 
 @pytest.mark.parametrize("route,failure", [(r, f) for r, failures in _FAILURES.items() for f in failures])
@@ -135,13 +143,15 @@ def test_cli_directory_conflict_names_file_and_retry(profile_env, tmp_path, caps
 
 
 def test_long_regular_filename_updates(profile_env, tmp_path):
+    from pm.filesystem import long_root
+
     src = _dist_source(tmp_path, [])
-    item = src / ("a" * 230)
+    item = long_root(src) / ("a" * 230)
     item.write_bytes(b"old")
     target = dist.install_distribution(str(src)).target_dir
     item.write_bytes(b"new")
     dist.update_distribution("shared")
-    assert (target / item.name).read_bytes() == b"new"
+    assert (long_root(target) / item.name).read_bytes() == b"new"
 
 
 @pytest.mark.platforms("linux")
@@ -222,6 +232,8 @@ def test_approval_save_waits_for_live_copy(profile_env, tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
+    from pm.filesystem import native
+
     src = _dist_source(tmp_path, [])
     target = dist.install_distribution(str(src)).target_dir
     (src / "config.yaml.lock").touch()
@@ -237,7 +249,7 @@ def test_approval_save_waits_for_live_copy(profile_env, tmp_path, monkeypatch):
         done.set()
 
     def copy_persona(source, dest, *args, **kwargs):
-        if Path(dest) == target / "SOUL.md":
+        if Path(native(dest)) == target / "SOUL.md":
             pool.submit(save)
             assert started.wait(5) and not done.wait(0.3)
         return copy(source, dest, *args, **kwargs)

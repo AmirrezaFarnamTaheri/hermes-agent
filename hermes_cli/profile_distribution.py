@@ -33,6 +33,7 @@ from hermes_cli.profiles import (
 )
 from hermes_cli.profiles_initialization import InvalidConsentConfig, is_consent_store, read_consent_config, reset_shared_consent
 from hermes_constants import clear_named_profile_deleted
+from pm.filesystem import long_root
 from utils import rmtree_readonly
 
 
@@ -397,6 +398,7 @@ def _replace_entry(src: Path, dest: Path) -> None:
     part-way (a Windows file lock, say) leaves the existing *dest* in place. Both the
     copy and the old tree sit in ``DIST_SWAP_DIR``, which skill scanners skip."""
     if not src.is_dir():
+        src, dest = long_root(src), long_root(dest)
         _remove_existing(dest)
         shutil.copy2(src, dest)
         return

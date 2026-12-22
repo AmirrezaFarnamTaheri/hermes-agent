@@ -92,7 +92,7 @@ async def _deliver_root_dm(adapter: TelegramAdapter, text: str = "plan the migra
                                what="text batch flushed into a session task")
     await async_wait_until(
         lambda: adapter._bot.send_message.await_count and all(t.done() for t in adapter._session_tasks.values()),
-        what="session tasks done and a reply sent")
+        timeout=60, what="session tasks done and a reply sent")
     await asyncio.gather(*adapter._session_tasks.values(), return_exceptions=True)
     return event
 
@@ -259,7 +259,8 @@ async def test_second_root_dm_does_not_cancel_an_in_flight_topic_transfer(tmp_pa
     await async_wait_until(lambda: not adapter._pending_text_batches, what="second chunk's flush popped it")
     release.set()
     await async_wait_until(lambda: len(runs) >= 2 and not adapter._pending_text_batches
-                           and all(t.done() for t in adapter._session_tasks.values()), what="both turns ran")
+                           and all(t.done() for t in adapter._session_tasks.values()),
+                           timeout=60, what="both turns ran")
     await asyncio.gather(*adapter._session_tasks.values(), return_exceptions=True)
     db.close()
     assert not getattr(adapter, "_held_inbound_events", None), "the first message was held for replay"

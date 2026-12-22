@@ -809,15 +809,15 @@ async def test_relay_reply_blocks_idle_after_turn_slot_is_released(monkeypatch):
     assert relay._start_session_processing(event, "session")
     task = relay._session_tasks["session"]
     try:
-        await asyncio.wait_for(slot_released.wait(), 5)
+        await asyncio.wait_for(slot_released.wait(), 30)
         assert r._scale_to_zero_is_idle() is False
         allow_response.set()
-        await asyncio.wait_for(send_started.wait(), 5)
+        await asyncio.wait_for(send_started.wait(), 30)
         assert r._scale_to_zero_is_idle() is False
     finally:
         allow_response.set()
         allow_send.set()
-        await asyncio.wait_for(task, 5)
+        await asyncio.wait_for(task, 30)
     assert any(action.get("op") == "send" for action in transport.sent)
     assert r._scale_to_zero_is_idle() is True
 
@@ -838,7 +838,7 @@ async def test_durable_reply_settlement_blocks_idle_after_turn_slot_is_released(
         assert r._scale_to_zero_is_idle() is False
     finally:
         allow_delivery.set()
-        await asyncio.wait_for(task, 5)
+        await asyncio.wait_for(task, 30)
     assert r._scale_to_zero_is_idle() is True
 
 

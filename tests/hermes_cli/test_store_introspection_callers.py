@@ -96,7 +96,8 @@ def test_an_empty_version_table_raises_value_error(tmp_path):
     pytest.param(lambda p: _db(p, "CREATE TABLE kv (k)"), id="no-version-table"),
     pytest.param(_garbage, id="not-a-database"),
     pytest.param(lambda p: p.mkdir(parents=True), id="a-directory"),
-    pytest.param(lambda p: p.symlink_to(p.parent / "gone.db"), id="dangling-symlink"),
+    pytest.param(lambda p: p.symlink_to(p.parent / "gone.db"), id="dangling-symlink",
+                 marks=pytest.mark.require_symlinks),
 ])
 def test_an_unreadable_store_raises_and_reads_as_schema_unavailable(tmp_path, make):
     make(tmp_path / "state.db")

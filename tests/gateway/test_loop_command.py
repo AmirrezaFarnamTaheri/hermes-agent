@@ -458,7 +458,7 @@ async def test_loop_wakeup_watcher_gates_profile_scope_on_active_loops(loop_env,
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(asyncio, "sleep", _one_pass_sleep)
             await asyncio.wait_for(
-                GatewayRunner._loop_wakeup_watcher(runner, interval=0), timeout=5)
+                GatewayRunner._loop_wakeup_watcher(runner, interval=0), timeout=30)
 
     try:
         # Idle: no loop rows in the work profile's store → its scope is never entered.

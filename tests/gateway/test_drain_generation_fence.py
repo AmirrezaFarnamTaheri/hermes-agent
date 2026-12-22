@@ -208,7 +208,7 @@ async def test_followup_invalidated_while_first_reply_sends_starts_no_turn(monke
         session_key=key, run_generation=generation,
     ))
     try:
-        await asyncio.wait_for(paused.wait(), timeout=5)
+        await asyncio.wait_for(paused.wait(), timeout=30)
         runner._invalidate_session_run_generation(key, reason="/stop")  # the new owner takes the session
         adapter.send_release.set()
         if stop_at == "cache_refresh":

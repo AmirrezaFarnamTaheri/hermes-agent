@@ -21,6 +21,7 @@ The full-size input is the one the test used before, so its functional assertion
 """
 from __future__ import annotations
 
+import sys
 import time
 from typing import Any, Callable
 
@@ -32,7 +33,16 @@ def _cpu_seconds(fn: Callable[[Any], Any], arg: Any, repeats: int) -> tuple[floa
     for _ in range(repeats):
         start = time.thread_time()
         result = fn(arg)
-        best = min(best, time.thread_time() - start)
+        elapsed = time.thread_time() - start
+        # Windows charges thread time in coarse ticks. Average enough calls to
+        # measure sub-tick scans without treating a zero reading as a fast scan.
+        calls = 1
+        if sys.platform == "win32":
+            while elapsed < 0.0625 and calls < 1024:
+                result = fn(arg)
+                calls += 1
+                elapsed = time.thread_time() - start
+        best = min(best, elapsed / calls)
     return best, result
 
 

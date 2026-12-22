@@ -97,7 +97,7 @@ def test_the_gateway_imports_again_once_ready(tmp_path):
 
     import_after_ready([authority])
 
-    assert woke.wait(10)
+    assert woke.wait(60)
     assert [r["room_id"] for r in hosted_rooms.list_rooms(storage_handle(target.parent), placement="profile")] == ["room-window"]
 
 

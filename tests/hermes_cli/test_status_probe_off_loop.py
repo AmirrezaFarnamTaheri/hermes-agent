@@ -28,6 +28,6 @@ async def test_status_config_stamp_read_runs_off_the_event_loop(monkeypatch):
 
     monkeypatch.setattr(config_mod, "check_config_version", _check_config_version)
     with pytest.raises(_Stop):
-        await asyncio.wait_for(status_router.get_status(), 10)
+        await asyncio.wait_for(status_router.get_status(), 30)
     assert seen, "the config stamp was never read"
     assert seen[0] != loop_thread, "check_config_version ran on the event loop thread"

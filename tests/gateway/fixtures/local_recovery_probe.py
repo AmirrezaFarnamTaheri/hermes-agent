@@ -1,6 +1,6 @@
 """Real daemon restart driver; model and preclaim crash barriers are owned fixtures."""
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 
+import psutil
 from websockets.asyncio.client import connect
 from tests.gateway.test_normal_runtime_boot import control
 from tests.waiting import async_wait_until
@@ -111,9 +112,20 @@ def daemon(root, home, env, *, barrier, fixture='local_recovery_daemon.py'):
             assert desc.get('state') == 'ready', log.read()
             yield proc, desc
         finally:
+            children = []
             if proc.poll() is None:
+                # On Windows the venv launcher can own the real daemon as a child.
+                if os.name == 'nt':
+                    with suppress(psutil.NoSuchProcess):
+                        children = psutil.Process(proc.pid).children(recursive=True)
                 proc.kill()
+                for child in reversed(children):
+                    with suppress(psutil.NoSuchProcess):
+                        child.kill()
             proc.wait(timeout=10)
+            if children:
+                _, alive = psutil.wait_procs(children, timeout=10)
+                assert not alive, f"Daemon children did not exit: {alive}"
 
 
 def probe(tmp_path):

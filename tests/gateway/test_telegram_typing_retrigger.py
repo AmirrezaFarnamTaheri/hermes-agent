@@ -59,9 +59,13 @@ async def test_streaming_burst_collapses_to_one_chat_action_per_chat():
     """Every streamed chunk re-arms typing; within the interval that is one API call per chat."""
     adapter = _make_adapter()
 
-    for i in range(20):
-        assert (await adapter.send("123", f"chunk {i}")).success
-        assert (await adapter.send("456", f"chunk {i}")).success
+    loop = asyncio.get_running_loop()
+    burst_started = loop.time()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(loop, "time", lambda: burst_started)
+        for i in range(20):
+            assert (await adapter.send("123", f"chunk {i}")).success
+            assert (await adapter.send("456", f"chunk {i}")).success
     await _drain(adapter)
 
     assert adapter._bot.send_chat_action.await_count == 2

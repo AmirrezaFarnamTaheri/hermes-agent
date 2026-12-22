@@ -717,6 +717,7 @@ class TestTerminalToolGatewayLifecycleGuard:
         assert result["exit_code"] == 1
         assert "referenced script" in result["error"]
 
+    @pytest.mark.platforms("posix")
     def test_blocks_executable_shebang_script(self, monkeypatch, tmp_path):
         import tools.terminal_tool as tt
 
@@ -773,6 +774,7 @@ class TestTerminalToolGatewayLifecycleGuard:
 
         assert result["exit_code"] == 1
 
+    @pytest.mark.platforms("posix")
     def test_nested_wrapper_script_is_scanned(self, monkeypatch, tmp_path):
         import tools.terminal_tool as tt
 
@@ -793,6 +795,7 @@ class TestTerminalToolGatewayLifecycleGuard:
 
         assert result["exit_code"] == 1
 
+    @pytest.mark.platforms("posix")
     def test_non_regular_referenced_script_fails_closed(self, monkeypatch, tmp_path):
         import tools.terminal_tool as tt
 
@@ -1121,6 +1124,7 @@ class TestLifecycleGuardModule:
             str(launcher)
         ) is True
 
+    @pytest.mark.platforms("posix")
     def test_third_party_cloudstorage_path_fails_closed_without_opening(
         self, tmp_path, monkeypatch
     ):
@@ -1483,6 +1487,7 @@ class TestTransparentWrapperPrefixes:
         assert self._scan(command, cwd=str(tmp_path)) is False
 
     @pytest.mark.parametrize("name", ["timeout", "env", "nice", "command"])
+    @pytest.mark.platforms("posix")
     def test_local_script_named_like_a_wrapper_is_still_scanned(
         self, tmp_path, name
     ):
@@ -1674,6 +1679,7 @@ class TestTerminalToolGatewayLifecycleGuardRemote:
             lambda: inside_gateway,
         )
 
+    @pytest.mark.platforms("posix")
     def test_remote_backend_script_read_uses_env_execute(self, monkeypatch, tmp_path):
         import tools.terminal_tool as tt
 
@@ -1702,6 +1708,7 @@ class TestTerminalToolGatewayLifecycleGuardRemote:
         assert any("head -c" in c for c in calls)
 
 
+    @pytest.mark.platforms("posix")
     def test_unscannable_executed_script_names_the_reason(self, monkeypatch, tmp_path):
         """A script the command EXECUTES that the guard cannot scan (here a live SQLite database)
         still fails closed, but the error names that reason instead of claiming a lifecycle

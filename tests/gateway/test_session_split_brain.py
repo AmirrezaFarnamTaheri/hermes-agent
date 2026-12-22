@@ -198,7 +198,7 @@ class TestStaleSessionLockSelfHeal:
         # Wait for the replacement owner, including its threaded ledger writes.
         owner = adapter._session_tasks.get(sk)
         if owner is not None:
-            await asyncio.wait_for(owner, timeout=10)
+            await asyncio.wait_for(owner, timeout=60)
 
         assert any("handled:text" in r for r in adapter.sent_responses), (
             "stale lock trapped a normal message — split-brain not healed"

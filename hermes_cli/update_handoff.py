@@ -140,7 +140,9 @@ def continue_update_in_fresh_interpreter(payload: dict[str, Any], *, argv_tail: 
     handoff_path = write_handoff(payload)
     request = _takeover_request(payload, argv_tail)
     cmd = post_swap_command(handoff_path, argv_tail or [])
-    print(f"→ Post-swap hand-off: completing the update in a fresh interpreter ({handoff_path})")
+    notice = f"Post-swap hand-off: completing the update in a fresh interpreter ({handoff_path})"
+    encoding = sys.stdout.encoding or "utf-8"
+    print(notice.encode(encoding, errors="backslashreplace").decode(encoding))
     sys.stdout.flush()
     sys.stderr.flush()
     try:

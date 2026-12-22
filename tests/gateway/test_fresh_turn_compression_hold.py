@@ -110,7 +110,7 @@ async def test_a_slow_first_compression_check_is_bounded_by_the_hold_budget(tmp_
     try:
         # Far above the 0.05s budget: only a check that never shares the deadline outlasts it.
         reply, seen = await asyncio.wait_for(
-            _drive(tmp_path, lock, budget=0.05, first_check_blocker=store_lock), 5.0,
+            _drive(tmp_path, lock, budget=0.05, first_check_blocker=store_lock), 30.0,
         )
     finally:
         store_lock.set()

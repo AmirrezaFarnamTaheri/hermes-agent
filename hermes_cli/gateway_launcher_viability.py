@@ -55,6 +55,12 @@ def launcher_activation_failure(root: Path) -> str | None:
         environment = own_state_committed_venv(root)
     except RuntimeError as exc:  # an unreadable or foreign record fails the launcher the same way
         if named_install_state_dir() is not None and isinstance(exc.__cause__, PermissionError):
+            # Windows reports access denied when reading a directory as a file.
+            try:
+                if (own_install_state_dir(root) / "facts.json").is_dir():
+                    return str(exc)
+            except PermissionError:
+                pass  # The caller cannot inspect the service's state.
             return None  # a sandboxed caller may not read installs/<key>; the service can
         return str(exc)  # a record that is not a readable file (a directory, bad JSON) fails it too
     if environment is None:

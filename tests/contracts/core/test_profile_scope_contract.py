@@ -85,6 +85,7 @@ def test_a_renamed_home_with_a_compat_link_gets_its_new_canonical_key(tmp_path):
     assert ProfileScope(profile_dir=store / "p" / "home", name="p").profile_dir == (tmp_path / "store2" / "p" / "home").resolve()
 
 
+@pytest.mark.require_symlinks
 def test_rebuilding_a_scope_for_an_unchanged_home_resolves_it_once(tmp_path, monkeypatch):
     home = tmp_path / "profiles" / "a"
     home.mkdir(parents=True)

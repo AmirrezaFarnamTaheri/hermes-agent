@@ -75,6 +75,7 @@ def test_parked_named_slots_do_not_veto_the_unset_default(s6_host):
     assert blocked.source == "guard" and "alpha" in blocked.reason
 
 
+@pytest.mark.platforms("linux")
 def test_migrate_folds_an_up_named_slot_in_process_and_boot_shares_the_rule(s6_host, tmp_path):
     """In-container convergence: an UP alpha slot is stopped + parked (down file), the root slot
     (re)started, no container restart. The fold rule is the ONE ``fold_named_slot_intent``."""

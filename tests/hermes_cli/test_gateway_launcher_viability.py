@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from hermes_cli import gateway as gw
+from hermes_cli import gateway_launchd
 from hermes_cli._launchers import ENTRY_POINTS
 from hermes_cli import gateway_service_owner
 from pm.environments import site_packages
@@ -156,7 +157,7 @@ def test_launchd_start_keeps_the_working_plist_instead_of_reporting_a_broken_one
     launchctl = []
     monkeypatch.setattr(gw, "get_launchd_plist_path", lambda: plist)
     monkeypatch.setattr(gw, "get_launchd_label", lambda: "ai.hermes.gateway")
-    monkeypatch.setattr(gw, "_launchd_domain", lambda: "gui/501")
+    monkeypatch.setattr(gateway_launchd, "_launchd_domain", lambda: "gui/501")
     monkeypatch.setattr(gw, "launchd_plist_is_current", lambda: False)
     monkeypatch.setattr(gw, "generate_launchd_plist", lambda: "<string>/srv/hermes-agent/.hermes/bin/hermes</string>")
     monkeypatch.setattr(gateway_service_owner, "refuse_foreign_launchd_plist", lambda action: None)

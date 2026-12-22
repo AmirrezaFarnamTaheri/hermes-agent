@@ -157,6 +157,7 @@ def test_generated_turns_select_the_current_row_by_identity_only(data: st.DataOb
     from agent.turn_identity_projection import compress_keeping_turn
     from agent.turn_iteration_prep import prepare_iteration
     from gateway.platforms.api_server_turn_boundary import response_turn_start_index
+    from hermes_logging import release_profile_log_handlers
     from persistence_assembly import close_stores_under
     from session_rules.results import compact_result
     from session_rules.turns import mint_uid, repair_message_sequence
@@ -294,6 +295,7 @@ def test_generated_turns_select_the_current_row_by_identity_only(data: st.DataOb
             agent.close()
             agent._session_db.close()
             close_stores_under(home)
+            release_profile_log_handlers(home)
 
 
 def test_run_conversation_keeps_history_when_the_turn_merges_after_a_notice(tmp_path, monkeypatch):

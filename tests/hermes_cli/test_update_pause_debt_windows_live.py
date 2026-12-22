@@ -177,6 +177,8 @@ def test_a_running_service_owes_its_gateway_until_that_gateway_is_ready(tmp_path
                                                   "PYTHONIOENCODING=utf-8"]) + "\n", encoding="utf-8")
     name = f"hermes-r8-debt-{gateway}-{os.getpid()}"
     created = _sc("create", name, "binPath=", f'"{exe}"', "start=", "demand")
+    if created.returncode == 5:
+        pytest.skip("This Windows account cannot register a service")
     assert created.returncode == 0, created.stdout + created.stderr
     if gateway == "absent":  # the budget only bounds how long the miss takes to report
         monkeypatch.setattr(w, "_SERVICE_READY_TIMEOUT_S", 20.0, raising=False)
@@ -225,6 +227,8 @@ def test_a_launch_recovering_an_unready_service_keeps_the_debt_without_stalling(
                                        encoding="utf-8")
     name = f"hermes-r9-recover-{os.getpid()}"
     created = _sc("create", name, "binPath=", f'"{exe}"', "start=", "demand")
+    if created.returncode == 5:
+        pytest.skip("This Windows account cannot register a service")
     assert created.returncode == 0, created.stdout + created.stderr
     # The record a killed update left; the tree gate passes (HEAD and tracked changes as stamped).
     pause_record.write(pause_record.stamp_tree({
