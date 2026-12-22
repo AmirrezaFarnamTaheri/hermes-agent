@@ -596,7 +596,9 @@ def test_apply_returns_reconciled_grants(monkeypatch):
     monkeypatch.setattr(approval_module, "_permanent_approved", set())
     monkeypatch.setattr(approval_module, "_permanent_baseline_by_home", {})
     monkeypatch.setattr(approval_module, "load_permanent_allowlist", lambda: set())
-    monkeypatch.setattr("hermes_cli.config.load_config", lambda: {"command_allowlist": ["concurrent"]})
-    monkeypatch.setattr("hermes_cli.config.save_config", lambda config: None)
+    disk = {"command_allowlist": ["concurrent"]}
+    monkeypatch.setattr("hermes_cli.config.load_config", lambda: dict(disk))
+    monkeypatch.setattr("hermes_cli.config.load_config_readonly", lambda: dict(disk))
+    monkeypatch.setattr("hermes_cli.config.save_config", disk.update)
     result = apply_proposals([Proposal(pattern="new", kind="glob", count=5)], [0])
     assert result == approval_module._permanent_approved == {"new", "concurrent"}

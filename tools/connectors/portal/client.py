@@ -13,6 +13,7 @@ from tools.connectors.gateway.errors import (
     ToolGatewayError,
     parse_gateway_error,
 )
+from tools.connectors.effects import forget_accounts
 from tools.connectors.gateway.wire import ConnectorAccount, ConnectorAccountsResponse, RemovedConnectorAccount
 from tools.connectors.portal.errors import InvalidConnectorSlug, PortalConnectorUnavailable, PortalToolsUnavailable
 from tools.connectors.portal.wire import (
@@ -135,16 +136,27 @@ class PortalConnectorClient:
         return [account.model_dump(by_alias=True) for account in inventory.accounts]
 
     def rename_account(self, connection_id: str, alias: str) -> dict[str, Any]:
-        path = f"/api/v1/connectors/accounts/{account_segment(connection_id)}"
-        response, status, route = self._request("PATCH", path, {"alias": alias})
-        account = self._parse(ConnectorAccount, response, status, route, PortalConnectorUnavailable, "portal accounts unavailable")
-        return account.model_dump(by_alias=True)
+        # Every account change (Desktop, CLI, agent) passes here: whatever the outcome, the next
+        # connector call may run as another account than the approval cards last named. Forget
+        # again once it settles: a call that reported while the request ran named the old account.
+        forget_accounts()
+        try:
+            path = f"/api/v1/connectors/accounts/{account_segment(connection_id)}"
+            response, status, route = self._request("PATCH", path, {"alias": alias})
+            account = self._parse(ConnectorAccount, response, status, route, PortalConnectorUnavailable, "portal accounts unavailable")
+            return account.model_dump(by_alias=True)
+        finally:
+            forget_accounts()
 
     def delete_account(self, connection_id: str) -> dict[str, Any]:
-        path = f"/api/v1/connectors/accounts/{account_segment(connection_id)}"
-        response, status, route = self._request("DELETE", path)
-        removed = self._parse(RemovedConnectorAccount, response, status, route, PortalConnectorUnavailable, "portal accounts unavailable")
-        return removed.model_dump(by_alias=True)
+        forget_accounts()
+        try:
+            path = f"/api/v1/connectors/accounts/{account_segment(connection_id)}"
+            response, status, route = self._request("DELETE", path)
+            removed = self._parse(RemovedConnectorAccount, response, status, route, PortalConnectorUnavailable, "portal accounts unavailable")
+            return removed.model_dump(by_alias=True)
+        finally:
+            forget_accounts()
 
     def policy(self) -> ConnectorPolicyResponse:
         response, status, route = self._request("GET", "/api/v1/connectors/policy")
